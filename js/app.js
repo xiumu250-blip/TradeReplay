@@ -15,6 +15,11 @@
   var state = {
     data: [], rawData: [], symbol: 'default',
     idx: 0, startIdx: 60,
+    fullData: [],                 // 当前周期的自然对齐完整缓存（含每根 _s/_e 基础区间元数据）
+    basePos: 61,                  // 回放呈现位置：已消费的基础K线根数（跨周期不漂移）
+    startBase: 61,                // 回放起点：复位时回到的基础K线根数（周期无关）
+    capIdx: -1,                   // 当前处于"未走完周期"的显示索引（K线仅按已播放基础K合成），-1=无
+    capPristine: null,            // 该索引的完整闭合K线（用于走完后恢复）
     playing: false, speed: 1, baseInterval: 300,   // baseInterval = 播放间隔(ms)
     periodMul: 1,                                  // 周期聚合倍数（合并几根基础K线）
     baseKInterval: 3600000,                        // 基础K线周期(ms)
@@ -39,6 +44,8 @@
 
   // 受 Shift 水平锁定的画线类型
   function isHorizType(t) { return t === 'segment' || t === 'trend' || t === 'ray'; }
+  // 蘑菇箭头（单锚点图标）：锚点吸附K线中央竖轴，拖动/移动时同样须取整到最近K线中心
+  function isArrowType(t) { return t === 'arrowup' || t === 'arrowdown'; }
   var fibEditing = null;     // 正在编辑比例的斐波画线对象
 
   /* ================= 工具 ================= */
@@ -98,7 +105,7 @@
     bindPanels();
     bindChart();
     bindContextMenu();
-    bindTradeModal();
+    bindHist();
     bindFibModal();
     bindKeyModal();
     bindKeys();
@@ -119,6 +126,15 @@
       get engine() { return engine; },
       get pending() { return pending; },
       get replayTrade() { return replayTrade; },
+      get hist() { return hist; },
+      renderHistory: function () { return renderHistory(); },
+      jumpToTrade: function (uid) { return jumpToTradeByUid(uid); },
+      deleteHist: function (uid) { return deleteHist(uid); },
+      toggleHistFav: function (uid) { return toggleHistFav(uid); },
+      openNoteEditor: function (uid) { return openNoteEditor(uid); },
+      closeNoteEditor: function () { return closeNoteEditor(); },
+      saveHistNote: function () { return saveHistNote(); },
+      setNoteDraft: function (t) { noteDraft = String(t == null ? '' : t); },
       followLatest: function (i) { return followLatest(i); }
     };
 
@@ -140,6 +156,101 @@
     }
     return rows;
   }
+  /* =========================================================
+   * 周期合成（自然边界对齐）与「未走完周期」实时封顶
+   *  - fullData：当前周期自然对齐完整缓存，每根带 _s/_e（覆盖的基础K索引区间，_e 开区间）
+   *  - basePos ：回放已播放的基础K根数（周期无关的“时钟”）
+   *  - 播放位置每到达一个周期桶的完整结束（arriveBase）才会把该桶当完整K线撮合；
+   *    若当前前沿落在桶内部（basePos < _e），该桶以“仅含已播放基础K”的实时形态显示，
+   *    绝不提前显示完整闭合K线（符合 1时/1日/1周 自然边界 + 实时合成需求）。
+   * ========================================================= */
+  /* 显示K索引 → 该K完整闭合结束时的“已播放基础K根数”（到达即整根走完） */
+  function arriveBase(displayIdx) {
+    var fd = state.fullData;
+    if (!fd || !fd.length) return state.basePos;
+    var k = Math.max(0, Math.min(Math.round(displayIdx || 0), fd.length - 1));
+    return Math.min(state.rawData.length, fd[k]._e);
+  }
+  /* 基础K序号 → 当前周期中所在桶的显示索引（二分） */
+  function bucketIndexOf(baseIdx) {
+    var fd = state.fullData, N = state.rawData.length;
+    if (!fd || !fd.length) return 0;
+    var x = Math.max(0, Math.min(baseIdx | 0, N - 1));
+    var lo = 0, hi = fd.length - 1, ans = 0;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (fd[mid]._e > x) { ans = mid; hi = mid - 1; }
+      else lo = mid + 1;
+    }
+    return ans;
+  }
+  /* 已播放基础根数 → 当前前沿显示索引（包含“最后已播放基础K”的周期桶） */
+  function displayIndexFor(basePos) {
+    var N = state.rawData.length || 1;
+    var bp = Math.max(1, Math.min(basePos | 0, N));
+    return bucketIndexOf(bp - 1);
+  }
+  /* 用基础K实时合成“未走完”周期K线（覆盖 [_s, bp) 已播放部分，bp < _e） */
+  function buildPartialBar(k, bp) {
+    var fd = state.fullData, raw = state.rawData, base = fd[k];
+    var s = base._s, e = Math.min(bp, base._e);
+    var o = raw[s].o, h = -Infinity, l = Infinity, c = 0, v = 0;
+    for (var j = s; j < e; j++) {
+      var b = raw[j];
+      if (b.h > h) h = b.h;
+      if (b.l < l) l = b.l;
+      c = b.c; v += b.v || 0;
+    }
+    if (h === -Infinity) h = o;
+    if (l === Infinity) l = o;
+    return { t: base.t, o: o, h: h, l: l, c: c, v: v, _s: s, _e: e, _bk: base._bk, _full: false, i: k };
+  }
+  /* 前沿封顶：idx 所在周期桶若“未走完”→ state.data[idx] 换成实时合成K线；
+     已走完 → 还原成完整闭合K线（capPristine）。state.data 与 chart 共享同一数组。 */
+  function syncFrontierCap() {
+    var fd = state.fullData, bp = state.basePos, k = state.idx, partial;
+    if (state.capIdx >= 0 && state.capIdx !== k) {        // 前沿已移动，先清理旧封顶
+      state.data[state.capIdx] = state.capPristine;
+      state.capIdx = -1; state.capPristine = null;
+    }
+    partial = state.periodMul > 1 && bp < fd[k]._e;       // 位于桶内部 = 该周期尚未走完
+    if (partial) {
+      if (state.capIdx !== k) { state.capIdx = k; state.capPristine = fd[k]; }
+      state.data[k] = buildPartialBar(k, bp);
+    } else if (state.capIdx >= 0) {                       // 同一位置但已走完 → 还原闭合K线
+      state.data[k] = state.capPristine;
+      state.capIdx = -1; state.capPristine = null;
+    }
+  }
+  /* 由 basePos 推导 idx / startIdx（起点镜像）并应用前沿封顶 */
+  function applyCapAtCurrent() {
+    state.basePos = Math.max(1, Math.min(state.basePos, state.rawData.length));
+    state.idx = displayIndexFor(state.basePos);
+    state.startIdx = displayIndexFor(state.startBase);
+    syncFrontierCap();
+  }
+  /* 重建当前周期的自然对齐缓存与显示数据；返回是否成功（不足 2 根返回 false） */
+  function rebuildDisplay() {
+    var rows = state.rawData;
+    if (!rows || rows.length < 2) return false;
+    var spec = DataUtil.specOf(state.periodMul, state.baseKInterval);
+    var fd = DataUtil.aggNatural(rows, spec);
+    if (!fd || fd.length < 2) {
+      toast('聚合后不足 2 根K线，请减小合并根数', 'err');
+      return false;
+    }
+    state.fullData = fd;
+    state.data = fd.slice();          // 与 chart 共享同一数组（后续封顶只替换数据入口）
+    state.capIdx = -1;
+    state.capPristine = null;
+    state.snapEvery = fd.length > 20000 ? 10 : 1;
+    return true;
+  }
+  function resetEngineKeepFee() {
+    var f = engine.feePerLot;
+    engine.reset(); engine.feePerLot = f;
+  }
+
   /* 原始数据载入（会重置周期为 1） */
   function loadData(rows, label) {
     rows = normalizeRows(rows);
@@ -148,54 +259,34 @@
     state.symbol = label || 'default';
     state.periodMul = 1;
     state.baseKInterval = medianInterval(rows);
-    state.startIdx = clamp(60, 0, Math.max(0, rows.length - 2));
     pending = null; drawArm = null;
     buildPeriodOptions();
-    applyAggregate();
+    if (!rebuildDisplay()) { toast('数据不足，至少需要 2 根K线', 'err'); return; }
+    state.startBase = Math.min(61, Math.max(1, rows.length - 1));   // 默认起点（保留可前进空间）
+    state.basePos = state.startBase;
+    applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
+    chart.setData(state.data);
+    chart.resetPriceZoom();
+    chart.resize();
+    resetEngineKeepFee();
+    snapshots = {};
+    engine.setBar(state.data[state.idx], state.idx);
+    snapshots[state.idx] = engine.snapshot();
+    var pg = $('progress');
+    pg.min = state.startIdx;
+    pg.max = Math.max(state.startIdx, state.data.length - 1);
+    pg.value = state.idx;
+    chart.fitRange(140);
+    if (state.follow) chart.scrollToIndex(state.idx, 0.18);
+    updateDataInfo();
+    pause();
+    markStructure(); requestRender();
     histLoad();
     replayTrade = null;              // 换数据集时清空复盘标记
   }
 
-  /* 按当前周期倍数聚合，并重置回放 / 交易 / 视图；toLatest=true 时直接跳到最新K线 */
-  function applyAggregate(toLatest) {
-    var rows = DataUtil.aggregate(state.rawData, state.periodMul);
-    if (rows.length < 2) {
-      toast('聚合后不足 2 根K线，请减小合并根数', 'err');
-      return false;
-    }
-    state.data = rows;
-    state.snapEvery = rows.length > 20000 ? 10 : 1;
-    chart.setData(rows);
-    chart.resetPriceZoom();
-    chart.resize();
-
-    state.startIdx = toLatest
-      ? Math.max(0, rows.length - 1)
-      : clamp(state.startIdx, 0, Math.max(0, rows.length - 2));
-    state.idx = state.startIdx;
-
-    var f = engine.feePerLot;
-    engine.reset();
-    engine.feePerLot = f;
-    snapshots = {};
-    engine.setBar(rows[state.idx], state.idx);
-    snapshots[state.idx] = engine.snapshot();
-
-    var pg = $('progress');
-    pg.min = state.startIdx;
-    pg.max = Math.max(state.startIdx, rows.length - 1);
-    pg.value = state.idx;
-
-    chart.fitRange(140);
-    if (state.follow || toLatest) chart.scrollToIndex(state.idx, 0.18);
-
-    updateDataInfo();
-    pause();
-    markStructure(); requestRender();
-    return true;
-  }
-
-  /* 切换周期：起点等比换算，画线索引同步换算，原始数据保留可切回 */
+  /* 切换周期：basePos（已播放基础K根数）周期无关，直接换算显示索引并实时封顶；
+     画线锚点按“基础K区间”平移，原始数据保留可切回 */
   function switchPeriod(mul) {
     if (!state.rawData.length) return;
     mul = clamp(Math.round(mul) || 1, 1, 100000);
@@ -207,32 +298,63 @@
       return;
     }
 
-    var ratio = mul / state.periodMul;      // 新/旧 倍数比
-    var oldStart = state.startIdx;
-    state.startIdx = Math.max(0, Math.round(state.startIdx / ratio));
     var prevMul = state.periodMul;
+    var oldFull = state.fullData;          // 画线锚点换算基准（旧周期完整缓存）
     state.periodMul = mul;
-    remapDrawings(ratio);
-    if (!applyAggregate(true)) {             // 聚合后根数不足则回滚
+    if (!rebuildDisplay()) {               // 新周期聚合后根数不足 → 回滚
       state.periodMul = prevMul;
-      state.startIdx = oldStart;
-      remapDrawings(1 / ratio);
-      applyAggregate();
+      rebuildDisplay();
+      applyCapAtCurrent();
+      syncChart();
+      chart.maxIndex = state.idx;
+      chart.scrollToIndex(state.idx, 0.18);
+      chart.clampOffset();
       syncPeriodInputs();
       return;
     }
+    /* 保持当前位置（basePos 不变）：换算显示索引；若起点/当前位置落在“未走完”桶则实时封顶 */
+    applyCapAtCurrent();
+    remapDrawings(oldFull);
+    chart.setData(state.data);
+    chart.resetPriceZoom();
+    chart.resize();
+    resetEngineKeepFee();
+    snapshots = {};
+    engine.setBar(state.data[state.idx], state.idx);
+    snapshots[state.idx] = engine.snapshot();
+    var pg = $('progress');
+    pg.min = state.startIdx;
+    pg.max = Math.max(state.startIdx, state.data.length - 1);
+    pg.value = state.idx;
+    /* 回放前沿与视口定位：setData 会把 chart.maxIndex 重置为 length-1（全量可见），
+       fitRange 又会把视口滚到该前沿（数据末尾）——必须在此收回：
+       maxIndex 收回到当前 idx（恢复右侧待播放空白区），并把视口锚定回当前时间位置 */
+    syncChart();
+    chart.maxIndex = state.idx;
+    chart.scrollToIndex(state.idx, 0.18);
+    chart.clampOffset();
     syncPeriodInputs();
-    toast('已切换为 ' + DataUtil.periodText(chart.interval) + ' · 已跳至最新K线', 'ok');
+    updateDataInfo();
+    toast('已切换为 ' + DataUtil.periodText(chart.interval) + ' · 保持当前位置', 'ok');
   }
 
-  /* 画线锚点是K线索引，聚合后需等比例换算，避免位置错乱 */
-  function remapDrawings(ratio) {
-    if (!ratio || ratio === 1) return;
-    drawings.items.forEach(function (it) {
-      if (it.p1) it.p1.i = it.p1.i / ratio;
-      if (it.p2) it.p2.i = it.p2.i / ratio;
-      if (it.p3) it.p3.i = it.p3.i / ratio;
-    });
+  /* 画线锚点是K线索引，切换周期后按锚点所在“基础K区间”平移，
+     保证锚点始终停留在同一段市场时间上（不再按倍数比近似）。 */
+  function remapDrawings(oldFull) {
+    if (!oldFull || !oldFull.length || oldFull === state.fullData) return;
+    var items = drawings.items;
+    for (var n = 0; n < items.length; n++) {
+      remapAnchor(items[n], 'p1', oldFull);
+      remapAnchor(items[n], 'p2', oldFull);
+      remapAnchor(items[n], 'p3', oldFull);
+    }
+  }
+  function remapAnchor(it, key, oldFull) {
+    var p = it[key];
+    if (!p || p.i == null) return;
+    var k = Math.max(0, Math.min(Math.round(p.i), oldFull.length - 1));
+    var baseIdx = (oldFull[k] && oldFull[k]._s != null) ? oldFull[k]._s : k;
+    p.i = bucketIndexOf(baseIdx);
   }
 
   /* 周期下拉：初始周期 + 5分 / 1时 / 1天 / 1周（按基础周期换算，不足40根不显示） */
@@ -314,7 +436,7 @@
     var ds = loadDatasets();
     var d = ds[id];
     if (!d || !d.rows || d.rows.length < 2) { toast('该数据集不可用', 'err'); return; }
-    loadData(d.rows, d.label || id);
+    loadData(d.rows, id);   // 用稳定的数据集 id 作 symbol（label 改了也不会丢历史记录）
     /* 开启页面 / 切换品种：载入后自动进行一次随机跳转（随机起点） */
     randomStart();
     toast('已切换到 ' + (d.label || id) + ' · 随机起点第 ' + (state.idx + 1) + ' 根K线', 'ok');
@@ -428,10 +550,15 @@
       if (!drawings.items.length) { toast('当前没有画线'); return; }
       drawings.clear(); pending = null; drawArm = null; requestRender();
     };
-    $('chkEMA').onchange = function (e) { chart.showEMA = e.target.checked; requestRender(); };
-    var emaColor = $('emaColor');
+    /* EMA20：工具栏上的「EMA20」开关与调色入口已移除（为工具栏腾出空间），
+     * 但功能与参数完整保留为默认配置：默认开启（chart.showEMA 默认 true），
+     * 颜色沿用已保存的自定义色（无保存则用内置默认金），此处照常加载生效。 */
+    try {
+      var ec = localStorage.getItem('kline_ema_color_v1');
+      if (ec) chart.emaColor = ec;
+    } catch (e) { }
+    var emaColor = $('emaColor');       // 若界面恢复该入口，绑定逻辑仍然可用
     if (emaColor) {
-      try { var ec = localStorage.getItem('kline_ema_color_v1'); if (ec) chart.emaColor = ec; } catch (e) { }
       emaColor.value = chart.emaColor || 'gold';
       emaColor.classList.add('ema-pick');
       emaColor.addEventListener('input', function () {
@@ -513,45 +640,52 @@
     toast('已随机跳到第 ' + (idx + 1) + ' 根K线（画线已清空）', 'ok');
   }
 
-  /* 指定起始日期：从该日期（含）之后的第一根K线开始（二分查找，大数据集也即时响应） */
+  /* 指定起始日期：在基础K线上二分定位（高级别周期也能精确落在“未走完”位置），
+     从该日期（含）之后的第一根基础K线开始 */
   function dateStart(v) {
     if (!v) return;
-    var n = state.data.length;
-    if (!n) { toast('请先载入数据', 'err'); return; }
+    var raw = state.rawData;
+    if (!raw.length) { toast('请先载入数据', 'err'); return; }
     var ts = new Date(v + 'T00:00:00').getTime();
     if (isNaN(ts)) { toast('日期格式无效', 'err'); return; }
 
-    var last = state.data[n - 1].t;
+    var last = raw[raw.length - 1].t;
     if (ts > last) {                                  // 超出数据末尾：落到最后一根
       toast('该日期之后没有数据，已跳到最后一根K线', 'err');
-      setStart(Math.max(0, n - 2));
+      setStart(Math.max(0, state.data.length - 2));
       return;
     }
-    var lo = 0, hi = n - 1, idx = n - 1;
+    var lo = 0, hi = raw.length - 1, b = raw.length - 1;
     while (lo <= hi) {
       var mid = (lo + hi) >> 1;
-      if (state.data[mid].t >= ts) { idx = mid; hi = mid - 1; }
+      if (raw[mid].t >= ts) { b = mid; hi = mid - 1; }
       else lo = mid + 1;
     }
-    idx = clamp(idx, 0, Math.max(0, n - 2));
-    setStart(idx);
-    toast('已从 ' + fmtFull(state.data[idx].t) + ' 开始', 'ok');
+    b = Math.min(b, raw.length - 2);      // 起点至少保留 1 根基础K可前进
+    setStartBase(b + 1);
+    toast('已从 ' + fmtFull(state.data[state.idx].t) + ' 开始', 'ok');
   }
 
-  /* 设置起点并重置回放 */
-  function setStart(idx) {
+  /* 设置起点（以已播放基础K根数表达，允许落在“未走完”周期桶内）并重置回放 */
+  function setStartBase(basePos) {
     pause();
-    /* 保留至少 1 根 K 线的可前进空间，避免起点卡在末尾导致播放/下一根无效 */
-    var maxStart = Math.max(0, state.data.length - 2);
-    state.startIdx = clamp(idx, 0, maxStart);
+    state.startBase = clamp(Math.round(basePos) || 1, 1, state.rawData.length);
+    state.basePos = state.startBase;
+    state.startIdx = displayIndexFor(state.startBase);   // 同步镜像，防止复位误判
     state.follow = true;         // 换起点后重新跟随，避免视口停在旧位置
     resetReplay();
+  }
+  /* 兼容入口：以当前周期显示索引设起点（落到该K线完整闭合结束处） */
+  function setStart(idx) {
+    var maxStart = Math.max(0, state.data.length - 2);   // 保留至少 1 根可前进空间
+    setStartBase(arriveBase(clamp(Math.round(idx), 0, maxStart)));
   }
 
   function togglePlay() { state.playing ? pause() : play(); }
   function play() {
     if (!state.data.length) return;
-    if (state.idx >= state.data.length - 1) resetReplay();
+    /* 真正播到末尾（显示索引到顶且基础K全部播放完）才从头复位；若仅是“最后一根未走完”则继续补完 */
+    if (state.idx >= state.data.length - 1 && state.basePos >= state.rawData.length) resetReplay();
     state.playing = true; acc = 0; lastT = performance.now();
     state.follow = true;                          // 播放时隐式跟随最新K线
     chart.scrollToIndex(state.idx, 0.18);
@@ -564,7 +698,8 @@
     acc = 0;                                          // 暂停时清零帧累加器，避免恢复播放时瞬间跳跃
     $('btnPlay').innerHTML = '&#9654;';
     $('playStatus').className = 'status';
-    $('playStatus').textContent = state.idx >= state.data.length - 1 && state.data.length ? '已结束' : '已暂停';
+    var ended = state.data.length && state.idx >= state.data.length - 1 && state.basePos >= state.rawData.length;
+    $('playStatus').textContent = ended ? '已结束' : '已暂停';
   }
   function step(n) {
     if (n > 0) state.follow = true;   // 手动向前推进时自动跟随最新K线
@@ -573,9 +708,13 @@
   function resetReplay() {
     pause();
     acc = 0;                                          // 复位帧累加器，避免日期跳转等操作后残留值导致播放异常
-    state.idx = clamp(state.startIdx, 0, Math.max(0, state.data.length - 1));
-    var f = engine.feePerLot;
-    engine.reset(); engine.feePerLot = f;
+    /* 兼容直接改写 state.startIdx（测试/调试入口）：若与起点镜像不一致，视为指定新起点 */
+    if (state.startIdx !== displayIndexFor(state.startBase)) {
+      state.startBase = clamp(arriveBase(state.startIdx), 1, state.rawData.length);
+    }
+    state.basePos = state.startBase;                  // 回到回放起点（周期无关的基础K时钟）
+    applyCapAtCurrent();                              // idx / startIdx 镜像 + 前沿封顶（起点可落在未走完桶）
+    resetEngineKeepFee();
     snapshots = {};
     if (state.data.length) {
       engine.setBar(state.data[state.idx], state.idx);
@@ -588,15 +727,15 @@
     syncChart();
     /* 无论当前是否跟随，都强制把视口定位到起点：
      * 手动平移过（follow=false）或向后跳转时，否则视口会停在旧位置甚至空白 */
-    /* 无论当前是否跟随，都强制把视口定位到起点：
-     * 手动平移过（follow=false）或向后跳转时，否则视口会停在旧位置甚至空白 */
     chart.maxIndex = state.idx;
     chart.scrollToIndex(state.idx, 0.18);
     chart.clampOffset();
     markStructure(); requestRender();
   }
 
-  /* ---- seek：前进逐根撮合，后退用快照回滚 ---- */
+  /* ---- seek：前进逐根撮合，后退用快照回滚 ----
+   * 回放位置以 basePos（已播放基础K根数）为准，显示按“当前周期桶”推进：
+   * 一步 = 一根当前周期K线；途经的“未走完”桶先补完为完整闭合再逐根撮合。 */
   function saveSnapshot(i) { snapshots[i] = engine.snapshot(); }
   function shouldSave(i) { return (i % state.snapEvery) === 0; }
 
@@ -605,28 +744,62 @@
     var best = null;
     for (var i = 0; i < keys.length; i++) if (keys[i] <= target) best = keys[i];
     for (var j = 0; j < keys.length; j++) if (keys[j] > target) delete snapshots[keys[j]];
-    if (best != null) { engine.restore(snapshots[best]); state.idx = best; }
-    else {
-      var f = engine.feePerLot;
-      engine.reset(); engine.feePerLot = f;
-      state.idx = state.startIdx;
+    if (best != null) {
+      engine.restore(snapshots[best]);
+      state.basePos = arriveBase(best);               // 快照均落在完整闭合桶
+    } else {
+      resetEngineKeepFee();
+      state.basePos = state.startBase;                // 无快照：回到回放起点
     }
+    state.idx = displayIndexFor(state.basePos);
+    applyCapAtCurrent();
+  }
+
+  /* 把当前“未走完”前沿桶补完：还原完整闭合K线并撮合一次（等价该周期走完闭合） */
+  function completePartial() {
+    if (state.capIdx < 0) return;
+    var k = state.capIdx, fd = state.fullData;
+    var pristine = state.capPristine || fd[k];
+    state.basePos = Math.min(state.rawData.length, fd[k]._e);
+    state.data[k] = pristine;
+    state.capIdx = -1; state.capPristine = null;
+    engine.setBar(pristine, k);
+    engine.onNewBar(pristine, k);                     // 周期完整闭合：撮合挂单 / 止盈止损
+    if (shouldSave(k)) saveSnapshot(k);
+  }
+
+  /* 正向推进到显示索引 target：每根途经K都以完整闭合形态撮合；
+     若起点就是“未走完”桶，先补完再继续 */
+  function forwardSeek(target) {
+    if (state.capIdx >= 0 && state.capIdx === state.idx) completePartial();
+    for (var i = state.idx + 1; i <= target; i++) {
+      engine.setBar(state.data[i], i);
+      engine.onNewBar(state.data[i], i);
+      if (shouldSave(i)) saveSnapshot(i);
+    }
+    state.idx = target;
+    state.basePos = arriveBase(target);               // 到达桶 target 的完整结束
+    applyCapAtCurrent();                              // 同步镜像（无封顶）
   }
 
   function seek(target) {
     if (!state.data.length) return;
     target = clamp(Math.round(target), state.startIdx, state.data.length - 1);
-    if (target < state.idx) restoreTo(target);
-    if (target > state.idx) {
-      for (var i = state.idx + 1; i <= target; i++) {
-        engine.setBar(state.data[i], i);
-        engine.onNewBar(state.data[i], i);
-        if (shouldSave(i)) saveSnapshot(i);
+    if (target === state.idx) {
+      /* 同显示位：若前沿桶“未走完”，把该周期K补完（一步推进到周期闭合）；
+         否则仅刷新当前K */
+      if (state.capIdx >= 0) completePartial();
+      else {
+        engine.setBar(state.data[state.idx], state.idx);
+        if (shouldSave(state.idx)) saveSnapshot(state.idx);
       }
-      state.idx = target;
+    } else if (target > state.idx) {
+      forwardSeek(target);
+    } else {
+      restoreTo(target);
+      if (state.idx < target) forwardSeek(target);    // 快照后仍差几步 → 正向补齐
+      else engine.setBar(state.data[state.idx], state.idx);
     }
-    engine.setBar(state.data[state.idx], state.idx);
-    if (shouldSave(state.idx)) saveSnapshot(state.idx);
     syncChart();
     markStructure(); requestRender();
   }
@@ -650,8 +823,9 @@
 
   function updateBarInfo() {
     var b = state.data[state.idx];
+    var unclosed = state.capIdx >= 0 && state.capIdx === state.idx;
     var zoom = chart.priceZoom > 1.001 ? ' · 纵轴×' + chart.priceZoom.toFixed(1) : '';
-    $('barInfo').textContent = b ? (fmtFull(b.t) + zoom) : '--';
+    $('barInfo').textContent = b ? (fmtFull(b.t) + (unclosed ? ' · 周期未走完' : '') + zoom) : '--';
   }
 
   /* ================= 两段式画线状态机 ================= */
@@ -693,7 +867,9 @@
     var pr = chart.priceAt(py);
     // Shift 锁定水平：线段/趋势线/射线的后续点价格对齐首个点
     if (shiftHeld && baseP != null && isHorizType(baseType)) pr = baseP;
-    return { i: chart.idxAt(x), p: pr, y: py };
+    // K线中央竖轴吸附：锚点索引取整到最近K线中心（与十字光标 Math.round 吸附一致），
+    // 保证箭头/端点/文字等落点精确落在K线的竖直中心轴线上，而非两根K线之间的位置
+    return { i: Math.round(chart.idxAt(x)), p: pr, y: py };
   }
 
   /* 盈亏工具默认止盈/止损距离：开仓价 ±2%（且不小于可视价格范围的 2%），
@@ -722,7 +898,10 @@
   /* 第一段：按下鼠标 —— 仅启动画线手势 / 刷新预览，不立即确定锚点 */
   function onToolDown(p) {
     var need = window.DRAW_NEED[state.tool] || 2;
-    var pt = drawPointAt(p.x, p.y, state.tool, null);
+    /* Shift 水平约束基准：若已有首锚点（正在绘制中），按下时的预览也须以首锚点价为基准；
+     * 否则再次点击确认的瞬间，预览会先跳向光标自由高度（倾斜），随后才拉回水平 —— 明显抖动 */
+    var baseP = (pending && pending.pts.length) ? pending.pts[0].p : null;
+    var pt = drawPointAt(p.x, p.y, state.tool, baseP);
     lastMouse = { x: p.x, y: p.y };
     // 记录手势开始前的状态（供指针移出图表 = 取消时回滚）与按下起点（供判定「是否干净点击」）
     drawArm = {
@@ -946,9 +1125,6 @@
       if (!it) return;
       if (it.type === 'text') {
         openTextEditor(chart.x(it.p1.i), chart.y(it.p1.p), it.p1.i, it.p1.p, it.text || '', it);
-      } else if (it.type === 'hline') {
-        var l = prompt('修改水平线标签（留空显示价格）：', it.label == null ? '' : it.label);
-        if (l != null) { it.label = l === '' ? null : l; requestRender(); }
       } else if (it.type === 'fib' || it.type === 'fibext') {
         openFibModal(it);
       }
@@ -961,12 +1137,16 @@
       var orderId = (hit && hit.kind === 'order') ? hit.id : null;
       openCtxMenu(p.x, p.y, chart.priceAt(p.y), orderId);
     });
-    // 图表内文字输入框：回车提交 / Esc 取消 / 失焦提交
+    // 图表内文字输入框：回车仅换行（textarea 默认行为，不拦截）；Esc 取消；点击输入框外（失焦）提交确认
     var textInput = $('drawTextInput');
     if (textInput) {
       textInput.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); commitText(); }
-        else if (e.key === 'Escape') { e.preventDefault(); cancelText(); }
+        if (e.key === 'Escape') { e.preventDefault(); cancelText(); }
+      });
+      // 随输入自动增高（支持多行文字）
+      textInput.addEventListener('input', function () {
+        textInput.style.height = 'auto';
+        textInput.style.height = Math.min(textInput.scrollHeight, 160) + 'px';
       });
       textInput.addEventListener('blur', function () { commitText(); });
     }
@@ -1118,9 +1298,16 @@
     lastMouse = { x: p.x, y: p.y };
     var inside = p.x >= 0 && p.y >= 0 && p.x <= chart.w && p.y <= chart.h;
     // 光标横向吸附：开启时十字光标 x 强制对齐最近K线中央竖轴（最小步进=一根K线宽度），
-    // 游标不会落在K线之间的空隙；纵向 y 保持自由，不受限制。拖拽中不吸附（避免步进卡顿）。
+    // 游标不会落在K线之间的空隙；纵向 y 保持自由，不受限制。常规拖拽（平移/价格轴）中不吸附
+    // （避免步进卡顿），但拖动「箭头」这类锚点已锁定在K线中央的图形时，十字光标 x 同步吸附，
+    // 与箭头锁定一致，避免"箭头锁了、光标没锁"的错位。
     var mx = p.x;
-    if (inside && !drag && state.snapCursor) {
+    var snapX = !drag && state.snapCursor;
+    if (!snapX && drag && state.snapCursor && (drag.mode === 'handle' || drag.mode === 'body')) {
+      var dragIt = drawings.getById(drag.id);
+      if (dragIt && isArrowType(dragIt.type)) snapX = true;
+    }
+    if (inside && snapX) {
       var pl0 = chart.plot;
       if (p.x >= pl0.x && p.x <= pl0.x + pl0.w) mx = chart.x(Math.round(chart.idxAt(p.x)));
     }
@@ -1144,7 +1331,7 @@
       var curP = chart.priceAt(p.y);
       if (state.snap) curP = state.snap.p;
       if (shiftHeld && pending.pts.length >= 1 && isHorizType(pending.type)) curP = pending.pts[0].p;
-      pending.cur = { i: chart.idxAt(p.x), p: curP };
+      pending.cur = { i: Math.round(chart.idxAt(p.x)), p: curP };   // 预览同样对齐K线中央竖轴
       requestRender();
       return;
     }
@@ -1190,6 +1377,8 @@
             pt.p = state.snap ? state.snap.p : chart.priceAt(p.y);
           } else {
             pt.i = chart.idxAt(p.x);
+            // 箭头：拖动手柄（=移动整个箭头）时索引取整，保持锁定在K线中央竖轴上
+            if (isArrowType(dh.type)) pt.i = Math.round(pt.i);
             // Shift 锁定水平：线段/趋势线/射线拖端点时价格不变，仅沿水平轴移动
             if (shiftHeld && isHorizType(dh.type)) {
               pt.p = (drag.handle === 0 ? drag.orig.p1 : (drag.handle === 1 ? drag.orig.p2 : drag.orig.p3)).p;
@@ -1205,6 +1394,12 @@
       if (db) {
         if (isPnlType(db.type)) {
           /* 盈亏工具：开仓/左边界固定，禁止整体平移（只能调整右边界） */
+        } else if (isArrowType(db.type)) {
+          /* 箭头是单点标记（图形整体以 p1 为中心）：拖动箭身时直接把箭头中心绑定到光标上，
+           * 横向取整锁定在最近K线中央竖轴、纵向取光标所在价位（磁吸优先）——
+           * 忽略抓取点偏移，箭头中心与（已同步吸附的）十字光标逐帧同格，不滞后、不错位。 */
+          db.p1.i = Math.round(chart.idxAt(p.x));
+          db.p1.p = state.snap ? state.snap.p : chart.priceAt(p.y);
         } else {
           var di = chart.idxAt(p.x) - chart.idxAt(drag.start.x);
           // Shift 锁定水平：整体只沿水平轴平移（价格位移归零）；否则按磁吸后的落点计算位移
@@ -1451,32 +1646,77 @@
       if (x2 >= pl.x - 10 && x2 <= pl.x + pl.w + 10) markerCross(ctx, x2, y2, col);
     });
 
-    /* 复盘中的历史交易：进场点（箭头）+ 平仓点（叉号）+ 连线 */
+    /* 复盘中的历史交易路径：进场箭头 + 平仓箭头 + 高亮虚线
+     * 颜色与形状绑定操作方向：买入类（做多开仓/做空平仓）= 红色上箭头▲，卖出类（做空开仓/做多平仓）= 绿色下箭头▼；
+     * 位置区分开与平且整体置于整根K线之外：做多时开仓箭头在下影线下方、平仓箭头在上影线上方，做空时恰好相反。
+     * 虚线上不再画任何中点箭头，连线颜色沿用盈亏色（盈红亏绿） */
     if (replayTrade && replayTrade.entryIdx != null && replayTrade.exitIdx != null) {
       var rx1 = c.x(replayTrade.entryIdx), ry1 = c.y(replayTrade.entry);
       var rx2 = c.x(replayTrade.exitIdx), ry2 = c.y(replayTrade.exit);
-      var rCol = replayTrade.pnl >= 0 ? MK.win : MK.loss;
+      var rCol = replayTrade.pnl >= 0 ? MK.win : MK.loss;   // 连线/光晕：盈亏色
+      var rLong = replayTrade.side === 'buy';
+      var eCol = rLong ? MK.buy : MK.sell;                  // 进场箭头：开多=红▲、开空=绿▼
+      var xCol = rLong ? MK.sell : MK.buy;                  // 平仓箭头：平多=绿▼、平空=红▲（固定方向色，不随盈亏变）
       var rv1 = rx1 >= pl.x - 60 && rx1 <= pl.x + pl.w + 60;
       var rv2 = rx2 >= pl.x - 60 && rx2 <= pl.x + pl.w + 60;
+      var sdX = rx2 - rx1, sdY = ry2 - ry1, sLen = Math.sqrt(sdX * sdX + sdY * sdY);
       if (rv1 || rv2) {
         ctx.save();
-        ctx.globalAlpha = 0.55;
+        /* ① 底层柔光光晕：加粗的半透明描边，把整段路径衬出来（过短时省略避免糊成一团） */
+        if (sLen > 10) {
+          ctx.globalAlpha = 0.18;
+          ctx.strokeStyle = rCol;
+          ctx.lineWidth = 9;
+          ctx.lineCap = 'round';
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(rx1, ry1); ctx.lineTo(rx2, ry2);
+          ctx.stroke();
+        }
+        /* ② 上层亮虚线：主体连线，高对比清晰可辨（线上不再添加任何箭头） */
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = rCol;
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 2.1;
+        ctx.setLineDash([7, 5]);
         ctx.beginPath();
         ctx.moveTo(rx1, ry1); ctx.lineTo(rx2, ry2);
         ctx.stroke();
         ctx.restore();
       }
-      /* 进场标记：多=向上三角(红)、空=向下三角(绿)（箭头下方补一小段竖线增强辨识） */
+      /* ③ 进场箭头（无文字角标）：买入=红上箭头▲置于开仓K线下影线下方、卖出=绿下箭头▼置于上影线上方（整根K线之外） */
       if (rv1) {
-        markerArrow(ctx, rx1, ry1 + (replayTrade.side === 'buy' ? 9 : -9),
-          replayTrade.side === 'buy' ? 1 : -1,
-          replayTrade.side === 'buy' ? MK.buy : MK.sell);
+        var b1 = state.data[replayTrade.entryIdx];
+        var ax1 = arrowX(rx1, pl);
+        var ay1 = b1 ? pathArrowY(b1, rLong, c, pl) : ry1 + (rLong ? 9 : -9);
+        markerArrow(ctx, ax1, ay1, rLong ? 1 : -1, eCol);
       }
-      if (rv2) markerCross(ctx, rx2, ry2, rCol);
+      /* ④ 平仓箭头（无文字角标）：卖出平仓=绿▼置于上影线上方、买入平仓=红▲置于下影线下方（整根K线之外） */
+      if (rv2) {
+        var b2 = state.data[replayTrade.exitIdx];
+        var ax2 = arrowX(rx2, pl);
+        var ay2 = b2 ? pathArrowY(b2, !rLong, c, pl) : ry2 + (rLong ? -9 : 9);
+        markerArrow(ctx, ax2, ay2, rLong ? -1 : 1, xCol);
+      }
     }
+  }
+
+  /* 复盘信号箭头的横向落点：钳制在绘图区内侧，贴边时也不会侵入价格轴 / 价格标签区 */
+  function arrowX(x, pl) {
+    return Math.max(pl.x + 7, Math.min(pl.x + pl.w - 7, x));
+  }
+
+  /* 复盘信号箭头的纵向落点：把箭头整体放到整根K线之外，不被实体或上下影线遮挡——
+   * 买入(红上箭头▲) 置于 K线下影线下方、卖出(绿下箭头▼) 置于 K线上影线上方，与K线保持固定像素间距；
+   * 若所选一侧贴近绘图区上下边界（放不下、会压坐标轴/标签），自动翻到另一侧，
+   * 最后再做边界钳制——任何缩放级别与时间周期下都清晰可见。 */
+  function pathArrowY(b, isBuy, c, pl) {
+    var gap = 11, top = pl.y + 7, bot = pl.y + pl.h - 7;
+    var y = isBuy ? c.y(b.l) + gap : c.y(b.h) - gap;
+    if (isBuy && y > bot) y = c.y(b.h) - gap;        // 下影线下方放不下 → 翻到上影线上方
+    else if (!isBuy && y < top) y = c.y(b.l) + gap;  // 上影线上方放不下 → 翻到下影线下方
+    if (y < top) y = top;
+    if (y > bot) y = bot;
+    return y;
   }
 
   function markerArrow(ctx, x, y, dir, color) {
@@ -1516,15 +1756,44 @@
   /* ================= 历史成交记录（持久化） ================= */
   var HIST_KEY = 'kline_replay_history_v1';
   var hist = { list: [], seen: {} };
-  var curTradeUid = null;
-  var replayTrade = null;   // 复盘中的历史交易 {entryIdx,exitIdx,entry,exit,side,pnl}，用于在主图上标注进出场
+  var replayTrade = null;   // 复盘中的历史交易 {entryIdx,exitIdx,entry,exit,side,pnl,uid}，用于在主图上标注进出场
 
   function histLoad() {
     hist.list = []; hist.seen = {};
     try {
       var all = JSON.parse(localStorage.getItem(HIST_KEY) || '{}');
-      var arr = all[state.symbol];
-      if (Array.isArray(arr)) hist.list = arr;
+      var arr = Array.isArray(all[state.symbol]) ? all[state.symbol].slice() : [];
+      /* 键名迁移：数据集 label 变化会让历史记录的存储键漂移（如 "BTCUSDT · 5分" → "BTCUSDT"），
+       * 把所有以当前 symbol 开头的旧键合并回来，避免升级后看起来"丢"了历史。
+       * 去重键 = uid 去掉 symbol 前缀后的部分（旧记录的 uid 前缀是旧键名）。 */
+      var legacy = [], migrated = false;
+      for (var k in all) {
+        if (k !== state.symbol && typeof k === 'string' && k.indexOf(state.symbol) === 0 && Array.isArray(all[k])) {
+          legacy = legacy.concat(all[k]);
+          delete all[k];
+          migrated = true;
+        }
+      }
+      if (legacy.length) {
+        var coreSeen = {};
+        arr.forEach(function (r) { if (r && r.uid) coreSeen[r.uid.slice(r.uid.indexOf('#') + 1)] = 1; });
+        for (var i = 0; i < legacy.length; i++) {
+          var r = legacy[i];
+          if (!r || !r.uid) continue;
+          var core = r.uid.slice(r.uid.indexOf('#') + 1);
+          if (coreSeen[core]) continue;
+          coreSeen[core] = 1;
+          r.symbol = state.symbol;
+          r.uid = state.symbol + '#' + core;
+          arr.push(r);
+        }
+        migrated = true;
+      }
+      hist.list = arr;
+      if (migrated) {
+        all[state.symbol] = arr;
+        localStorage.setItem(HIST_KEY, JSON.stringify(all));
+      }
     } catch (e) { }
     hist.list.forEach(function (r) { if (r && r.uid) hist.seen[r.uid] = 1; });
     historyDirty = true;
@@ -1579,6 +1848,7 @@
       entryTime: t.entryTime, exitTime: t.exitTime,
       pnl: t.pnl, fee: t.fee || 0, reason: t.reason,
       bars: t.bars, note: '',
+      savedAt: Date.now(),          // 训练发生时刻（真实时钟），历史记录按此日期分组
       period: DataUtil.periodText(chart.interval),
       seg: seg,
       off0: clamp(t.entryIdx - from, 0, Math.max(0, seg.length - 1)),
@@ -1600,193 +1870,378 @@
     if (added) { histPersist(); historyDirty = true; }
   }
 
+  /* 训练发生日期：取真实训练时刻 savedAt 的本地日期（旧记录无此字段则归入「未知日期」） */
+  function histDayKey(ts) {
+    var d = new Date(ts);
+    if (!ts || isNaN(d.getTime())) return '未知日期';
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  /* 删除单笔历史记录：立即从列表移除，其余记录原样保留。
+   * 注意保留 hist.seen 中的 uid 标记，否则下一次 histSync 会把同一笔交易重新归档回来。 */
+  function deleteHist(uid) {
+    var i = -1;
+    for (var k = 0; k < hist.list.length; k++) {
+      if (hist.list[k] && hist.list[k].uid === uid) { i = k; break; }
+    }
+    if (i < 0) return;
+    /* 二次确认：删除单笔不可恢复，明确告知是哪一条 */
+    var r0 = hist.list[i];
+    if (!confirm('确定删除这条历史记录？\n' +
+      (r0.side === 'buy' ? '做多' : '做空') + ' · 盈亏 ' + sgn(r0.pnl) +
+      (r0.savedAt ? ' · ' + histDayKey(r0.savedAt) : '') +
+      '\n删除后无法恢复。')) return;
+    /* 确认后重新定位（列表可能在确认期间被刷新） */
+    i = -1;
+    for (var k2 = 0; k2 < hist.list.length; k2++) {
+      if (hist.list[k2] && hist.list[k2].uid === uid) { i = k2; break; }
+    }
+    if (i < 0) return;
+    hist.list.splice(i, 1);
+    if (noteEditingUid === uid) closeNoteEditor();                   // 该笔的备注编辑区同步收起
+    if (replayTrade && replayTrade.uid === uid) replayTrade = null;   // 主图上该笔的复盘标记一并清除
+    histPersist(); historyDirty = true; renderHistory(); renderStats(); requestRender();
+    toast('已删除该条历史记录', 'ok');
+  }
+
+  /* 星标收藏：点亮 = 收藏该笔记录，随历史一起持久化（fav 字段）。
+   * 收藏状态不影响统计口径 —— 统计始终基于现存记录。 */
+  function toggleHistFav(uid) {
+    for (var i = 0; i < hist.list.length; i++) {
+      var r = hist.list[i];
+      if (r && r.uid === uid) {
+        r.fav = !r.fav;
+        histPersist(); historyDirty = true; renderHistory();
+        toast(r.fav ? '已收藏该记录' : '已取消收藏', 'ok');
+        return;
+      }
+    }
+  }
+
+  /* ================= 历史记录右键菜单（备注 / 删除） ================= */
+  var ctxHistUid = null;   // 右键菜单当前指向的历史记录 uid
+  function openHistMenu(x, y, uid) {
+    ctxHistUid = uid;
+    var m = $('histMenu');
+    if (!m) return;
+    /* 菜单项按记录当前状态动态标注：已有备注显示「查看 / 编辑备注」 */
+    var rec = null;
+    for (var i = 0; i < hist.list.length; i++) {
+      var r0 = hist.list[i];
+      if (r0 && r0.uid === uid) { rec = r0; break; }
+    }
+    var nb = $('hmNote');
+    if (nb) {
+      if (rec && rec.note) { nb.textContent = '查看备注'; nb.title = '查看 / 编辑该记录的备注'; }
+      else { nb.textContent = '添加备注'; nb.title = '为该记录添加备注'; }
+    }
+    m.hidden = false;
+    var mw = m.offsetWidth || 150, mh = m.offsetHeight || 60;
+    var vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
+    m.style.left = Math.max(0, Math.min(x + 2, vw - mw - 4)) + 'px';
+    m.style.top = Math.max(0, Math.min(y + 2, vh - mh - 4)) + 'px';
+  }
+  function closeHistMenu() {
+    var m = $('histMenu');
+    if (m) m.hidden = true;
+    ctxHistUid = null;
+  }
+
+  /* 备注：内联编辑器 —— 不弹独立窗口。点击卡片「✎」小画笔（或右键菜单「查看 / 添加备注」），
+   * 在右侧栏该记录卡片正下方展开备注编辑区，可边看图边备注。再次点击同一画笔 = 手动收起（折叠）；
+   * 点开任意一条交易记录时默认自动展开并保持展开，仅切换到另一条不同记录或手动收起才折叠。
+   * 回车 = 换行（textarea 默认行为，绝不拦截也不作为提交），需鼠标点「保存」确认；
+   * Esc / 取消 = 收起不改动；清空内容保存 = 删除备注；与原备注相同则不重复落账。
+   * note 随 histPersist 持久化。 */
+  var noteEditingUid = null;   // 当前展开备注编辑器的记录 uid（null = 全部收起）
+  var noteDraft = '';          // 编辑器当前草稿（textarea input 事件实时同步）
+  var noteSaveTimer = null;    // 自动保存防抖定时器
+  function openNoteEditor(uid) {
+    if (noteEditingUid === uid) return;   // 已展开：保持展开状态（不自动收起，符合「保持展开」规则）
+    if (noteEditingUid) flushNoteEditor(true);   // 切换到其他记录前，自动保存上一笔的草稿（静默）
+    var rec = null;
+    for (var i = 0; i < hist.list.length; i++) {
+      var r = hist.list[i];
+      if (r && r.uid === uid) { rec = r; break; }
+    }
+    if (!rec) return;
+    noteEditingUid = uid;
+    noteDraft = rec.note || '';
+    renderHistory();
+    focusNoteInput();
+  }
+  function closeNoteEditor() {
+    if (noteSaveTimer) { clearTimeout(noteSaveTimer); noteSaveTimer = null; }
+    noteEditingUid = null;
+    noteDraft = '';
+  }
+  /* 自动保存：把当前草稿落账到对应记录（不关闭编辑器、不重渲染，避免打断输入）。
+   * 返回是否实际保存。silent=true 时不弹提示（打字过程中的防抖自动保存）。 */
+  function flushNoteEditor(silent) {
+    if (noteSaveTimer) { clearTimeout(noteSaveTimer); noteSaveTimer = null; }
+    var uid = noteEditingUid;
+    if (!uid) return false;
+    var rec = null;
+    for (var i = 0; i < hist.list.length; i++) {
+      var r = hist.list[i];
+      if (r && r.uid === uid) { rec = r; break; }
+    }
+    if (!rec) return false;
+    var txt = String(noteDraft || '').trim();
+    if (txt === (rec.note || '').trim()) return false;   // 未变化：不落账、不提示
+    rec.note = txt;
+    histPersist(); historyDirty = true;
+    /* 只更新该卡片的画笔高亮，不整表重渲染（保持输入焦点）。
+     * 必须保留 editing 激活态（当前正编辑该笔），仅切换「是否有备注」的 on 状态 */
+    var box = $('histList');
+    if (box && box.querySelector) {
+      var btn = box.querySelector('[data-note="' + uid + '"]');
+      if (btn) {
+        var isEditing = (noteEditingUid === uid);
+        btn.className = 'hist-note-btn' + (txt ? ' on' : '') + (isEditing ? ' editing' : '');
+        btn.title = isEditing ? '备注编辑中 · 点击画笔收起' : (txt ? '查看 / 编辑备注' : '添加备注');
+      }
+    }
+    if (!silent) toast(txt ? '备注已自动保存' : '备注已清除', 'ok');
+    return true;
+  }
+  /* 自动保存并收起编辑器：点击其他记录 / 空白区域 / Esc 时触发，防止内容丢失 */
+  function flushNoteClose() {
+    var changed = flushNoteEditor(false);
+    if (noteEditingUid || changed) { closeNoteEditor(); renderHistory(); }
+  }
+  function focusNoteInput() {
+    var box = $('histList');
+    if (box && box.querySelector) {
+      var ta = box.querySelector('[data-note-input]');
+      if (ta && ta.focus) {
+        /* preventScroll：聚焦不得引发列表滚动。真实浏览器中 focus() 会把编辑器滚入可视区，
+         * 列表内容整体上移后编辑器恰好滑到画笔原位置——用户再次点击画笔时实际点在
+         * 编辑器上而被守卫吞掉，表现为「备注栏无法收起」。 */
+        try { ta.focus({ preventScroll: true }); }
+        catch (e) { ta.focus(); }
+      }
+    }
+  }
+  function saveHistNote() { flushNoteEditor(false); }   // 显式落账（编辑器保持打开），供调试/兼容
+
+  /* 视口定位：把一整笔交易（进场→平仓）带进可见区域。
+   * seek() 只在 state.follow 时才滚动，且 followLatest 仅处理「最新K线越过固定位置」的情形，
+   * 因此往回跳到更早的交易时视口不会移动 —— 这里显式把该笔交易滚入画面。 */
+  function revealTrade(eI, xI) {
+    if (eI < 0) eI = xI;
+    if (xI < 0) xI = eI;
+    if (eI < 0) return;
+    var lo = Math.min(eI, xI), hi = Math.max(eI, xI);
+    var vc = chart.visibleCount();
+    var span = hi - lo + 1;
+    if (span <= vc * 0.82) chart.scrollToIndex(hi, 0.18);        // 宽松：平仓点落在回放固定位置，进出场同屏
+    else if (span <= vc * 0.96) chart.scrollToIndex(lo, 0.97);   // 稍紧：进场点靠左边缘，尽量同屏
+    else chart.scrollToIndex(hi, 0.18);                          // 放不下：优先保证平仓点（当前回放位置）可见
+    chart.clampOffset();
+    requestRender();
+  }
+
   function renderHistory() {
     var box = $('histList');
     if (!hist.list.length) {
       box.innerHTML = '<div class="empty">暂无历史成交记录<br><span style="font-size:11px">平仓后自动记录并保存到本地</span></div>';
       return;
     }
-    var html = '';
-    for (var i = hist.list.length - 1; i >= 0; i--) {
+    /* 按训练发生日期分组（真实时钟 savedAt，而非图表中的K线时间）：
+     * 同一天的训练归入一组并标注日期，组内/组间均按训练时间倒序 */
+    var groups = [], gmap = {};
+    for (var i = 0; i < hist.list.length; i++) {
       var r = hist.list[i];
       if (!r || !r.uid) continue;
-      html += '<div class="card hist-card" data-uid="' + esc(r.uid) + '">' +
-        '<div class="card-head" style="margin-bottom:2px">' +
-        '<span class="tag ' + (r.side === 'buy' ? 'buy' : 'sell') + '">' + (r.side === 'buy' ? '多' : '空') + ' ' + trimNum(r.qty) + '</span>' +
-        '<span class="mono ' + pnlCls(r.pnl) + '" style="font-weight:600">' + sgn(r.pnl) + '</span>' +
-        '</div>' +
-        '<div class="grid2">' +
-        '<span>开/平<b>' + fmt(r.entry) + ' → ' + fmt(r.exit) + '</b></span>' +
-        '<span>平仓时间<b>' + fmtTime(r.exitTime) + '</b></span>' +
-        '</div>' +
-        (r.note ? '<div class="hist-note">' + esc(r.note.length > 40 ? r.note.slice(0, 40) + '…' : r.note) + '</div>' : '') +
-        '</div>';
+      var ts = r.savedAt || 0;
+      var key = histDayKey(ts);
+      var g = gmap[key];
+      if (!g) { g = { key: key, ts: ts, items: [] }; gmap[key] = g; groups.push(g); }
+      if (ts > g.ts) g.ts = ts;
+      g.items.push(r);
+    }
+    groups.sort(function (a, b) { return b.ts - a.ts; });
+    var html = '';
+    for (var gi = 0; gi < groups.length; gi++) {
+      var gg = groups[gi];
+      var arr = gg.items.slice().sort(function (a, b) { return (b.savedAt || 0) - (a.savedAt || 0); });
+      html += '<div class="hist-group">' +
+        '<div class="hist-day"><span>' + esc(gg.key) + '</span><span class="hist-day-n">' + arr.length + ' 笔</span></div>';
+      for (var k = 0; k < arr.length; k++) {
+        var r2 = arr[k];
+        /* 精简：只显示开单方向与盈亏 + 收藏星标，隐藏价格、时间、备注等冗余信息
+         * 备注文本不直接展示在卡片上：点击卡片上的「✎」小画笔即可直接打开备注弹窗查看/修改
+         * （有备注时画笔高亮；右键菜单「查看/添加备注」入口同样保留） */
+        /* 盈亏百分比 = 盈亏 ÷ 持仓名义价值（|entry|×|qty|）×100；旧记录缺 entry/qty 时留空占位，
+         * 保证各卡片「画笔/星标」两列水平对齐 */
+        var hpct = '<span class="mono ' + pnlCls(r2.pnl) + ' hist-pnl-pct">';
+        if (r2.entry && r2.qty) {
+          var hpBase = Math.abs(Number(r2.entry)) * Math.abs(Number(r2.qty));
+          if (hpBase > 0) hpct += '(' + (r2.pnl >= 0 ? '+' : '') + (r2.pnl / hpBase * 100).toFixed(2) + '%)';
+        }
+        hpct += '</span>';
+        /* 画笔按钮：editing=当前正在编辑（激活态，强提示）；note=该笔已有备注（高亮）；
+         * 二者独立——「有备注」不等于「正在编辑」，避免用户混淆当前选中项 */
+        var nbEditing = (noteEditingUid === r2.uid);
+        var nbCls = 'hist-note-btn' + (r2.note ? ' on' : '') + (nbEditing ? ' editing' : '');
+        var nbTitle = nbEditing ? '备注编辑中 · 点击画笔收起' : (r2.note ? '查看 / 编辑备注' : '添加备注');
+        var nbGlyph = nbEditing ? '&#9999;' : '&#9998;';   // 激活态切换为更醒目的铅笔图标
+        html += '<div class="card hist-card' + (r2.fav ? ' fav' : '') + '" data-uid="' + esc(r2.uid) + '">' +
+          '<span class="tag ' + (r2.side === 'buy' ? 'buy' : 'sell') + '">' + (r2.side === 'buy' ? '多' : '空') + '</span>' +
+          '<span class="mono ' + pnlCls(r2.pnl) + ' hist-pnl">' + sgn(r2.pnl) + '</span>' + hpct +
+          '<button class="' + nbCls + '" data-note="' + esc(r2.uid) + '" title="' + nbTitle + '">' + nbGlyph + '</button>' +
+          '<button class="hist-star' + (r2.fav ? ' on' : '') + '" data-star="' + esc(r2.uid) + '" title="' + (r2.fav ? '取消收藏' : '收藏这条记录') + '">' + (r2.fav ? '&#9733;' : '&#9734;') + '</button>' +
+          '</div>';
+        /* 内联备注编辑器：展开在该卡片正下方（右侧栏内，不弹独立窗口），可边看图边备注。
+         * 自动保存：输入停顿后自动落账；切换到其他记录 / 再次点击画笔 / Esc 收起时也会先自动保存，
+         * 因此无需「保存」按钮，忘点保存也不会丢内容。点击图表或列表空白处不会收起（保持展开）。 */
+        if (noteEditingUid === r2.uid) {
+          html += '<div class="note-editor" data-note-editor="' + esc(r2.uid) + '">' +
+            '<textarea id="noteInput" data-note-input="' + esc(r2.uid) + '" rows="3" placeholder="输入备注，自动保存…">' + esc(noteDraft || '') + '</textarea>' +
+            '</div>';
+        }
+      }
+      html += '</div>';
     }
     box.innerHTML = html;
+    fitNoteInput();
     historyDirty = false;
+  }
+
+  /* 备注输入框自动高度：按内容撑开，保证文字全部展示（不出现内部滚动条） */
+  function fitNoteInput() {
+    var ta = $('noteInput');
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.max(ta.scrollHeight, 0) + 'px';
   }
 
   function bindHist() {
     $('histList').addEventListener('click', function (e) {
+      /* 备注编辑器内部点击（textarea 聚焦/定位光标等）：直接放行输入，
+       * 不触发收起、不触发「定位交易」。注意 .note-editor 是卡片的兄弟节点
+       * 而非其内部子节点——若不排除，点击输入框会被误判为「点击空白处」而收起编辑器。 */
+      if (e.target.closest && e.target.closest('[data-note-editor]')) {
+        e.stopPropagation();
+        return;
+      }
+      /* 小画笔：仅负责展开 / 收起对应的备注栏，绝不触发视图定位（与点击卡片严格区分）。
+       * 再次点击同一画笔 = 手动收起备注（显式手动折叠）；
+       * 点击其他记录的画笔 = 仅切换备注（旧备注先自动保存、新备注展开），不跳转图表。 */
+      var nb = e.target.closest('[data-note]');
+      if (nb) {
+        e.stopPropagation();
+        var penUid = nb.dataset.note;
+        if (noteEditingUid === penUid) { flushNoteClose(); return; }   // 手动收起（当前已展开）
+        openNoteEditor(penUid);   // 仅展开/收起备注，不触发任何定位操作
+        return;
+      }
+      /* 星标收藏优先，且不冒泡触发「定位交易」 */
+      var star = e.target.closest('[data-star]');
+      if (star) { e.stopPropagation(); toggleHistFav(star.dataset.star); return; }
+      var card = e.target.closest('[data-uid]');
+      /* 点击列表空白处：不再收起备注（保持展开，符合「保持展开」规则；草稿仍有输入防抖自动保存） */
+      if (!card) { return; }
+      /* 点击卡片 = 定位该笔交易 + 自动展开备注编辑器；已展开则保持展开（仅重新定位，不收起） */
+      var uid = card.dataset.uid;
+      if (noteEditingUid === uid) { jumpToTradeByUid(uid); return; }   // 同一条记录：保持展开
+      jumpToTradeByUid(uid);
+      openNoteEditor(uid);
+    });
+    /* 备注输入实时同步草稿并自动撑高；输入停顿 ~0.8s 后自动保存（无需点保存按钮） */
+    $('histList').addEventListener('input', function (e) {
+      var ta = e.target && e.target.closest && e.target.closest('[data-note-input]');
+      if (!ta) return;
+      noteDraft = ta.value || '';
+      fitNoteInput();
+      if (noteSaveTimer) clearTimeout(noteSaveTimer);
+      noteSaveTimer = setTimeout(function () { noteSaveTimer = null; flushNoteEditor(true); }, 800);
+    });
+    /* 编辑区内 Esc = 自动保存并收起（不再丢弃内容），不冒泡给全局快捷键 */
+    $('histList').addEventListener('keydown', function (e) {
+      var ta = e.target && e.target.closest && e.target.closest('[data-note-input]');
+      if (!ta) return;
+      var kk = (e.key || '').toLowerCase();
+      if (kk === 'escape' || kk === 'esc') {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        flushNoteClose();
+      }
+      /* 回车不拦截：textarea 默认换行，不作为提交 */
+    });
+    /* 注意：不再因「点击 / 拖动图表（侧栏以外）」而自动收起备注。
+     * 需求：点开交易记录后备注栏保持展开；仅「切换到另一条不同记录」或「手动收起
+     * （再次点击同一画笔 / Esc）」才收起。内容不会丢失——输入停顿 ~0.8s 自动保存，
+     * 切换 / 手动收起时也会先自动保存。 */
+    /* 右键卡片 → 菜单（删除），替代原卡片上的叉号按钮 */
+    $('histList').addEventListener('contextmenu', function (e) {
       var card = e.target.closest('[data-uid]');
       if (!card) return;
-      openTradeModal(card.dataset.uid);
+      if (e.preventDefault) e.preventDefault();
+      e.stopPropagation();
+      openHistMenu(e.clientX || 0, e.clientY || 0, card.dataset.uid);
     });
+    var hm = $('histMenu');
+    if (hm) {
+      hm.addEventListener('click', function (e) {
+        var b = e.target.closest('.cm-item');
+        if (!b) return;
+        var uid = ctxHistUid;
+        closeHistMenu();
+        if (b.dataset.act === 'note' && uid) openNoteEditor(uid);
+        else if (b.dataset.act === 'del' && uid) deleteHist(uid);
+      });
+      /* 点击菜单外 / Esc 关闭 */
+      document.addEventListener('mousedown', function (e) {
+        if (hm.hidden) return;
+        if (e.target && e.target.closest && e.target.closest('#histMenu')) return;
+        closeHistMenu();
+      });
+      window.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && !hm.hidden) closeHistMenu();
+      });
+    }
     $('btnClearHist').onclick = function () {
       if (!hist.list.length) { toast('历史记录已为空'); return; }
       if (!confirm('确定清空「' + state.symbol + '」的全部 ' + hist.list.length + ' 条历史成交记录？此操作不可恢复。')) return;
       hist.list = []; hist.seen = {};
+      closeNoteEditor();
       replayTrade = null;
-      histPersist(); historyDirty = true; renderHistory();
+      histPersist(); historyDirty = true; renderHistory(); renderStats();
       toast('历史记录已清空', 'ok');
     };
   }
 
-  /* ---- 交易详情弹窗 ---- */
-  function bindTradeModal() {
-    bindHist();
-    $('btnTradeClose').onclick = closeTradeModal;
-    $('btnTmCancel').onclick = closeTradeModal;
-    $('btnTmSave').onclick = function () {
-      var rec = hist.list.find(function (r) { return r && r.uid === curTradeUid; });
-      if (!rec) return;
-      rec.note = $('tmNote').value;
-      histPersist(); historyDirty = true; renderHistory();
-      toast('备注已保存', 'ok');
-    };
-    $('btnTmJump').onclick = function () {
-      var rec = hist.list.find(function (r) { return r && r.uid === curTradeUid; });
-      if (!rec) return;
-      var t = rec.exitTime;
-      var idx = -1;
-      for (var i = 0; i < state.data.length; i++) {
-        if (state.data[i].t <= t) idx = i; else break;
-      }
-      if (idx < state.startIdx) idx = state.startIdx;
-      if (idx < 0 || !state.data.length) { toast('当前数据中找不到该时间', 'err'); return; }
-      pause();
-      seek(idx);
-      closeTradeModal();
-      /* 记录该笔历史交易的进出场位置，供主图标注回溯 */
-      replayTrade = replayMarkerFor(rec);
-      /* 若进场点落在视口左侧之外，回卷视口让「进场点」也进入画面，便于同时看清进出场 */
-      if (replayTrade && replayTrade.entryIdx >= 0) {
-        var eI = replayTrade.entryIdx;
-        if (chart.x(eI) < chart.plot.x) chart.scrollToIndex(eI, 0.03);
-        chart.clampOffset();
-        requestRender();
-      }
-      toast('已跳到该笔交易平仓处', 'ok');
-    };
-    $('tradeModal').addEventListener('mousedown', function (e) {
-      if (e.target === this) closeTradeModal();
-    });
-  }
-
-  function openTradeModal(uid) {
+  /* ---- 点击历史记录 → 直接在当前图表定位该笔交易 ----
+   * 不弹详情、不进额外界面：把回放位置跳到平仓K线，并在主图上以
+   * 「进场箭头 + 平仓箭头 + 高亮虚线」标注整段交易路径。 */
+  function jumpToTradeByUid(uid) {
     var rec = null;
     for (var i = 0; i < hist.list.length; i++) if (hist.list[i] && hist.list[i].uid === uid) { rec = hist.list[i]; break; }
     if (!rec) return;
-    curTradeUid = uid;
-    $('tmHead').innerHTML =
-      '<span class="tag ' + (rec.side === 'buy' ? 'buy' : 'sell') + '">' + (rec.side === 'buy' ? '做多' : '做空') + ' ' + trimNum(rec.qty) + ' 手</span>' +
-      '<span class="mono ' + pnlCls(rec.pnl) + '" style="font-weight:700;font-size:15px">' + sgn(rec.pnl) + '</span>' +
-      '<span style="color:#8b93a1;font-size:11px">' + esc(rec.period || '') + ' · ' + esc(rec.symbol || '') + '</span>';
-    $('tmGrid').innerHTML =
-      '<div><div class="k">开仓价</div><div class="v">' + fmt(rec.entry) + '</div></div>' +
-      '<div><div class="k">平仓价</div><div class="v">' + fmt(rec.exit) + '</div></div>' +
-      '<div><div class="k">开仓时间</div><div class="v">' + fmtFull(rec.entryTime) + '</div></div>' +
-      '<div><div class="k">平仓时间</div><div class="v">' + fmtFull(rec.exitTime) + '</div></div>' +
-      '<div><div class="k">平仓原因</div><div class="v">' + esc(rec.reason || '--') + '</div></div>' +
-      '<div><div class="k">持有 / 手续费</div><div class="v">' + (rec.bars || 0) + '根 / ' + (rec.fee || 0).toFixed(2) + '</div></div>';
-    $('tmNote').value = rec.note || '';
-    $('tradeModal').hidden = false;
-    drawTradeChart(rec);
-  }
-
-  function closeTradeModal() {
-    $('tradeModal').hidden = true;
-    curTradeUid = null;
-  }
-
-  /* 详情弹窗内的K线波段小图 */
-  function drawTradeChart(rec) {
-    var cv = $('tradeChart');
-    var w = cv.clientWidth || 420, h = 190;
-    var dpr = window.devicePixelRatio || 1;
-    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-    cv.style.height = h + 'px';
-    var ctx = cv.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    ctx.font = '10px ' + FONT;
-    var seg = rec.seg || [];
-    if (seg.length < 2) {
-      ctx.fillStyle = '#666e80'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('该记录没有K线波段数据（可能跨周期后产生）', w / 2, h / 2);
-      return;
+    var marker = replayMarkerFor(rec);
+    if (!marker) { toast('当前数据中找不到该时间', 'err'); return; }
+    var eI = marker.entryIdx, xI = marker.exitIdx;
+    if (xI < 0 || !state.fullData || !state.fullData[xI]) { toast('当前数据中找不到该平仓位', 'err'); return; }
+    /* 精准停在平仓K线这一终点：当前回放位置 = 平仓桶的完整闭合终点（已播放基础K根数），
+     * 画面只显示到该桶为止，绝不越过/延伸出平仓之后的K线。 */
+    var xBase = state.fullData[xI]._e;
+    /* 若平仓位落在当前回放起点（startBase）之前，seek 无法回退到该处；
+     * 把起点下移到进场桶开头，确保能真实重放到平仓，且端点恰为平仓K线、不往前越界显示。 */
+    if (xBase < state.startBase) {
+      var sBase = (eI >= 0 && state.fullData[eI]) ? Math.max(1, state.fullData[eI]._s + 1) : Math.max(1, xBase);
+      setStartBase(sBase);   // 内部会 pause()+resetReplay()，重置到新起点
     }
-    var padL = 10, padR = 60, padT = 14, padB = 20;
-    var iw = w - padL - padR, ih = h - padT - padB;
-    var hi = -Infinity, lo = Infinity;
-    for (var i = 0; i < seg.length; i++) {
-      if (seg[i][2] > hi) hi = seg[i][2];
-      if (seg[i][3] < lo) lo = seg[i][3];
-    }
-    var span0 = (hi - lo) || 1;
-    hi += span0 * 0.05; lo -= span0 * 0.05;
-    var span = hi - lo;
-    function X(i) { return padL + (i + 0.5) / seg.length * iw; }
-    function Y(p) { return padT + (hi - p) / span * ih; }
-    var bw = Math.max(1, iw / seg.length * 0.62);
-
-    // 网格
-    ctx.strokeStyle = '#242938'; ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(padL, padT); ctx.lineTo(padL + iw, padT);
-    ctx.moveTo(padL, padT + ih); ctx.lineTo(padL + iw, padT + ih);
-    ctx.stroke();
-
-    // K线（涨红跌绿）
-    for (var k = 0; k < seg.length; k++) {
-      var b = seg[k];
-      var up = b[4] >= b[1];
-      var col = up ? '#e34d59' : '#2ebd85';
-      var x = X(k);
-      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(x, Y(b[2])); ctx.lineTo(x, Y(b[3])); ctx.stroke();
-      var yo = Y(b[1]), yc = Y(b[4]);
-      ctx.fillRect(x - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
-    }
-
-    // 开平仓
-    var i0 = clamp(rec.off0 || 0, 0, seg.length - 1);
-    var i1 = clamp(rec.off1 || 0, 0, seg.length - 1);
-    var x0 = X(i0), y0 = Y(rec.entry), x1 = X(i1), y1 = Y(rec.exit);
-    var colLine = rec.pnl >= 0 ? '#e34d59' : '#2ebd85';
-    ctx.save();
-    ctx.globalAlpha = 0.6;
-    ctx.strokeStyle = colLine; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-    ctx.restore();
-
-    // 开仓箭头（多=上三角红，空=下三角绿）/ 平仓叉号
-    markerArrow(ctx, x0, rec.side === 'buy' ? y0 + 9 : y0 - 9, rec.side === 'buy' ? 1 : -1, rec.side === 'buy' ? '#e34d59' : '#2ebd85');
-    markerCross(ctx, x1, y1, colLine);
-
-    // 右侧价格标签
-    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#4c8dff';
-    ctx.fillText('开 ' + fmt(rec.entry), padL + iw + 6, y0);
-    ctx.fillStyle = colLine;
-    ctx.fillText('平 ' + fmt(rec.exit), padL + iw + 6, y1);
-
-    // 时间
-    ctx.fillStyle = '#787b86'; ctx.textBaseline = 'top';
-    ctx.textAlign = 'left';
-    ctx.fillText(fmtTime(seg[0][0]), padL, padT + ih + 4);
-    ctx.textAlign = 'right';
-    ctx.fillText(fmtTime(seg[seg.length - 1][0]), padL + iw, padT + ih + 4);
+    pause();
+    seek(xI);                 // idx == xI，chart.maxIndex == xI → 只显示到平仓K线为止
+    /* 记录该笔历史交易的进出场位置，供主图标注回溯 */
+    replayTrade = marker;
+    replayTrade.uid = rec.uid;
+    /* 关键：把整段交易滚进可见区域，且平仓点优先落在回放固定位置 */
+    revealTrade(eI, xI);
+    toast('已定位平仓处，路径已高亮', 'ok');
   }
 
   /* ================= 右侧面板 ================= */
@@ -1803,19 +2258,6 @@
       if (b.dataset.tab === 'hist') renderHistory();
     });
 
-    // 持仓列表事件委托
-    $('posList').addEventListener('click', function (e) {
-      var b = e.target.closest('button'); if (!b) return;
-      var card = b.closest('[data-pos]'); if (!card) return;
-      var id = +card.dataset.pos;
-      if (b.dataset.a === 'flat') { engine.closePosition(id); afterMutation(); toast('已平仓 #' + id, 'ok'); }
-      else if (b.dataset.a === 'save') {
-        var sl = card.querySelector('[data-f="sl"]').value;
-        var tp = card.querySelector('[data-f="tp"]').value;
-        engine.modifyPosition(id, { sl: sl, tp: tp });
-        afterMutation(); toast('已更新 #' + id, 'ok');
-      }
-    });
   }
 
   function afterMutation() {
@@ -1842,10 +2284,9 @@
 
   /* ---- 面板渲染 ---- */
   function renderPanels() {
-    $('cntPos').textContent = engine.positions.length;
     var histActive = document.querySelector('.panel[data-panel="hist"]').classList.contains('active');
     if (structureDirty || (histActive && historyDirty)) {
-      renderPositions(); renderStats(); renderTrades();
+      renderStats();
       if (histActive || historyDirty) renderHistory();
       structureDirty = false;
     } else {
@@ -1855,99 +2296,42 @@
   }
 
   function updateLiveCells() {
-    // 持仓浮动盈亏（金额 + 百分比）/ 现价 / 持有根数
-    var cur = engine.price();
-    engine.positions.forEach(function (p) {
-      var card = $('posList').querySelector('[data-pos="' + p.id + '"]');
-      if (!card) return;
-      var fl = (cur - p.entry) * p.qty * (p.side === 'buy' ? 1 : -1);
-      var pct = (cur - p.entry) * (p.side === 'buy' ? 1 : -1) / p.entry * 100;
-      var v = card.querySelector('.pnl-val');
-      if (v) {
-        v.className = 'pnl-val ' + pnlCls(fl);
-        v.childNodes[0].nodeValue = sgn(fl);          // 更新金额文本，保留百分比 <i>
-        var pctEl = card.querySelector('.pnl-pct');
-        if (pctEl) { pctEl.textContent = '(' + (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%)'; pctEl.className = 'pnl-pct ' + pnlCls(pct); }
-      }
-      var c2 = card.querySelector('.pnl-cur'); if (c2) c2.textContent = fmt(cur);
-      var hb = card.querySelector('.hold-bars'); if (hb) hb.textContent = (state.idx - p.entryIdx) + '根';
-    });
+    // 持仓面板已移除，此处只需维持统计面板的实时刷新
     var st = document.querySelector('.panel[data-panel="stats"]').classList.contains('active');
     if (st) renderStats();
   }
 
-  function renderPositions() {
-    var box = $('posList');
-    if (!engine.positions.length) { box.innerHTML = '<div class="empty">当前没有持仓<br><span style="font-size:11px">在「下单」页提交订单开始模拟</span></div>'; return; }
-    var cur = engine.price();
-    var html = '';
-    engine.positions.forEach(function (p) {
-      var fl = (cur - p.entry) * p.qty * (p.side === 'buy' ? 1 : -1);
-      var pct = (cur - p.entry) * (p.side === 'buy' ? 1 : -1) / p.entry * 100;   // 浮动盈亏百分比
-      html += '<div class="card" data-pos="' + p.id + '">' +
-        '<div class="card-head">' +
-        '<span class="tag ' + (p.side === 'buy' ? 'buy' : 'sell') + '">' + (p.side === 'buy' ? '做多' : '做空') + ' ' + trimNum(p.qty) + '</span>' +
-        '<span style="font-size:11px;color:#8b93a1">#' + p.id + ' · ' + fmtTime(p.entryTime) + '</span>' +
-        '</div>' +
-        '<div class="grid2">' +
-        '<span>开仓价<b>' + fmt(p.entry) + '</b></span>' +
-        '<span>现价<b class="pnl-cur">' + fmt(cur) + '</b></span>' +
-        '<span>浮动盈亏<b class="pnl-val ' + pnlCls(fl) + '">' + sgn(fl) + ' <i class="pnl-pct ' + pnlCls(pct) + '">(' + (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%)</i></b></span>' +
-        '<span>持有<b class="hold-bars">' + (state.idx - p.entryIdx) + '根</b></span>' +
-        '</div>' +
-        '<div class="row-edit">' +
-        '<input data-f="sl" value="' + (p.sl == null ? '' : p.sl) + '" placeholder="止损价">' +
-        '<input data-f="tp" value="' + (p.tp == null ? '' : p.tp) + '" placeholder="止盈价">' +
-        '</div>' +
-        '<div class="acts"><button data-a="save">保存修改</button><button data-a="flat" class="danger">市价平仓</button></div>' +
-        '</div>';
-    });
-    box.innerHTML = html;
-  }
-
-  function renderTrades() {
-    var box = $('tradeList');
-    if (!engine.trades.length) { box.innerHTML = '<div class="empty">暂无平仓记录</div>'; return; }
-    var html = '';
-    engine.trades.slice().reverse().forEach(function (t) {
-      html += '<div class="card" style="padding:6px 9px">' +
-        '<div class="card-head" style="margin-bottom:2px">' +
-        '<span class="tag ' + (t.side === 'buy' ? 'buy' : 'sell') + '">' + (t.side === 'buy' ? '多' : '空') + ' ' + trimNum(t.qty) + '</span>' +
-        '<span class="mono ' + pnlCls(t.pnl) + '" style="font-weight:600">' + sgn(t.pnl) + '</span>' +
-        '</div>' +
-        '<div class="grid2">' +
-        '<span>开/平<b>' + fmt(t.entry) + ' → ' + fmt(t.exit) + '</b></span>' +
-        '<span>原因<b>' + esc(t.reason) + '</b></span>' +
-        '<span>持有<b>' + t.bars + '根</b></span>' +
-        '<span>费用<b>' + t.fee.toFixed(2) + '</b></span>' +
-        '</div></div>';
-    });
-    box.innerHTML = html;
+  /* 精简统计：只算胜率 / 盈亏次数 / 盈亏金额（可作用于任意成交列表） */
+  function briefStats(list) {
+    var n = 0, win = 0, loss = 0, total = 0;
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (!r || typeof r.pnl !== 'number') continue;
+      n++; total += r.pnl;
+      if (r.pnl > 0) win++;
+      else if (r.pnl < 0) loss++;
+    }
+    return { count: n, wins: win, losses: loss, rate: n ? win / n * 100 : 0, total: total };
   }
 
   function renderStats() {
-    var s = engine.stats();
+    var cur = briefStats(engine.trades);          // 当次训练（本轮回放产生的平仓）
+    var all = briefStats(hist.list);              // 历史总训练（本地保存的全部记录）
     function cell(k, v, cls) {
       return '<div class="stat"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div></div>';
     }
-    var rr = isFinite(s.rr) ? s.rr.toFixed(2) : (s.rr === Infinity ? '∞' : '--');
-    var pf = isFinite(s.pf) ? s.pf.toFixed(2) : (s.pf === Infinity ? '∞' : '--');
+    function block(title, s) {
+      return '<div class="stats-block">' +
+        '<div class="sec-title">' + title + '<span class="stats-block-n">' + s.count + ' 笔</span></div>' +
+        '<div class="stats-grid">' +
+        cell('胜率', s.rate.toFixed(1) + '%') +
+        cell('盈亏次数', s.wins + ' 盈 / ' + s.losses + ' 亏') +
+        cell('盈亏金额', sgn(s.total), pnlCls(s.total)) +
+        '</div></div>';
+    }
     $('statsBox').innerHTML =
-      '<div class="stats-grid">' +
-      cell('平仓笔数', s.count) +
-      cell('胜率', s.winRate.toFixed(1) + '%') +
-      cell('总盈亏', sgn(s.total), pnlCls(s.total)) +
-      cell('盈亏比(均盈/均亏)', rr) +
-      cell('盈利因子', pf) +
-      cell('平均盈亏', sgn(s.avg), pnlCls(s.avg)) +
-      cell('最大单笔盈利', s.maxWin ? '+' + s.maxWin.toFixed(d()) : '--', 'pnl-up') +
-      cell('最大单笔亏损', s.maxLoss ? '-' + s.maxLoss.toFixed(d()) : '--', 'pnl-down') +
-      cell('最大回撤', (s.maxDD > 0 ? '-' : '') + s.maxDD.toFixed(d()), s.maxDD > 0 ? 'pnl-down' : '') +
-      cell('盈利/亏损笔数', s.wins + ' / ' + s.losses) +
-      cell('浮动盈亏', sgn(s.floating), pnlCls(s.floating)) +
-      cell('总权益', sgn(s.equity), pnlCls(s.equity)) +
-      '</div>' +
-      '<div class="hint" style="margin-top:10px">撮合规则：按整根K线判定，跳空按开盘价成交；同一根K线同时触及止损与止盈时保守判为<b>先止损</b>。</div>';
+      block('当次训练统计', cur) +
+      block('历史总训练统计', all);
     drawEquity();
   }
 
@@ -2218,11 +2602,6 @@
     document.addEventListener('keydown', function (e) {
       // 快捷键设置弹窗：捕获按键
       if (!$('keyModal').hidden) { handleKeyCapture(e); return; }
-      // 交易详情弹窗：Esc 关闭
-      if (!$('tradeModal').hidden) {
-        if (e.key === 'Escape') { e.preventDefault(); closeTradeModal(); }
-        return;
-      }
       // 输入框 / 下拉框内不响应快捷键，避免与输入冲突
       var tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -2270,6 +2649,7 @@
       while (acc >= stepMs && guard < 400) {
         acc -= stepMs; guard++;
         if (state.idx < state.data.length - 1) seek(state.idx + 1);
+        else if (state.basePos < state.rawData.length) seek(state.idx);   // 补齐最后一根“未走完”周期K
         else { pause(); acc = 0; break; }
       }
     }

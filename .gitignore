@@ -6,3 +6,7 @@
 Thumbs.db
 *.log
 node_modules/
+
+# 临时验证 / 截图工件（不参与发布）
+_*.png
+_*.js

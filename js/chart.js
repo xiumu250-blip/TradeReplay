@@ -20,8 +20,6 @@
       down: '#2ebd85',    // 跌 绿
       cross: '#758696',
       nowLine: '#4a4f5c',
-      volUp: 'rgba(227,77,89,.55)',
-      volDown: 'rgba(46,189,133,.55)',
       labelBg: '#363a45',
       labelText: '#d1d4dc',
       wickUp: '#e34d59',
@@ -59,8 +57,6 @@
     this.offset = 0;             // 左边缘对应的K线索引（浮点）
     this.cw = 9;                 // 单根K线宽（px）
     this.pad = { l: 8, r: 74, t: 12, b: 24 };
-    this.volRatio = 0.2;
-    this.showVolume = false;       // 成交量副图默认关闭，界面不再提供开启入口
     this.showEMA = true;           // EMA20 默认开启
     this.emaColor = '#ffd700';        // EMA20 颜色（可自定义，默认金）
     this.ema = [];
@@ -70,7 +66,7 @@
     this.drawingsRender = null;  // function(ctx, chart)
     this.overlaysRender = null;  // function(ctx, chart)
     this.w = 0; this.h = 0; this.dpr = 1;
-    this._minP = 0; this._maxP = 1; this._maxVol = 1;
+    this._minP = 0; this._maxP = 1;
     this.priceZoom = 1;          // 纵轴缩放系数：>1 拉近距离（显示为更小的价格区间）
   }
 
@@ -124,15 +120,11 @@
     },
     get pricePane() {
       var pl = this.plot;
-      var vh = this.showVolume ? Math.max(26, pl.h * this.volRatio) : 0;
-      var gap = this.showVolume ? 10 : 0;
-      return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, pl.h - vh - gap) };
+      return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, pl.h) };
     },
     get volPane() {
       var pl = this.plot;
-      if (!this.showVolume) return { x: pl.x, y: pl.y + pl.h, w: pl.w, h: 0 };
-      var vh = Math.max(26, pl.h * this.volRatio);
-      return { x: pl.x, y: pl.y + pl.h - vh, w: pl.w, h: vh };
+      return { x: pl.x, y: pl.y + pl.h, w: pl.w, h: 0 };
     },
     visibleCount: function () { return this.plot.w / this.cw; },
 
@@ -146,10 +138,6 @@
     priceAt: function (y) {
       var pp = this.pricePane;
       return this._maxP - (y - pp.y) / pp.h * (this._maxP - this._minP);
-    },
-    volY: function (v) {
-      var vp = this.volPane;
-      return vp.y + vp.h - (v / (this._maxVol || 1)) * vp.h;
     },
 
     /* ---------------- 价格区间 ---------------- */
@@ -310,15 +298,13 @@
       var pr = this.priceRange();
       this._minP = pr[0]; this._maxP = pr[1];
 
-      var pl = this.plot, pp = this.pricePane, vp = this.volPane;
+      var pl = this.plot, pp = this.pricePane;
 
-      this._volumeMax();
       this._timeGrid(pl);
       this._daySeparators(pl);
       this._priceGrid(pl);
       this._candles(pp);
       this._emaLine(pp);
-      if (this.showVolume) this._volume(vp);
       if (this.overlaysRender) this.overlaysRender(ctx, this);
       if (this.drawingsRender) this.drawingsRender(ctx, this);
       this._nowLine(pl);
@@ -344,17 +330,6 @@
       ctx.lineTo(pl.x - 0.5, pl.y + pl.h + 0.5);
       ctx.lineTo(pl.x + pl.w + 0.5, pl.y + pl.h + 0.5);
       ctx.stroke();
-    },
-
-    _volumeMax: function () {
-      var i0 = Math.max(0, Math.floor(this.offset));
-      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
-      var m = 1;
-      for (var i = i0; i <= i1; i++) {
-        var b = this.data[i];
-        if (b && b.v > m) m = b.v;
-      }
-      this._maxVol = m * 1.15;
     },
 
     _priceGrid: function (pl) {
@@ -441,33 +416,6 @@
           ctx.fillRect(cx - bw / 2, top, bw, hgt);
         }
       }
-    },
-
-    _volume: function (vp) {
-      var ctx = this.ctx;
-      var i0 = Math.max(0, Math.floor(this.offset));
-      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
-      var bw = Math.max(1, this.cw - Math.max(1, this.cw * 0.24));
-      for (var i = i0; i <= i1; i++) {
-        var b = this.data[i];
-        if (!b) continue;
-        var cx = this.x(i);
-        var up = b.c >= b.o;
-        ctx.fillStyle = up ? C.volUp : C.volDown;
-        var y = this.volY(b.v);
-        var h = Math.max(1, vp.y + vp.h - y);
-        ctx.fillRect(cx - bw / 2, y, bw, h);
-      }
-      // 顶部分隔线
-      ctx.strokeStyle = C.grid;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(vp.x, vp.y - 5.5); ctx.lineTo(vp.x + vp.w, vp.y - 5.5);
-      ctx.stroke();
-      ctx.fillStyle = C.axisText;
-      ctx.font = '10px ' + FONT;
-      ctx.fillText('VOL', vp.x + 3, vp.y + 7);
-      ctx.font = '11px ' + FONT;
     },
 
     /* 当前回放位置：最新价标签（不绘制竖直虚线） */

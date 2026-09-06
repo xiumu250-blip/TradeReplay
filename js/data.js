@@ -239,6 +239,91 @@
     return out;
   }
 
+  /* =========================================================
+   * 自然周期对齐 + 实时合成
+   *  - specOf(mul, baseMs)：周期倍数 → 聚合规格（'base' / 'H' / 'D' / 'W' / 固定毫秒网格）
+   *  - bucketStart(t, spec)：某根基础K线所属周期桶的自然起点
+   *      H：本地整点（00分）；D：本地 0 点；W：本地周一 0 点；数值：以本地 0 点/整点对齐的固定网格
+   *  - aggNatural(rows, spec)：全量自然聚合缓存；每根带 _s/_e（覆盖基础K线索引区间，_e 开区间）
+   *     与 _bk（桶规格）。末桶若数据未达自然边界，也仅含已有基础K线（回放末端天然为"未走完"形态）。
+   * ========================================================= */
+  function specOf(mul, baseMs) {
+    mul = Math.max(1, Math.round(mul || 1));
+    if (mul === 1) return 'base';
+    var t = Math.round((baseMs || 0) * mul);
+    if (t === 3600000) return 'H';          // 1 时 → 自然整点
+    if (t === 86400000) return 'D';         // 1 日 → 本地 0 点
+    if (t === 604800000) return 'W';        // 1 周 → 本地周一 0 点
+    if (t > 0) return t;                    // 其它整倍时长 → 固定网格（如 5 分 / 15 分）
+    return 'base';
+  }
+
+  function bucketStart(t, spec) {
+    if (spec === 'base' || spec == null) return t;
+    var d, dow, dur, hours, mins;
+    if (spec === 'H') { d = new Date(t); d.setMinutes(0, 0, 0); return d.getTime(); }
+    if (spec === 'D') { d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
+    if (spec === 'W') {
+      d = new Date(t); d.setHours(0, 0, 0, 0);
+      dow = (d.getDay() + 6) % 7;           // 周一=0 … 周日=6
+      d.setDate(d.getDate() - dow);
+      return d.getTime();
+    }
+    dur = +spec;
+    if (!(dur > 0)) return t;
+    if (dur >= 86400000) {                  // ≥1日 且非日历周/日：按本地自然日网格取整
+      var days = Math.round(dur / 86400000);
+      d = new Date(t); d.setHours(0, 0, 0, 0);
+      var y0 = new Date(d.getFullYear(), 0, 1);
+      var k = Math.floor((d.getTime() - y0.getTime()) / 86400000 / days);
+      return y0.getTime() + k * days * 86400000;
+    }
+    if (dur >= 3600000) {                   // ≥1时：按整点网格取整（如 2时 → 0/2/4 点）
+      hours = Math.round(dur / 3600000);
+      d = new Date(t);
+      d.setHours(Math.floor(d.getHours() / hours) * hours, 0, 0, 0);
+      return d.getTime();
+    }
+    mins = Math.round(dur / 60000);         // 分钟网格：从本地 0 点对齐（如 5 分 → :00/:05/…）
+    d = new Date(t);
+    var dm = d.getHours() * 60 + d.getMinutes();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime() + Math.floor(dm / mins) * mins * 60000;
+  }
+
+  /**
+   * 自然周期聚合缓存（时间升序基础K线 → 自然边界周期K线）
+   * @returns {Array<{t,o,h,l,c,v,i,_s,_e,_bk,_full}>}
+   */
+  function aggNatural(rows, spec) {
+    rows = rows || [];
+    if (!rows.length) return [];
+    spec = spec || 'base';
+    if (spec === 'base') {
+      return rows.map(function (b, i) {
+        return { t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v, i: i, _s: i, _e: i + 1, _bk: 'base', _full: true };
+      });
+    }
+    var out = [], cur = null, curS = null;
+    for (var i = 0; i < rows.length; i++) {
+      var b = rows[i];
+      var s = bucketStart(b.t, spec);
+      if (!cur || s !== curS) {
+        if (cur) { cur._e = i; cur.i = out.length; out.push(cur); }
+        cur = { t: s, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0, _s: i, _e: i + 1, _bk: String(spec), _full: true };
+        curS = s;
+      } else {
+        if (b.h > cur.h) cur.h = b.h;
+        if (b.l < cur.l) cur.l = b.l;
+        cur.c = b.c;
+        cur.v += b.v || 0;
+        cur._e = i + 1;
+      }
+    }
+    if (cur) { cur._e = rows.length; cur.i = out.length; out.push(cur); }
+    return out;
+  }
+
   /* 毫秒 → 人类可读周期文本 */
   function periodText(ms) {
     if (!ms || !(ms > 0)) return '--';
@@ -278,6 +363,9 @@
     parseCSV: parseCSV,
     generateSample: generateSample,
     aggregate: aggregate,
+    aggNatural: aggNatural,
+    specOf: specOf,
+    bucketStart: bucketStart,
     periodText: periodText,
     toCSV: toCSV,
     download: download,

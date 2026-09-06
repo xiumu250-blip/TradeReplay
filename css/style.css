@@ -52,10 +52,10 @@
 /* ================= 图表内文字输入框 ================= */
 .draw-text-input{
   position:absolute;z-index:30;display:none;
-  width:130px;height:24px;padding:0 6px;
+  width:140px;min-height:24px;max-height:160px;padding:3px 6px;
   border:1px solid var(--accent);border-radius:var(--radius-sm);
-  background:var(--panel);color:var(--text);font-size:11px;
-  box-shadow:0 4px 14px rgba(0,0,0,.4);outline:none;
+  background:var(--panel);color:var(--text);font-size:11px;line-height:1.45;
+  box-shadow:0 4px 14px rgba(0,0,0,.4);outline:none;resize:none;overflow:auto;white-space:pre-wrap;word-break:break-word;
 }
 .draw-text-input.on{display:block;}
 *{box-sizing:border-box;}
@@ -126,16 +126,17 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 
 /* ---- 工具栏 ---- */
 .toolbar{
-  height:var(--toolbar-h);flex:0 0 var(--toolbar-h);display:flex;align-items:center;gap:3px;
-  padding:0 6px;border-bottom:1px solid var(--line);background:var(--bg-2);
+  height:var(--toolbar-h);flex:0 0 var(--toolbar-h);display:flex;align-items:center;gap:6px;
+  padding:0 10px;border-bottom:1px solid var(--line);background:var(--bg-2);
   overflow-x:auto;flex-wrap:nowrap;
 }
 .toolbar::-webkit-scrollbar{height:0;}
-.tool-group{display:flex;gap:1px;align-items:center;}
-.divider{width:1px;height:14px;background:var(--line);margin:0 2px;flex:0 0 auto;}
+.tool-group{display:flex;gap:3px;align-items:center;}
+/* 分隔线两侧留出充足空白，避免相邻分组的按钮/下拉框拥挤重叠 */
+.divider{width:1px;height:14px;background:var(--line);margin:0 5px;flex:0 0 auto;}
 .tool{
   border:1px solid transparent;background:transparent;color:var(--text-dim);
-  padding:0 5px;height:20px;border-radius:var(--radius-sm);white-space:nowrap;
+  padding:0 7px;height:20px;border-radius:var(--radius-sm);white-space:nowrap;
   transition:background .12s,color .12s,border-color .12s;font-size:10px;
 }
 .tool:hover{background:var(--panel-3);color:var(--text);}
@@ -329,6 +330,9 @@ kbd{
 
 /* ---- 统计 ---- */
 .stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px;}
+.stats-block{margin-bottom:12px;}
+.stats-block .sec-title{display:flex;align-items:center;justify-content:space-between;gap:6px;}
+.stats-block-n{font-size:10px;color:var(--text-mute);opacity:.8;text-transform:none;letter-spacing:0;font-weight:500;}
 .stat{border:1px solid var(--line);border-radius:var(--radius);padding:6px 8px;background:var(--panel-2);}
 .stat .k{font-size:10px;color:var(--text-mute);letter-spacing:.02em;}
 .stat .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:1px;}
@@ -347,17 +351,48 @@ kbd{
 
 /* ---- 历史成交记录 ---- */
 .hist-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;}
-.hist-card{cursor:pointer;transition:border-color .12s;}
+.hist-card{cursor:pointer;transition:border-color .12s;display:flex;align-items:center;gap:4px;flex-wrap:nowrap;white-space:nowrap;}
 .hist-card:hover{border-color:var(--line-strong);background:var(--panel-3);}
-.hist-note{
-  margin-top:4px;font-size:10.5px;color:var(--text-dim);line-height:1.5;
-  border-left:2px solid var(--accent);padding-left:5px;
+/* 按天分组 */
+.hist-group{margin-bottom:9px;}
+.hist-day{
+  display:flex;align-items:center;justify-content:space-between;
+  font-size:10.5px;color:var(--text-mute);letter-spacing:.02em;
+  padding:2px 2px 3px;margin-bottom:4px;border-bottom:1px solid var(--line-soft);
 }
-#tradeChart{width:100%;display:block;border:1px solid var(--line-soft);border-radius:var(--radius);background:var(--panel-2);margin:6px 0;}
-.t-head{display:flex;align-items:center;gap:8px;}
-.t-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px 5px;margin-top:6px;}
-.t-grid .k{font-size:10px;color:var(--text-mute);letter-spacing:.02em;}
-.t-grid .v{font-size:11.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;margin-top:1px;}
+.hist-day-n{font-size:10px;color:var(--text-mute);opacity:.8;}
+.hist-pnl{margin-left:auto;font-weight:600;font-size:11px;min-width:56px;text-align:right;}
+/* 盈亏百分比：固定宽度右对齐，与金额列共同构成定宽区，使画笔/星标两列水平对齐 */
+.hist-pnl-pct{font-size:9px;opacity:.9;min-width:50px;text-align:right;}
+/* 星标收藏：空心=未收藏、金色实心=已收藏；删除改走右键菜单 */
+.hist-star{
+  flex:0 0 auto;width:16px;height:16px;line-height:13px;padding:0;margin-left:2px;
+  border:0;border-radius:3px;background:transparent;
+  color:var(--text-mute);font-size:11px;cursor:pointer;text-align:center;
+}
+.hist-star:hover{color:#f0b429;background:var(--panel-3);}
+.hist-star.on{color:#f0b429;}
+/* 历史记录右键菜单：fixed 定位，跟随鼠标且不受侧栏 overflow 裁剪 */
+#histMenu{position:fixed;z-index:60;}
+/* 卡片「✎」小画笔按钮：点击直接打开/收起备注；有备注高亮；编辑中（激活态）强提示。
+ * 点击识别范围放大到 26px（原 16px，约 2.6× 命中面积），显著降低误触；
+ * 编辑激活态用「反白高亮 + 外环 + 图标切换 + 提示文字」多重标识，便于明确判断当前选中项。 */
+.hist-note-btn{
+  flex:0 0 auto;width:26px;height:26px;line-height:26px;padding:0;margin-left:3px;
+  border:0;border-radius:7px;background:transparent;
+  color:var(--text-mute);font-size:15px;cursor:pointer;text-align:center;opacity:.7;
+  box-sizing:border-box;position:relative;
+  transition:background .12s,color .12s,box-shadow .12s,opacity .12s,transform .08s;
+}
+.hist-note-btn:hover{color:var(--accent);opacity:1;background:var(--panel-3);}
+.hist-note-btn:active{transform:scale(.92);}
+.hist-note-btn.on{color:var(--accent);opacity:1;}
+/* 激活态：当前正在编辑该笔备注——反白高亮 + 蓝色外环，与「仅有备注」状态明显区分 */
+.hist-note-btn.editing{
+  color:#fff;background:var(--accent);opacity:1;
+  box-shadow:0 0 0 3px rgba(79,140,255,.28);
+}
+.hist-note-btn.editing:hover{color:#fff;background:var(--accent);}
 
 /* ---- 弹窗 ---- */
 .modal-overlay{
@@ -384,6 +419,13 @@ kbd{
   border-radius:var(--radius-sm);padding:5px 7px;color:var(--text);font-family:inherit;font-size:11.5px;line-height:1.6;
 }
 .modal textarea:focus{outline:none;border-color:var(--accent);}
+/* 内联备注编辑器：展开在对应历史卡片正下方（右侧栏内，不弹独立窗口） */
+.note-editor{
+  margin:2px 0 4px;padding:7px 8px;border:1px solid var(--line);
+  border-radius:8px;background:var(--panel-2);
+}
+.note-editor textarea{width:100%;min-height:64px;line-height:1.6;resize:none;overflow:hidden;}
+.note-editor .hint{font-size:10.5px;color:var(--text-mute);margin-top:4px;}
 
 /* ---- 斐波那契比例设置 ---- */
 .modal-sm{width:360px;}
@@ -424,7 +466,6 @@ kbd{
 @media (max-width:1100px){
   .side{width:220px;flex-basis:220px;}
   .rp-info{min-width:100px;}
-  .t-grid{grid-template-columns:1fr 1fr;}
 }
 @media (max-width:980px){
   .rp-info,.status{display:none;}

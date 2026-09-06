@@ -1,6 +1,6 @@
 /* =========================================================
  * drawings.js —— 画线工具
- *  支持：线段 / 射线 / 水平线 / 测量 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
+ *  支持：线段 / 射线 / 水平线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
  *  锚点以 (K线索引 i, 价格 p) 存储，缩放平移后位置自动保持正确
  *  每种工具可自定义颜色与线型（实线/虚线），设置保存在本地
  * ========================================================= */
@@ -42,7 +42,8 @@
     return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
   }
   /* 每种工具需要的锚点数 */
-  var NEED = { segment: 2, ray: 2, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, longpnl: 3, shortpnl: 3 };
+  var NEED = { segment: 2, ray: 2, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+  var RECT_FILL_A = 0.14;     // 矩形内部填充透明度（浅淡半透明，随颜色可调）
 
   function Drawings() {
     this.items = [];
@@ -178,7 +179,9 @@
     _hitBody: function (chart, d, x, y) {
       var p = this._points(chart, d);
       if (d.type === 'hline') {
-        return Math.abs(y - chart.y(d.p1.p)) <= HIT;
+        // 仅命中锚点右侧（射线延伸方向）的水平段
+        var hx = chart.x(d.p1.i);
+        return x >= hx - HIT && Math.abs(y - chart.y(d.p1.p)) <= HIT;
       }
       if (d.type === 'measure') {
         // 测量工具：命中半透明矩形内部（含边缘容差）
@@ -194,6 +197,12 @@
         var pmx0 = Math.min(p[0].x, p[1] ? p[1].x : p[0].x), pmx1 = Math.max(p[0].x, p[1] ? p[1].x : p[0].x);
         var pmy0 = Math.min.apply(null, pnYs), pmy1 = Math.max.apply(null, pnYs);
         return x >= pmx0 - HIT && x <= pmx1 + HIT && y >= pmy0 - HIT && y <= pmy1 + HIT;
+      }
+      if (d.type === 'rect') {
+        // 矩形：命中内部（含边缘容差）即可选中并整体拖动
+        var qx0 = Math.min(p[0].x, p[1].x), qx1 = Math.max(p[0].x, p[1].x);
+        var qy0 = Math.min(p[0].y, p[1].y), qy1 = Math.max(p[0].y, p[1].y);
+        return x >= qx0 - HIT && x <= qx1 + HIT && y >= qy0 - HIT && y <= qy1 + HIT;
       }
       if (d.type === 'segment' || d.type === 'ray' || d.type === 'trend') {
         if (d.type === 'ray') {
@@ -241,13 +250,18 @@
       }
       if (d.type === 'text') {
         var ctx = chart.ctx;
-        ctx.font = (d.fontSize || 13) + 'px ' + FONT;
-        var w = ctx.measureText(d.text || '').width + 10;
-        var h = (d.fontSize || 13) + 10;
-        return x >= p[0].x && x <= p[0].x + w && y >= p[0].y - h / 2 && y <= p[0].y + h / 2;
+        var fs = d.fontSize || 13, lh = fs + 4;
+        ctx.font = fs + 'px ' + FONT;
+        var lines = String(d.text || '').split('\n');
+        var w = 12;
+        for (var li = 0; li < lines.length; li++) w = Math.max(w, ctx.measureText(lines[li] || ' ').width + 10);
+        var bh = lines.length * lh + 8;
+        var yc = p[0].y - bh / 2;
+        return x >= p[0].x && x <= p[0].x + w && y >= yc && y <= yc + bh;
       }
       if (d.type === 'arrowup' || d.type === 'arrowdown') {
-        return Math.abs(x - p[0].x) <= 12 && Math.abs(y - p[0].y) <= 12;
+        var tol = Math.max(10, 13 * this._zoomK(chart));   // 命中盒随箭头大小等比放大
+        return Math.abs(x - p[0].x) <= tol && Math.abs(y - p[0].y) <= tol;
       }
       return false;
     },
@@ -290,6 +304,7 @@
         case 'text': this._text(ctx, chart, d); break;
         case 'arrowup': case 'arrowdown': this._arrow(ctx, chart, d); break;
         case 'measure': this._measure(ctx, chart, d); break;
+        case 'rect': this._rect(ctx, chart, d); break;
         case 'longpnl': case 'shortpnl': this._pnl(ctx, chart, d); break;
       }
       ctx.setLineDash([]);
@@ -357,18 +372,10 @@
     _hline: function (ctx, chart, d) {
       var y = chart.y(d.p1.p);
       var pl = chart.plot;
+      var xl = chart.x(d.p1.i);   // 射线起点：锚点所在的K线中央竖轴
       ctx.beginPath();
-      ctx.moveTo(pl.x, y); ctx.lineTo(pl.x + pl.w, y);
+      ctx.moveTo(xl, y); ctx.lineTo(pl.x + pl.w, y);   // 仅向右延伸的水平射线
       ctx.stroke();
-      var label = d.label != null ? d.label : d.p1.p.toFixed(chart.priceDigits);
-      ctx.font = '10px ' + FONT;
-      var w = ctx.measureText(label).width + 8;
-      ctx.fillStyle = d.color;
-      ctx.fillRect(pl.x + 2, y - 15, w, 14);
-      ctx.fillStyle = '#fff';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, pl.x + 6, y - 8);
     },
 
     _fmtLv: function (lv) {
@@ -399,7 +406,7 @@
         ctx.fillStyle = d.color;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(this._fmtLv(lv) + '  ' + price.toFixed(chart.priceDigits), xs + 4, y - 2);
+        ctx.fillText(this._fmtLv(lv), xs + 4, y - 2);   // 线左侧仅显示比例，不含价格
       }
       ctx.restore();
     },
@@ -451,7 +458,7 @@
         ctx.moveTo(cx, y); ctx.lineTo(pl.x + pl.w, y);
         ctx.stroke();
         ctx.setLineDash([]);
-        var label = (lv === 1 ? 'AB=CD  ' : this._fmtLv(lv) + '  ') + price.toFixed(chart.priceDigits);
+        var label = (lv === 1 ? '1' : this._fmtLv(lv));   // 线左侧仅显示比例/标识，不含价格；1.0 线标简洁「1」，避免 AB=CD 冗长遮挡
         ctx.font = '10px ' + FONT;
         ctx.fillStyle = d.color;
         ctx.textAlign = 'left';
@@ -469,28 +476,44 @@
     _text: function (ctx, chart, d) {
       var x = chart.x(d.p1.i), y = chart.y(d.p1.p);
       var size = d.fontSize || 13;
+      var lines = String(d.text || '').split('\n');
+      var lh = size + 4;
       ctx.save();
       ctx.font = size + 'px ' + FONT;
-      var w = ctx.measureText(d.text || '').width + 10;
+      var w = 12;
+      for (var k = 0; k < lines.length; k++) w = Math.max(w, ctx.measureText(lines[k] || ' ').width + 10);
+      var bh = lines.length * lh + 8;
+      var yTop = y - bh / 2;
       ctx.fillStyle = 'rgba(19,23,34,.86)';
-      ctx.fillRect(x, y - size / 2 - 4, w, size + 9);
+      ctx.fillRect(x, yTop, w, bh);
       ctx.strokeStyle = d.color;
       ctx.lineWidth = 1;
-      ctx.strokeRect(x, y - size / 2 - 4, w, size + 9);
+      ctx.strokeRect(x, yTop, w, bh);
       ctx.fillStyle = d.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(d.text || '', x + 5, y + 1);
+      var yc = yTop + 4 + lh / 2;
+      for (var k = 0; k < lines.length; k++) ctx.fillText(lines[k], x + 5, yc + k * lh);
       ctx.restore();
     },
 
-    /* 蘑菇状箭头：三角箭头头部 + 矩形箭身，单击即放置；arrowup=看涨，arrowdown=看跌 */
+    /* 箭头等比缩放系数：以默认K线宽 9px 为基准，随图表横向缩放（cw）线性变化，
+     * 使箭头尺寸始终与K线/线段的宽度保持固定比例；限制在 [0.5, 3]，全程无突变 */
+    _zoomK: function (chart) {
+      var cw = (chart && typeof chart.cw === 'number') ? chart.cw : 9;
+      var s = cw / 9;
+      return s < 0.5 ? 0.5 : s > 3 ? 3 : s;
+    },
+
+    /* 蘑菇状箭头：三角箭头头部 + 矩形箭身，单击即放置；arrowup=看涨，arrowdown=看跌
+     * 尺寸整体乘 _zoomK —— 图表缩放时箭头同步等比放大/缩小，比例自然、不变形 */
     _arrow: function (ctx, chart, d) {
       var p = this._points(chart, d)[0];
-      var capW = 8;     // 三角头部半宽
-      var capH = 9;     // 三角头部高度
-      var bodyW = 4;    // 矩形箭身半宽
-      var bodyH = 13;   // 矩形箭身高度
+      var s = this._zoomK(chart);
+      var capW = 8 * s;     // 三角头部半宽
+      var capH = 9 * s;     // 三角头部高度
+      var bodyW = 4 * s;    // 矩形箭身半宽
+      var bodyH = 13 * s;   // 矩形箭身高度
       var half = (capH + bodyH) / 2;   // 整体半高，整体以 p 为中心
       ctx.save();
       ctx.fillStyle = d.color;
@@ -569,6 +592,24 @@
       ctx.restore();
     },
 
+    /* 矩形：两点确定对角，内部浅淡半透明填充（随当前工具颜色可调），边框沿用线型设置 */
+    _rect: function (ctx, chart, d) {
+      var x1 = chart.x(d.p1.i), y1 = chart.y(d.p1.p);
+      var x2 = chart.x(d.p2.i), y2 = chart.y(d.p2.p);
+      var rx = Math.min(x1, x2), rw = Math.abs(x2 - x1);
+      var ry = Math.min(y1, y2), rh = Math.abs(y2 - y1);
+      if (rw < 0.5 || rh < 0.5) return;                 // 尚未拉开面积时只显示手柄
+      ctx.save();
+      ctx.fillStyle = hexA(d.color, RECT_FILL_A);       // 浅淡半透明填充
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = d.color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash(d.dash ? [6, 4] : []);
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
+      ctx.setLineDash([]);
+      ctx.restore();
+    },
+
     /* 盈亏工具：计算「离场位置」——预设止盈/止损价位在 [开仓+1, 右边界] 区间内
      * 首次被K线触发（打到）的K线索引与价位（离场位置不由用户手动绘制）。
      * 规则：
@@ -615,6 +656,21 @@
       return { tp: tp, sl: sl };
     },
 
+    /* 盈亏比 = 止盈距离 ÷ 止损距离（纯数值，无「1:」前缀）。
+     *   止盈距离 = |止盈价 - 开仓价|，止损距离 = |止损价 - 开仓价|。
+     *   - 做多：止盈在上、止损在下 → 止盈距离 = 止盈价-开仓价，止损距离 = 开仓价-止损价
+     *   - 做空：止盈在下、止损在上 → 止盈距离 = 开仓价-止盈价，止损距离 = 止损价-开仓价
+     * 距离统一取绝对值，与方向无关、同一公式。止损距离≈0 时返回 null（防止除零）。 */
+    pnlRatio: function (d) {
+      if (!d || !d.p1) return null;
+      var entry = d.p1.p;
+      var tp = d.p2 ? d.p2.p : entry;
+      var sl = d.p3 ? d.p3.p : entry;
+      var slAmt = Math.abs(sl - entry);
+      if (slAmt < 1e-9) return null;
+      return Math.abs(tp - entry) / slAmt;
+    },
+
     /* 做多盈亏 / 做空盈亏：矩形区域（开仓线 + 止盈线 + 止损线）
      * p1 = 开仓（首次点击，固定），p2 = 止盈（默认价，索引 = 矩形右边界），p3 = 止损（自动对称生成或手动拖动）
      * 布局：矩形横跨 [左边界 x(p1.i), 右边界 x(p2.i)]，三条水平线横贯矩形宽度，中间填充半透明色带
@@ -656,7 +712,8 @@
       var slAmt = Math.abs(slPrice - entryPrice);
       var tpPct = tpAmt / (entryPrice || 1) * 100;
       var slPct = slAmt / (entryPrice || 1) * 100;
-      var rrRatio = slAmt > 0.001 ? (tpAmt / slAmt).toFixed(2) : '∞';
+      /* 盈亏比 = 止盈距离 ÷ 止损距离（纯数值），见 pnlRatio() */
+      var rrRatio = this.pnlRatio(d);
 
       /* 固定颜色 */
       var C_TP = '#e34d59';          // 止盈 = 红（盈利色）
@@ -680,12 +737,12 @@
         ctx.beginPath();
         ctx.moveTo(rx, yTP_line); ctx.lineTo(rx + rw, yTP_line);
         ctx.stroke();
-        /* 止盈标签 */
+        /* 止盈标签：仅「止盈」+ 百分比（不显示价格与绝对幅度） */
         ctx.font = '10px ' + FONT;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         var tpSign = long ? '+' : '-';
-        var tpTxt = '止盈 ' + tpPrice.toFixed(2) + ' · ' + tpSign + tpAmt.toFixed(2) + ' (' + tpSign + tpPct.toFixed(2) + '%)';
+        var tpTxt = '止盈 ' + tpSign + tpPct.toFixed(2) + '%';
         ctx.fillStyle = C_TP;
         ctx.fillText(tpTxt, cx, yTP_line);
       }
@@ -702,12 +759,12 @@
         ctx.beginPath();
         ctx.moveTo(rx, ySL_line); ctx.lineTo(rx + rw, ySL_line);
         ctx.stroke();
-        /* 止损标签 */
+        /* 止损标签：仅「止损」+ 百分比（不显示价格与绝对幅度） */
         ctx.font = '10px ' + FONT;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         var slSign = long ? '-' : '+';
-        var slTxt = '止损 ' + slPrice.toFixed(2) + ' · ' + slSign + slAmt.toFixed(2) + ' (' + slSign + slPct.toFixed(2) + '%)';
+        var slTxt = '止损 ' + slSign + slPct.toFixed(2) + '%';
         ctx.fillStyle = C_SL;
         ctx.fillText(slTxt, cx, ySL_line);
       }
@@ -742,13 +799,29 @@
       ctx.moveTo(rx, yEntry); ctx.lineTo(rx + rw, yEntry);
       ctx.stroke();
       ctx.setLineDash([]);
-      /* 开仓标签 */
-      ctx.font = '10px ' + FONT;
-      ctx.textAlign = 'center';
+      /* 开仓线不带文字标注（价格/盈亏比移至右上角徽章） */
+
+      /* ---- 4b. 盈亏比徽章：画线区域右上角（深色底 + 醒目字号，不与线上标签/K线重叠）----
+       * 纯数值形式直接显示：止盈距离 ÷ 止损距离，不再使用「1:xx」比例格式 */
+      var rrTxt = rrRatio == null ? '—' : rrRatio.toFixed(2);
+      ctx.font = 'bold 13px ' + FONT;
+      var rrW = ctx.measureText(rrTxt).width + 14;
+      var rrH = 20;
+      var topY = Math.min(yTP_line, ySL_line, yEntry);   // 矩形上边缘（屏幕坐标最小 y）
+      var rrX = rx + rw - rrW - 6;
+      var rrY = topY + 6;
+      if (rrX < rx + 2) rrX = rx + 2;                    // 矩形过窄时贴左
+      if (rrY + rrH > pl.y + pl.h) rrY = pl.y + pl.h - rrH - 2;
+      if (rrY < pl.y + 2) rrY = pl.y + 2;
+      ctx.fillStyle = 'rgba(15,18,24,0.85)';
+      ctx.fillRect(rrX, rrY, rrW, rrH);
+      ctx.strokeStyle = hexA(C_ENTRY, 0.9);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rrX + 0.5, rrY + 0.5, rrW - 1, rrH - 1);
+      ctx.fillStyle = '#f5c542';
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      var entryTxt = '开仓 ' + entryPrice.toFixed(2) + ' · 盈亏比 1:' + rrRatio;
-      ctx.fillStyle = C_ENTRY;
-      ctx.fillText(entryTxt, cx, yEntry);
+      ctx.fillText(rrTxt, rrX + 7, rrY + rrH / 2 + 0.5);
 
       /* ---- 5. 端点拖动手柄（开仓在左边界，止盈/止损在右边界）---- */
       ctx.fillStyle = d.color;

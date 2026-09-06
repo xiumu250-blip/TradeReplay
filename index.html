@@ -1,167 +1,159 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="zh-CN" data-page-node-id="VR2eoKV7tcv4XVOJHON7mf">
+<head data-page-node-id="tK8kh7GAGrED46gO74C7rX">
+<meta charset="UTF-8" data-page-node-id="HtI3A9wXQSjVC2ESi2F161">
+<meta name="viewport" content="width=device-width, initial-scale=1" data-page-node-id="iQ9F6fHCBPuLo90L3sXcRi">
 <title>TradeReplay · K线复盘模拟器</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css" data-page-node-id="BkPxAQMctlpSC4JTCUn7uf">
 </head>
-<body>
+<body data-page-node-id="iiGsKx5kX77DdhXG7nm8DC">
 
-<div class="app">
+<div class="app" data-page-node-id="XExGEqlGtcuvifiBN0lTu0">
 
   <!-- ============ 顶栏 ============ -->
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">K</span>
-      <div class="brand-text">
-        <div class="t1">TradeReplay · K线复盘模拟器</div>
-        <div class="t2" id="dataInfo">未载入数据</div>
+  <header class="topbar" data-page-node-id="nidCRMIhwv8de8IV4C7t3j">
+    <div class="brand" data-page-node-id="fvLdCTMiYxD8ss6qq3jD4D">
+      <span class="logo" data-page-node-id="0suA57MMC6NkvLOlInOOAl">K</span>
+      <div class="brand-text" data-page-node-id="eoVqLA4IBt1o9HJsDgY3zz">
+        <div class="t1" data-page-node-id="pJeiIUvd4EJkCOiUvp0NZz">TradeReplay · K线复盘模拟器</div>
+        <div class="t2" id="dataInfo" data-page-node-id="S1pK8uia8BHRFVSukVGcV6">未载入数据</div>
       </div>
     </div>
-    <div class="period-box ds-box">
-      <span class="lbl">标的</span>
-      <select id="selDataset" title="切换内置数据集"></select>
+    <div class="period-box ds-box" data-page-node-id="ukp5EfkjASEmmiEo0DU2PO">
+      <span class="lbl" data-page-node-id="zWwFi7UE4TUZTTlGZjjHLj">标的</span>
+      <select id="selDataset" title="切换内置数据集" data-page-node-id="plm1ky7175y3tF22U1ZTbf"></select>
     </div>
-    <div class="spacer"></div>
-    <div class="actions">
-      <button class="btn" id="btnSample">示例数据</button>
-      <label class="btn" for="fileInput">导入 CSV</label>
-      <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden>
-      <button class="btn ghost" id="btnTemplate">CSV模板</button>
-      <button class="btn ghost" id="btnHelp">帮助</button>
+    <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
+    <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
+      <button class="btn" id="btnSample" data-page-node-id="qfaEdHEUOWEQoTMBNOEnN3">示例数据</button>
+      <label class="btn" for="fileInput" data-page-node-id="l64G7b3Uz4pksq8nlSaC39">导入 CSV</label>
+      <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden data-page-node-id="QLZSIcgwIojvqh33TWeNdg">
+      <button class="btn ghost" id="btnTemplate" data-page-node-id="m9IE4019eNavx9bC5IWVgx">CSV模板</button>
+      <button class="btn ghost" id="btnHelp" data-page-node-id="fLQligaNbriwqILCG74C3k">帮助</button>
     </div>
   </header>
 
-  <main class="main">
+  <main class="main" data-page-node-id="PHfjyHWCphytl1nf07scNK">
 
     <!-- ============ 图表区 ============ -->
-    <section class="chart-wrap" id="chartWrap">
+    <section class="chart-wrap" id="chartWrap" data-page-node-id="rQ8TjNgAw8xdTjh7KjyPya">
 
       <!-- 画线工具栏 -->
-      <div class="toolbar">
-        <div class="tool-group" id="toolGroup">
-          <button class="tool active" data-tool="select" title="选择 / 拖动画线">选择</button>
-          <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点">线段</button>
-          <button class="tool" data-tool="ray" title="射线：点击设起点，再次点击确认方向">射线</button>
-          <button class="tool" data-tool="hline" title="水平线：点击一下即放置">水平线</button>
-          <button class="tool" data-tool="measure" title="测量：点击设起点，再次点击确认终点，显示区间K线根数与波动百分比">测量</button>
-          <button class="tool" data-tool="fib" title="斐波回撤：点击两次（起点→终点）">斐波回撤</button>
-          <button class="tool" data-tool="fibext" title="斐波扩展 AB=CD：点击 A、B、C 三次">斐波扩展</button>
-          <button class="tool" data-tool="text" title="文字标注：点击一下放置">文字</button>
-          <button class="tool" data-tool="arrowup" title="向上箭头：点击一下放置（看涨）">↑箭头</button>
-          <button class="tool" data-tool="arrowdown" title="向下箭头：点击一下放置（看跌）">↓箭头</button>
-          <button class="tool" data-tool="longpnl" title="做多盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），开仓/左边界固定，虚线自动连到价位触发离场位置">做多盈亏</button>
-          <button class="tool" data-tool="shortpnl" title="做空盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），开仓/左边界固定，虚线自动连到价位触发离场位置">做空盈亏</button>
+      <div class="toolbar" data-page-node-id="fiub1zhJ5m1e6bEHyvChtG">
+        <div class="tool-group" id="toolGroup" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
+          <button class="tool active" data-tool="select" title="选择 / 拖动画线" data-page-node-id="GOOzJy0w5ShJjuJn1sXNxX">选择</button>
+          <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
+          <button class="tool" data-tool="ray" title="射线：点击设起点，再次点击确认方向" data-page-node-id="1xVhFRhyLsNyz6a21gKX7V">射线</button>
+          <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
+          <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；内部浅淡半透明填充，颜色可用调色板调整" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
+          <button class="tool" data-tool="measure" title="测量：点击设起点，再次点击确认终点，显示区间K线根数与波动百分比" data-page-node-id="6gbbOwm1bmiofGABHOkT3x">测量</button>
+          <button class="tool" data-tool="fib" title="斐波回撤：点击两次（起点→终点）" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">斐波回撤</button>
+          <button class="tool" data-tool="fibext" title="斐波扩展 AB=CD：点击 A、B、C 三次" data-page-node-id="IeM9xLGlRyCgLCNh4kBMio">斐波扩展</button>
+          <button class="tool" data-tool="text" title="文字标注：点击一下放置" data-page-node-id="TAkgueiAbPuWJxJPt4GT7a">文字</button>
+          <button class="tool" data-tool="arrowup" title="向上箭头：点击一下放置（看涨）" data-page-node-id="E3CCxbfUXIwZHVAzkL7D4C">↑箭头</button>
+          <button class="tool" data-tool="arrowdown" title="向下箭头：点击一下放置（看跌）" data-page-node-id="umRhTGJQRAGkEL5FA0GSHY">↓箭头</button>
+          <button class="tool" data-tool="longpnl" title="做多盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），开仓/左边界固定，虚线自动连到价位触发离场位置" data-page-node-id="nPaYKYKdVN37yIDvGrdV3K">做多盈亏</button>
+          <button class="tool" data-tool="shortpnl" title="做空盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），开仓/左边界固定，虚线自动连到价位触发离场位置" data-page-node-id="fSs7UrR5qrUteZTupEOWGt">做空盈亏</button>
         </div>
-        <div class="divider"></div>
-        <div class="tool-group" id="colorGroup">
-          <input type="color" id="colorPick" class="color-pick" value="#f0a020" title="当前工具颜色（自由选色）">
+        <div class="divider" data-page-node-id="M095WWFtnTLmElOj3lF3ZE"></div>
+        <div class="tool-group" id="colorGroup" data-page-node-id="pqbCkbIEkxCsNQaLzNqgEc">
+          <input type="color" id="colorPick" class="color-pick" value="#f0a020" title="当前工具颜色（自由选色）" data-page-node-id="6k6na0WBLyr5Lnul3icWjQ">
         </div>
-        <button class="tool" id="btnDash" title="当前画线工具线型：实线 / 虚线">实线</button>
-        <div class="divider"></div>
-        <div class="tool-group">
-          <button class="tool" id="btnDelDrawing" title="删除选中的画线 (Delete)">删除</button>
-          <button class="tool" id="btnClearDrawing" title="清空全部画线">清空</button>
+        <button class="tool" id="btnDash" title="当前画线工具线型：实线 / 虚线" data-page-node-id="LXaTe0uEHVTigBWiJ9Ysr7">实线</button>
+        <div class="divider" data-page-node-id="r6ubEOXXaG45EKq2gJGqtk"></div>
+        <div class="tool-group" data-page-node-id="HXfEZBPoXnt3xq5IU1800m">
+          <button class="tool" id="btnDelDrawing" title="删除选中的画线 (Delete)" data-page-node-id="JHk7AoNQLZJrxKO0hCqJ7q">删除</button>
+          <button class="tool" id="btnClearDrawing" title="清空全部画线" data-page-node-id="do8CO89rF3ctJDmVCoJNGJ">清空</button>
         </div>
-        <div class="spacer"></div>
-        <div class="tool-group">
-          <label class="chk"><input type="checkbox" id="chkEMA" checked>EMA20<input type="color" id="emaColor" class="color-pick ema-pick" value="#ffd700" title="EMA20 颜色"></label>
-          <div class="period-box toolbar-period">
-            <span class="lbl">周期</span>
-            <select id="selPeriod" title="切换图表周期"></select>
+        <div class="spacer" data-page-node-id="IQj2WgJgWfr8zTlTkylQHG"></div>
+        <div class="tool-group" data-page-node-id="AyKf2QYprtvSMdjZLdZgHi">
+          <!-- EMA20 开关与调色已从工具栏移除（腾出空间）；功能保留为默认开启，颜色沿用已保存配置 -->
+          <div class="period-box toolbar-period" data-page-node-id="QjCQzUvIRpYFYHItYWWSzW">
+            <span class="lbl" data-page-node-id="WrJmetVqHrrJIAq4J6mrs2">周期</span>
+            <select id="selPeriod" title="切换图表周期" data-page-node-id="DEJaSWm5cal4Ci1msRNXL2"></select>
           </div>
-          <button class="tool" id="btnFullscreen" title="图表全屏 / 退出">全屏</button>
+          <button class="tool" id="btnFullscreen" title="图表全屏 / 退出" data-page-node-id="jCbfTpNfQwq7N5WNloQCe4">全屏</button>
         </div>
-        <div class="divider"></div>
-        <div class="tool-group" id="quickGroup">
-          <button class="tool" id="btnKeys" title="自定义快捷键">快捷键</button>
+        <div class="divider" data-page-node-id="WseudDoiLs3JnQAQEroisA"></div>
+        <div class="tool-group" id="quickGroup" data-page-node-id="Zcq3AyaNC57to8lVRFSJKi">
+          <button class="tool" id="btnKeys" title="自定义快捷键" data-page-node-id="Ep3V5SATsaDSSM57c5AuRs">快捷键</button>
         </div>
       </div>
 
       <!-- 回放控制条（顶部） -->
-      <div class="replay-bar">
-        <button class="rp" id="btnReset" title="回到起点">&#9198;</button>
-        <button class="rp primary" id="btnPlay" title="播放 / 暂停 (= 键)">&#9654;</button>
-        <button class="rp" id="btnNext" title="下一根 (空格，只前进不回退)">&#10074;&#9654;</button>
-        <div class="speeds" id="speeds">
-          <button data-speed="1" class="active">1x</button>
-          <button data-speed="2">2x</button>
-          <button data-speed="5">5x</button>
-          <button data-speed="10">10x</button>
+      <div class="replay-bar" data-page-node-id="DA1eMwqAelyeJnqDS5GxnN">
+        <button class="rp" id="btnReset" title="回到起点" data-page-node-id="r9dKC5tKNSUdqM07Hb3fos">&#9198;</button>
+        <button class="rp primary" id="btnPlay" title="播放 / 暂停 (= 键)" data-page-node-id="fVjXAtA3GJuVexiUUL5p01">&#9654;</button>
+        <button class="rp" id="btnNext" title="下一根 (空格，只前进不回退)" data-page-node-id="hp0rAHWEvl0R8Ga1b6zKdK">&#10074;&#9654;</button>
+        <div class="speeds" id="speeds" data-page-node-id="JNIyg29FdegfpPgYznA6rB">
+          <button data-speed="1" class="active" data-page-node-id="diDlG0qN7MCNODVuVQszAd">1x</button>
+          <button data-speed="2" data-page-node-id="p1OkrtUTaWQCQexFWMjIvC">2x</button>
+          <button data-speed="5" data-page-node-id="1wJ9Qa3LL48Zdkchxb2ehk">5x</button>
+          <button data-speed="10" data-page-node-id="CKX9jvliIn0UfU50VKMD8R">10x</button>
         </div>
-        <input type="range" id="progress" min="0" max="100" value="0">
-        <div class="rp-info" id="barInfo">--</div>
-        <div class="status" id="playStatus">就绪</div>
-        <div class="divider v"></div>
-        <button class="rp wide" id="btnRandom" title="随机跳到一个起点重新开始">&#127922; 随机起点</button>
-        <label class="mini" title="从指定日期开始播放">起始日期<input type="date" id="inpDate"></label>
+        <input type="range" id="progress" min="0" max="100" value="0" data-page-node-id="JlpFFF2D6CcevAlWUHjelN">
+        <div class="rp-info" id="barInfo" data-page-node-id="VpZBxp33iCeAOoPqoVOx74">--</div>
+        <div class="status" id="playStatus" data-page-node-id="cN8tAClIb7XKDVQEzbHXm0">就绪</div>
+        <div class="divider v" data-page-node-id="CKEWt7G1DShaD9jZuN4fXt"></div>
+        <button class="rp wide" id="btnRandom" title="随机跳到一个起点重新开始" data-page-node-id="XtaalsSckJ3sl10xEhXgLu">&#127922; 随机起点</button>
+        <label class="mini" title="从指定日期开始播放" data-page-node-id="hozfFDSsvScyU95kEDmfhr">起始日期<input type="date" id="inpDate" data-page-node-id="osgyYHfFIM4TrBWmw8UirB"></label>
       </div>
 
-      <div class="canvas-host" id="canvasHost">
-        <canvas id="chart"></canvas>
-        <div class="legend" id="legend"></div>
-        <div class="drop-hint" id="dropHint">松开鼠标导入 CSV 文件</div>
-        <input id="drawTextInput" class="draw-text-input" hidden>
-        <div class="help-card" id="helpCard" hidden>
-          <h4>使用说明</h4>
-          <ol>
-            <li><b>数据与周期</b>：顶栏「标的」可在内置数据集间切换（BTCUSDT / XAU / ES500，默认 BTCUSDT，均为 5 分钟 K 线），切换即重新载入；也可「导入 CSV」或拖入文件。图表工具栏「周期」提供 初始周期、5分、1时、1天、1周（按基础周期自动换算，不足30根不显示），全屏时仍可切换。</li>
-            <li><b>回放</b>：<b>=</b> 播放/暂停，<b>空格</b> 播放下一根K线（<b>只前进不回退，不提供「上一根」</b>），顶部滑块可拖到任意位置（向回拖动自动回滚交易状态）。播放时自动跟随最新K线——仅在最新K线位于固定位置<b>右侧</b>时才回卷到固定位置，位于左侧则保持视口不动；手动平移后暂停跟随，再次播放恢复。「随机起点」随机跳转，「起始日期」从指定日期开始。</li>
-            <li><b>下单</b>：<b>图表右键</b> —— 在图表空白处右键只显示两个精简选项（不显示价格）：高于现价为「限价做空 / 突破做多」，低于现价为「限价做多 / 突破做空」，点击即在鼠标所指价格挂单（固定 1 手）；挂单为限价 / Stop 单，在后续K线触及价格时成交。右键点在已有挂单线上时只显示「撤销此挂单」，不再弹出下单项。</li>
-            <li><b>改单与止盈止损</b>：直接在图表上拖动 <span class="tag-amber">挂单</span> 横线改价；开仓后上下拖动 <span style="color:#6ea8ff;font-weight:600">蓝色开仓线</span>——拖到盈利一侧松手设<b>止盈</b>，亏损一侧设<b>止损</b>；也可在持仓卡片里填写。</li>
-            <li><b>历史成交记录</b>：右侧「历史」页签逐笔记录方向、开平仓价格/时间、盈亏，自动保存在浏览器本地，重新打开可查看；点击任意一笔可查看该笔交易的 K 线波段详情，并可添加文字备注。点击「跳到平仓处」回到该笔平仓时间后，主图表会在<b>进场点</b>（箭头）与<b>平仓点</b>（叉号）标注出来并用<b>连线</b>串起，直观回溯当时的进出场路径。</li>
-            <li><b>画线</b>：所有画线工具统一采用<b>两段式点击</b>交互——<b>第一次点击</b>设置起点并启动画线（可移动鼠标实时预览），<b>再次点击</b>确认并完成（单点工具如 水平线/箭头/文字 点击一下即放置；线段/射线/测量/斐波回撤 需两次点击；斐波扩展需 A、B、C 三次点击）。按住拖动<b>不</b>成图（仅预览），须在目标处干净地点击确认。按 <b>Esc</b> 或把指针移出图表即取消本次画线。<b>颜色</b>：工具栏色板自由选色（支持任意颜色），「实线/虚线」按钮切换线型，每个工具独立记忆并保存；向上/向下<b>箭头</b>为点击即放置的小实体标记（看涨/看跌）。<b>测量</b>：点击起点、再点击终点，形成<b>半透明矩形（虚线边缘）</b>，中央标注区间 K 线根数（含两端）与价格波动百分比（以起点为基准，上涨为 +、下跌为 -）；测量结果保留在图表上，可整体拖动或拖端点随时更新，<b>点击图表其他位置自动消失</b>。<b>做多盈亏 / 做空盈亏</b>：<b>首次点击</b>位置即固定为<b>开仓价</b>（紫色虚线）并确定矩形左边界，同时立即显示<b>默认止盈/止损</b>初始距离（做多：止盈在上/止损在下；做空：止盈在下/止损在上）；随后鼠标<b>向右移动</b>实时拉伸矩形预览，<b>再次点击</b>确认矩形右边界成图。确认后可<b>自由拖动止盈线（红）/ 止损线（绿）</b>：垂直拖动调整该线价位、水平拖动移动矩形右边界（右边界不会越过开仓列），<b>开仓线与左边界保持固定</b>；成图后自动检测<b>止盈/止损价位在区间内首次被K线触发（打到）的位置</b>作为<b>离场位置</b>，以<b>虚线绘制「开仓 → 止盈离场」「开仓 → 止损离场」两条连线</b>（区间内未触发则该条连线不绘制）。止盈区为淡透明红、止损区为淡透明绿（盈红亏绿）。双击斐波画线打开比例设置弹窗，可增删改、选预设、保存为默认；选中后 Delete 删除，拖动端点调整。</li>
-            <li><b>快捷键</b>：<b>B</b> 市价买入 1 手、<b>S</b> 市价卖出 1 手、<b>C</b> 全部平仓、<b>=</b> 播放/暂停、<b>空格</b> 下一根K线，均固定生效（空格只前进不回退，无「上一根」）；工具栏「快捷键」按钮可自定义 播放、下一根、全屏 等按键。</li>
-            <li><b>图表操作</b>：滚轮＝横轴缩放，拖动空白＝平移，<b>右侧价格轴上下拖动＝纵轴缩放</b>（双击复位）。十字光标<b>横向自动吸附</b>到K线中央（最小步进=一根K线宽度，不会落在K线间隙），纵向自由，始终生效无需设置。</li>
+      <div class="canvas-host" id="canvasHost" data-page-node-id="RXMqYH0DL2RpxS7sQytRRv">
+        <canvas id="chart" data-page-node-id="NHy0jofXyNhaLAStGabECi"></canvas>
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"></div>
+        <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
+        <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
+        <div class="help-card" id="helpCard" hidden data-page-node-id="yCZHXoHvZ8M5xVLhmn9ZeF">
+          <h4 data-page-node-id="mkCUdLKD1p6q4WK9Xi7F9F">使用说明</h4>
+          <ol data-page-node-id="tLsXUcfEIfzALh5q84iRC5">
+            <li data-page-node-id="dc3Yw1XO7jOv41Zs7DmjS4"><b data-page-node-id="Jq2nBS9KUzSXmR8BNXoqF7">数据与周期</b>：顶栏「标的」可在内置数据集间切换（BTCUSDT / XAU / ES500，默认 BTCUSDT，均为 5 分钟 K 线），切换即重新载入；也可「导入 CSV」或拖入文件。图表工具栏「周期」提供 初始周期、5分、1时、1天、1周（按基础周期自动换算，不足30根不显示），全屏时仍可切换。</li>
+            <li data-page-node-id="HDXL1Qts5yE2WNnydS8gNH"><b data-page-node-id="gGBQGkNlMSi684TzC0RZI2">回放</b>：<b data-page-node-id="on18spMilda2y8xN2JQh12">=</b> 播放/暂停，<b data-page-node-id="UEuykjNo3zFmOiA3nnS1fn">空格</b> 播放下一根K线（<b data-page-node-id="m8PuXsHdxmaT7bfxk9tvul">只前进不回退，不提供「上一根」</b>），顶部滑块可拖到任意位置（向回拖动自动回滚交易状态）。播放时自动跟随最新K线——仅在最新K线位于固定位置<b data-page-node-id="5C0wYIcb7Tfweg6fbdjH6R">右侧</b>时才回卷到固定位置，位于左侧则保持视口不动；手动平移后暂停跟随，再次播放恢复。「随机起点」随机跳转，「起始日期」从指定日期开始。</li>
+            <li data-page-node-id="koTHbhESRTK1fUhjQNmdFw"><b data-page-node-id="TbMLwAk2Kwf1qO4Uz7iX2N">下单</b>：<b data-page-node-id="mjL4gVuTIFBxNF8iYLMzIa">图表右键</b> —— 在图表空白处右键只显示两个精简选项（不显示价格）：高于现价为「限价做空 / 突破做多」，低于现价为「限价做多 / 突破做空」，点击即在鼠标所指价格挂单（固定 1 手）；挂单为限价 / Stop 单，在后续K线触及价格时成交。右键点在已有挂单线上时只显示「撤销此挂单」，不再弹出下单项。</li>
+            <li data-page-node-id="crGn8ncURH8JQ0QDK0Ex3v"><b data-page-node-id="2hz1SBULqw5Eua7kxFaeql">改单与止盈止损</b>：直接在图表上拖动 <span class="tag-amber" data-page-node-id="feexjacv5ymVUsh3Okx8aI">挂单</span> 横线改价；开仓后上下拖动 <span style="color:#6ea8ff;font-weight:600" data-page-node-id="EvK8Ad97mTIB7vgBA3ruxH">蓝色开仓线</span>——拖到盈利一侧松手设<b data-page-node-id="205m53Ty335LoQyqAGfSSd">止盈</b>，亏损一侧设<b data-page-node-id="TBC6X3YAzMnlR1A0Nzc3NU">止损</b>；也可在持仓卡片里填写。</li>
+            <li data-page-node-id="xVw4iNoOl4KqFFAygZpThP"><b data-page-node-id="pboqHcskeOUO9XCzDFEjjn">历史成交记录</b>：右侧「历史」页签按训练日分组记录每笔成交的方向与盈亏，自动保存在浏览器本地；<b data-page-node-id="tfeQBWZueHHNhpRHwZ1SJO">点击任意一笔</b>即直接在当前图表定位到该笔交易的<b data-page-node-id="TtGZtf85N97vjcZpBDJbyu">平仓位置</b>并<b data-page-node-id="ldCtzPzBaQ0p7Ppo1OWOBP">自动在卡片下方展开备注编辑器</b>（再次点击该卡片收起；无需进入任何详情界面），主图随即以<b data-page-node-id="T4Pzq42wle8PyF19Uqy44F">高亮虚线</b>（盈红亏绿）串起<b data-page-node-id="AoTm6i9DZPACiVTo0oJYEg">进场点</b>与<b data-page-node-id="SmeHCZXLbHtCOayBbrYjKs">平仓点</b>，两端各绘一枚<b data-page-node-id="F3rcF7TBcPUBE8u9qWPW3Z">方向箭头</b>区分开仓与平仓，箭头<b data-page-node-id="D9ILj3OjGfhoFvpFHeHNBd">整体置于整根K线之外、不被实体或影线遮挡</b>——<b data-page-node-id="AQz8IepLL7f2VAlZXvfqYq">做多</b>：开仓K线下影线下方画<b data-page-node-id="zfSQsBgyUWKvSHKeaTcoid">红色上箭头▲</b>、平仓K线上影线上方画<b data-page-node-id="GnkqPX997wHtLn2oCJ86O8">绿色下箭头▼</b>；<b data-page-node-id="CgoBJtaYpWEUxaHNiwhPdL">做空</b>：开仓K线上影线上方画<b data-page-node-id="bGwEojHvOAFxqmkHN6vuQQ">绿色下箭头▼</b>、平仓K线下影线下方画<b data-page-node-id="WzjV9vmvgASCllwuwijqw8">红色上箭头▲</b>（买红卖绿、开平位置分明；无文字角标、虚线上无中点箭头；箭头留出固定像素间距，贴近图区上下边界时自动翻到另一侧，不压价格轴/标签，任意缩放与周期下清晰可见）；卡片右侧<b data-page-node-id="Xq7q9rYk0wpMgfuG8DnA2g">星标</b>点亮即收藏（金色实心★，再次点击取消），卡片上的<b data-page-node-id="PizWZ5AoctMDu4tOl08KC6">✎ 小画笔</b>点击即<b data-page-node-id="8qZJSBGajHu929YZtLmd5J">定位跳转到该笔交易位置</b>，并在该记录卡片<b data-page-node-id="hjpuiM7TipjMGBEJnD9XtY">正下方展开内联备注编辑器</b>（不弹独立窗口，可<b data-page-node-id="80cljW9ynFl9egueuCWOQt">边看图边备注</b>；有备注时画笔高亮，再次点击画笔收起；<b data-page-node-id="pToXnZpXxc9J0W3Xc0pFmY">自动保存</b>：输入停顿后自动落账、<b data-page-node-id="gwIuq0DcdvajbRDxjVD1JY">无需点保存按钮</b>，点击其他记录 / 空白处 / 图表 / Esc 收起时也先自动保存再收起，忘点保存不丢内容；输入框内<b data-page-node-id="8BkFKCMiH8K1ZafVgWmFgR">回车 = 换行</b>、不提交；清空内容后离开编辑器 = 删除备注；备注文本不在卡片上直接展示）；也可<b data-page-node-id="zuqeroaXIzucxmtyocPgUn">右键点击记录</b>弹出菜单：<b data-page-node-id="T8xic45rLXWElwARIY4z9j">备注</b>（有备注时菜单显示「<b data-page-node-id="0JIKRkWBNksLxAGHMJpBKJ">查看备注</b>」、无备注显示「添加备注」，同样在该卡片下方展开编辑器；内容随记录持久化、刷新后仍显示）与<b data-page-node-id="ugsKexzHCGvdRPT8Wpi2WJ">删除该记录</b>（二次确认防误删），清空历史立即生效；历史总训练统计始终基于现存记录计算，删除/清空的记录即时从统计中剔除。</li>
+            <li data-page-node-id="KgocCyHw5J8OibEXhPl27r"><b data-page-node-id="UsLXmd3EuFMZKGx0lVT9Ph">画线</b>：所有画线工具统一采用<b data-page-node-id="UAcBgDsvHCs7jXqNtQzlX3">两段式点击</b>交互——<b data-page-node-id="zCHkcrIimj2jMFD2fwZdvJ">第一次点击</b>设置起点并启动画线（可移动鼠标实时预览），<b data-page-node-id="GcZggLhCkNXUj49Bf1FqD0">再次点击</b>确认并完成（单点工具如 水平射线/箭头/文字 点击一下即放置（水平射线从锚点起向右延伸）；线段/射线/测量/斐波回撤 需两次点击；斐波扩展需 A、B、C 三次点击）。按住拖动<b data-page-node-id="CDHQculoCtYP75ldSwQu6z">不</b>成图（仅预览），须在目标处干净地点击确认。按 <b data-page-node-id="6KJSycuNIlf05mVZnUhiW4">Esc</b> 或把指针移出图表即取消本次画线。<b data-page-node-id="kZUAoHXxqPC01kBu3WzUTS">颜色</b>：工具栏色板自由选色（支持任意颜色），「实线/虚线」按钮切换线型，每个工具独立记忆并保存；向上/向下<b data-page-node-id="SXPOrKpjZNFOjPvoelTxQN">箭头</b>为点击即放置的小实体标记（看涨/看跌）。<b data-page-node-id="QDyIUcOQvQeAoSLedPJC9y">测量</b>：点击起点、再点击终点，形成<b data-page-node-id="TyJESUhEUHst0z6MGX1dmB">半透明矩形（虚线边缘）</b>，中央标注区间 K 线根数（含两端）与价格波动百分比（以起点为基准，上涨为 +、下跌为 -）；测量结果保留在图表上，可整体拖动或拖端点随时更新，<b data-page-node-id="uR7fqlQfC56rL4kV4k3kN5">点击图表其他位置自动消失</b>。<b data-page-node-id="8Ux0CDG9Vrzn9uHBE4UrXF">做多盈亏 / 做空盈亏</b>：<b data-page-node-id="C89xGzPMr9MnSzAftVpHWb">首次点击</b>位置即固定为<b data-page-node-id="Hb13XmWXaX3kF1sBK3RbDQ">开仓价</b>（紫色虚线）并确定矩形左边界，同时立即显示<b data-page-node-id="EH2rScAlKemNj5Ft4zwUYp">默认止盈/止损</b>初始距离（做多：止盈在上/止损在下；做空：止盈在下/止损在上）；随后鼠标<b data-page-node-id="rhgC24r41kQso6rm2Y9PUs">向右移动</b>实时拉伸矩形预览，<b data-page-node-id="ccttH7YXXYSH4jpVD6rC7b">再次点击</b>确认矩形右边界成图。确认后可<b data-page-node-id="G8RrpGggosHBiZwbsjFA8D">自由拖动止盈线（红）/ 止损线（绿）</b>：垂直拖动调整该线价位、水平拖动移动矩形右边界（右边界不会越过开仓列），<b data-page-node-id="iAgRfsrV86oaQHuNpRdJKX">开仓线与左边界保持固定</b>；成图后自动检测<b data-page-node-id="djD1rfjXjfVqATxTFXYBVC">止盈/止损价位在区间内首次被K线触发（打到）的位置</b>作为<b data-page-node-id="1D6MnVIVb0EXUjnuCC0ZWz">离场位置</b>，以<b data-page-node-id="DcVqaPWufm8i6DcbIh7Tb3">虚线绘制「开仓 → 止盈离场」「开仓 → 止损离场」两条连线</b>（区间内未触发则该条连线不绘制）。止盈区为淡透明红、止损区为淡透明绿（盈红亏绿）。<b data-page-node-id="2u9LjcRi3vj5xmCeIQG6xD">标注规则</b>：开仓线、止盈线、止损线上<b data-page-node-id="tZHLA0ZolaTEQ8Vj0Ao9rn">不显示具体价格数值</b>——止盈线仅标「<b data-page-node-id="FFKD7mDZ6haLwSUePPC60I">止盈 ±x.xx%</b>」、止损线仅标「<b data-page-node-id="i0Y1kBG25eYM86CBOk8ABD">止损 ±x.xx%</b>」（百分比相对开仓价），开仓线不带文字；<b data-page-node-id="3NULvzoIDB0cdb9SDyC2UL">盈亏比 1:R</b> 以<b data-page-node-id="Z7GV77TrrYEc7OaOnqc1ZR">醒目徽章</b>固定在画线区域<b data-page-node-id="AbABQDhEQ30B4wer9DtOQ9">右上角</b>（深色底＋加粗大字号，不与线上标签/K线重叠）。双击斐波画线打开比例设置弹窗，可增删改、选预设、保存为默认；选中后 Delete 删除，拖动端点调整。</li>
+            <li data-page-node-id="h2sebvzD4WkmgaSdrbr6TQ"><b data-page-node-id="KTQuHRRDHyVdQ2QHQKkYCi">快捷键</b>：<b data-page-node-id="IKA3rsVLDeSppMfBgRqxBe">B</b> 市价买入 1 手、<b data-page-node-id="1woXYQkHhz4r2ZbCr3APUV">S</b> 市价卖出 1 手、<b data-page-node-id="duCtaThvDCf5bzoAKcGvbx">C</b> 全部平仓、<b data-page-node-id="1EXnOGbry8fYetiUlOjsNa">=</b> 播放/暂停、<b data-page-node-id="IHAZeGHxYsBjHqaKiw3Hf8">空格</b> 下一根K线，均固定生效（空格只前进不回退，无「上一根」）；工具栏「快捷键」按钮可自定义 播放、下一根、全屏 等按键。</li>
+            <li data-page-node-id="Vv7gwcjpsrxNjXOx7sH6Ke"><b data-page-node-id="eW6fo8KjqwAghsmJT22bke">图表操作</b>：滚轮＝横轴缩放，拖动空白＝平移，<b data-page-node-id="mevvYHSLXBJC4DoWNLWf7Y">右侧价格轴上下拖动＝纵轴缩放</b>（双击复位）。十字光标<b data-page-node-id="eQWEuzk1sB2tA62zuSNIwO">横向自动吸附</b>到K线中央竖轴（最小步进=一根K线宽度，不会落在K线间隙），纵向自由，始终生效无需设置；画线<b data-page-node-id="WHuGizRxz7IXqyR15U8f1i">锚点与十字光标同样横向吸附</b>到K线中央竖轴，箭头等落点精确对齐该竖轴，不落在两根K线之间；<b data-page-node-id="XF7F66OoayQbqEJ498fpJE">选中移动箭头时箭头中心直接绑定到光标</b>（横向取整锁定K线中央竖轴，光标也只能停留在K线中央竖轴上），箭头与十字光标逐帧同格、零滞后不错位。绘制线段/射线按住 <b data-page-node-id="4lw0SDC014JdwMFu1RJDBy">Shift</b> 可将线条锁定为水平（再次点击确认的瞬间预览也保持水平、不跳动）。<b data-page-node-id="VtASxGiJLNEerzA5TTg9Fd">↑/↓ 箭头标注的尺寸随图表缩放等比变化</b>——放大K线时箭头同步放大、缩小K线时同步缩小，始终与所标注K线的宽度保持固定比例，缩放过程连续自然、无突变或变形。</li>
           </ol>
-          <div class="help-foot"><button class="btn" id="btnHelpClose">知道了</button></div>
+          <div class="help-foot" data-page-node-id="2KNBqil1i1A4faDAUSWGtn"><button class="btn" id="btnHelpClose" data-page-node-id="yYOpFpGFJaGxO3jDok53Hi">知道了</button></div>
         </div>
 
         <!-- 右键菜单（空白=「限价/突破」两项下单；命中挂单线=仅「撤销此挂单」） -->
-        <div class="ctx-menu" id="ctxMenu" hidden>
-          <button class="cm-item sell" id="cmA" hidden></button>
-          <button class="cm-item buy" id="cmB" hidden></button>
-          <button class="cm-item danger" id="cmC" hidden></button>
+        <div class="ctx-menu" id="ctxMenu" hidden data-page-node-id="bU8z6Bea5F1ZtewX2alIJJ">
+          <button class="cm-item sell" id="cmA" hidden data-page-node-id="XY0nTOZJMyjb9NLL4PHjI6"></button>
+          <button class="cm-item buy" id="cmB" hidden data-page-node-id="c0lvXGbUZGW7jb3W1iwCUC"></button>
+          <button class="cm-item danger" id="cmC" hidden data-page-node-id="vEwrcNbAdI7IzKafeR0Hmh"></button>
         </div>
       </div>
     </section>
 
     <!-- ============ 右侧面板 ============ -->
-    <aside class="side" id="side">
-      <div class="tabs" id="tabs">
-        <button data-tab="pos" class="active">持仓<b id="cntPos">0</b></button>
-        <button data-tab="hist">历史</button>
-        <button data-tab="stats">统计</button>
+    <aside class="side" id="side" data-page-node-id="AKDAvjQWG1JrBTDH99MGMx">
+      <div class="tabs" id="tabs" data-page-node-id="5E4Fsdud4ayzIsndcHTQr2">
+        <button data-tab="hist" class="active" data-page-node-id="eS3sOnSDlTA11BagBWreSP">历史</button>
+        <button data-tab="stats" data-page-node-id="vsNlJGa0Wkvtk9c2EgMYVr">统计</button>
       </div>
 
-      <div class="panels">
-
-        <!-- 持仓 -->
-        <div class="panel active" data-panel="pos">
-          <div class="list" id="posList"></div>
-        </div>
+      <div class="panels" data-page-node-id="sOvaUogFuX3GXATB14EIWE">
 
         <!-- 历史成交记录（持久化） -->
-        <div class="panel" data-panel="hist">
-          <div class="hist-head">
-            <span class="sec-title" style="margin:0">历史成交记录</span>
-            <button class="mini-btn" id="btnClearHist" title="清空本数据集的全部历史记录">清空</button>
+        <div class="panel active" data-panel="hist" data-page-node-id="1gOLdwmSQPXVIrx91tM2zh">
+          <div class="hist-head" data-page-node-id="KmMgBBVXsGJP79jiwg3XEP">
+            <span class="sec-title" style="margin:0" data-page-node-id="xd6jFnqYzGIefyTTKqlvRb">历史成交记录</span>
+            <button class="mini-btn" id="btnClearHist" title="清空本数据集的全部历史记录" data-page-node-id="rTzlIOc4PgQ9l3syQVyNhk">清空</button>
           </div>
-          <div class="hint" style="margin:0 0 6px">自动保存在本地，重新打开可查看；点击记录查看K线详情与备注。</div>
-          <div class="list" id="histList"></div>
+          <div class="list" id="histList" data-page-node-id="mxKCSQMLr6oH5EQt2o1Ora"></div>
         </div>
 
         <!-- 统计 -->
-        <div class="panel" data-panel="stats">
-          <div id="statsBox"></div>
-          <div class="sec-title">权益曲线（已实现）</div>
-          <canvas id="equityCanvas" height="120"></canvas>
-          <div class="sec-title">平仓明细</div>
-          <div class="list" id="tradeList"></div>
-          <div class="kbd-hint" style="margin-top:12px">
-            <div class="kh-title">快捷键</div>
-            <div id="kbdList"></div>
+        <div class="panel" data-panel="stats" data-page-node-id="6YIH9NdFjDz8SwCNijp4Im">
+          <div id="statsBox" data-page-node-id="DBjmQ1SQ8tAULCo8CNivv4"></div>
+          <div class="sec-title" data-page-node-id="CRLXRXeHQD3BL5I1wAfhCg">权益曲线（当次训练已实现）</div>
+          <canvas id="equityCanvas" height="120" data-page-node-id="TKTpijHuytCbGYnwBbtO0O"></canvas>
+          <div class="kbd-hint" style="margin-top:12px" data-page-node-id="tfC5XnJNBL9ZGbarHh97Nq">
+            <div class="kh-title" data-page-node-id="b0zNHWGfYQjyMnzpsxfDT0">快捷键</div>
+            <div id="kbdList" data-page-node-id="BtZh3mxaoYT23XijzHxfEc"></div>
           </div>
         </div>
 
@@ -170,78 +162,61 @@
   </main>
 </div>
 
-<!-- ============ 交易详情弹窗 ============ -->
-<div class="modal-overlay" id="tradeModal" hidden>
-  <div class="modal">
-    <div class="modal-head">
-      <b>交易详情</b>
-      <button class="modal-x" id="btnTradeClose" title="关闭">&#10005;</button>
-    </div>
-    <div class="modal-body">
-      <div class="t-head" id="tmHead"></div>
-      <canvas id="tradeChart"></canvas>
-      <div class="t-grid" id="tmGrid"></div>
-      <div class="field" style="margin-top:10px">
-        <label>备注</label>
-        <textarea id="tmNote" rows="2" placeholder="为这笔交易写点复盘心得…"></textarea>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn" id="btnTmJump" title="把回放位置跳到这笔交易平仓处">跳到平仓处</button>
-      <span class="spacer"></span>
-      <button class="btn" id="btnTmCancel">关闭</button>
-      <button class="btn primary" id="btnTmSave">保存备注</button>
-    </div>
-  </div>
+<!-- ============ 历史记录右键菜单（备注 / 删除） ============ -->
+<div class="ctx-menu" id="histMenu" hidden data-page-node-id="7sFWys7NCibPzpMIBcyq5G">
+  <button class="cm-item" id="hmNote" data-act="note" data-page-node-id="bisn8FKYX4JeRCCI2PM9Tr">添加备注</button>
+  <button class="cm-item danger" id="hmDel" data-act="del" data-page-node-id="2VUbM50a0IzQV5Neeq59vU">删除该记录</button>
 </div>
 
 <!-- ============ 斐波那契比例设置弹窗 ============ -->
-<div class="modal-overlay" id="fibModal" hidden>
-  <div class="modal modal-sm">
-    <div class="modal-head">
-      <b>斐波那契比例</b>
-      <button class="modal-x" id="btnFibClose" title="关闭">&#10005;</button>
+<div class="modal-overlay" id="fibModal" hidden data-page-node-id="w52gE1e5GfsRxFO7brhQVZ">
+  <div class="modal modal-sm" data-page-node-id="0zJPYwepabPAdatJHmpa6U">
+    <div class="modal-head" data-page-node-id="kupo8B8JDoXH8UCrWeEmp6">
+      <b data-page-node-id="53laHxACSb4QIRaqhKeQ4n">斐波那契比例</b>
+      <button class="modal-x" id="btnFibClose" title="关闭" data-page-node-id="0N8LiFvVPHeI23qD8x1bzf">&#10005;</button>
     </div>
-    <div class="modal-body">
-      <div class="hint" style="margin:0 0 8px">编辑当前画线的比例，勾选「保存为默认」后新画线将使用这套比例。</div>
-      <div id="fibLevelList"></div>
-      <button class="btn mini-btn" id="btnFibAdd" style="margin-top:8px">+ 添加比例</button>
-      <div class="fib-presets">
-        <span>预设：</span>
-        <button class="btn mini-btn" data-preset="fib">默认回撤</button>
-        <button class="btn mini-btn" data-preset="fibext">默认扩展</button>
-        <button class="btn mini-btn" data-preset="abcd">纯 AB=CD</button>
+    <div class="modal-body" data-page-node-id="DGQcpPbCF2BAuJpuTKhgKM">
+      <div class="hint" style="margin:0 0 8px" data-page-node-id="H7YPqORAukwTXP0otMfc4E">编辑当前画线的比例，勾选「保存为默认」后新画线将使用这套比例。</div>
+      <div id="fibLevelList" data-page-node-id="a8mOKrRVx9e7HHbwr7mqkP"></div>
+      <button class="btn mini-btn" id="btnFibAdd" style="margin-top:8px" data-page-node-id="nOr3SDSkevMQieGzv4HStt">+ 添加比例</button>
+      <div class="fib-presets" data-page-node-id="GLXKoDLyGrvUAfFNvVW52U">
+        <span data-page-node-id="5UsAY4hoAvuruU1AlTAN5Z">预设：</span>
+        <button class="btn mini-btn" data-preset="fib" data-page-node-id="5PQ7ilveatroJJZXqqKTex">默认回撤</button>
+        <button class="btn mini-btn" data-preset="fibext" data-page-node-id="9qqVZF0wP5WwUlKTlI7lry">默认扩展</button>
+        <button class="btn mini-btn" data-preset="abcd" data-page-node-id="6E9uTGdCWu1gABwujlBvna">纯 AB=CD</button>
       </div>
     </div>
-    <div class="modal-foot">
-      <label class="chk"><input type="checkbox" id="chkFibDefault"> 保存为默认</label>
-      <span class="spacer"></span>
-      <button class="btn" id="btnFibCancel">取消</button>
-      <button class="btn primary" id="btnFibSave">保存</button>
+    <div class="modal-foot" data-page-node-id="NdYFTnkWFAWJhP1roL2QJw">
+      <label class="chk" data-page-node-id="YJYk5k2HmPx3jmOa47FAPw"><input type="checkbox" id="chkFibDefault" data-page-node-id="Sur1Mb3qaL3qtlvxab8saY"> 保存为默认</label>
+      <span class="spacer" data-page-node-id="0GEMym0Dv6dTdP3bkD86dd"></span>
+      <button class="btn" id="btnFibCancel" data-page-node-id="wUpI8gi66bfBCy4wJLKtmU">取消</button>
+      <button class="btn primary" id="btnFibSave" data-page-node-id="9OXcVT0Pr5v2wRjddS4Xb5">保存</button>
     </div>
   </div>
 </div>
+
+
 
 <!-- ============ 快捷键设置弹窗 ============ -->
-<div class="modal-overlay" id="keyModal" hidden>
-  <div class="modal">
-    <div class="modal-head">
-      <b>自定义快捷键</b>
-      <button class="modal-x" id="btnKeyClose" title="关闭">&#10005;</button>
+<div class="modal-overlay" id="keyModal" hidden data-page-node-id="AGHgPDc7aFt36nGU8xZdb9">
+  <div class="modal" data-page-node-id="pVhYaf2jY3pV3n1EMcXvFD">
+    <div class="modal-head" data-page-node-id="ekzZZ7YHUqTkPBWhiRc8Yy">
+      <b data-page-node-id="p1flJp7ekShpwpP58zmggW">自定义快捷键</b>
+      <button class="modal-x" id="btnKeyClose" title="关闭" data-page-node-id="9BCyKuq2M8eNzdLElkQWXD">&#10005;</button>
     </div>
-    <div class="modal-body">
-      <div class="hint" style="margin:0 0 8px">点击按键框，然后按下想绑定的键。Delete / Esc 为固定功能不可绑定。</div>
-      <div id="keyRows"></div>
+    <div class="modal-body" data-page-node-id="HxYlSQWMiwtGmDfmtH0YJt">
+      <div class="hint" style="margin:0 0 8px" data-page-node-id="wKhcPtXShzql26DICYsUei">点击按键框，然后按下想绑定的键。Delete / Esc 为固定功能不可绑定。</div>
+      <div id="keyRows" data-page-node-id="MXRQrO9DlNQupaRmd8WH4u"></div>
     </div>
-    <div class="modal-foot">
-      <button class="btn" id="btnKeyReset">恢复默认</button>
-      <span class="spacer"></span>
-      <button class="btn primary" id="btnKeySave">保存</button>
+    <div class="modal-foot" data-page-node-id="v6mPkBwLA3iRic74iaii7K">
+      <button class="btn" id="btnKeyReset" data-page-node-id="oAijvft9yQGST3VlkmSv2r">恢复默认</button>
+      <span class="spacer" data-page-node-id="kT1XFIUfrVwAO26DhRgFau"></span>
+      <button class="btn primary" id="btnKeySave" data-page-node-id="Me5S3NGFzxeDaa5qW957gb">保存</button>
     </div>
   </div>
 </div>
 
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" data-page-node-id="s078AlMvTvEbjtkZucNOW3"></div>
 
 <script src="js/data.js"></script>
 <script src="js/chart.js"></script>
