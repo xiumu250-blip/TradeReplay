@@ -1,6 +1,6 @@
 (function(){
   window.__KLINE_DATASETS__ = window.__KLINE_DATASETS__ || {};
-  window.__KLINE_DATASETS__["XAU"] = { label: "XAU 黄金 · 5分 2020-2026", rows: [
+  window.__KLINE_DATASETS__["XAU"] = { label: "XAU · 黄金 5分 2020-2026", rows: [
 [1577916000000,1520.26,1520.36,1520.16,1520.26,60],
 [1577916300000,1520.27,1520.27,1520.01,1520.11,37],
 [1577916600000,1520.1,1520.1,1519.9,1519.9,52],

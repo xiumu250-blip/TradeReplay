@@ -44,6 +44,18 @@
   /* 每种工具需要的锚点数 */
   var NEED = { segment: 2, ray: 2, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
   var RECT_FILL_A = 0.14;     // 矩形内部填充透明度（浅淡半透明，随颜色可调）
+  /* 矩形交互区（无边框设计）：
+   *  RECT_CORNER_R —— 四角缩放半径（px）：距角点 < RECT_CORNER_R 为「角部缩放区」，
+   *                  拖动时同时改变该角的横纵坐标（对角固定）；
+   *  RECT_EDGE_W   —— 左右拉伸带宽（px）：距左/右边线 < RECT_EDGE_W 的整条竖边为「左右拉伸区」，
+   *                  对应左右边线中点那枚正方形手柄；拖动仅横向伸缩，上下宽度恒定；
+   *  RECT_BAND     —— 边缘抓取带宽（px）：距矩形任一边 < RECT_BAND 视为「边缘区」，可选中；
+   *                  其中上/下边线区域为「整体拖动」，左右边线的余量同样整体拖动；
+   * 中心填充区（距各边均 ≥ RECT_BAND）不参与命中——直接点击视为点击图表。
+   * 优先级：四角 > 左右拉伸 > 整体拖动 > 中心穿透（故 RECT_CORNER_R < RECT_EDGE_W）。 */
+  var RECT_BAND = 8;
+  var RECT_EDGE_W = 8;
+  var RECT_CORNER_R = 5;
 
   function Drawings() {
     this.items = [];
@@ -148,8 +160,19 @@
      * 返回 {id, handle}  handle: 0/1/2 = 端点，-1 = 整体
      */
     hitTest: function (chart, x, y) {
+      /* 矩形优先判定（无边框设计，命中规则与其他工具不同）：
+       *  未选中时仅在「边缘区」内可选中，点击中间填充区视为点击图表；
+       *  已选中的矩形则整块（含中心）都可整体拖动，避免无边框下抓不到边缘窄带。
+       *  返回 handle 语义：-1 左上 / -2 右上 / -3 右下 / -4 左下（四角缩放）、
+       *                 -5 左右拉伸（保持高度不变）、-6 整体拖动 */
+      for (var r = this.items.length - 1; r >= 0; r--) {
+        if (this.items[r].type !== 'rect') continue;
+        var hr = this._hitRect(chart, this.items[r], x, y, this.selectedId === this.items[r].id);
+        if (hr) return { id: this.items[r].id, handle: hr };
+      }
       for (var k = this.items.length - 1; k >= 0; k--) {
         var d = this.items[k];
+        if (d.type === 'rect') continue;      // 矩形不走通用锚点/本体判定
         var pts = this._points(chart, d);
         for (var pi = 0; pi < pts.length; pi++) {
           /* 盈亏工具：开仓点固定，不提供单独手柄（点开仓线 = 整体拖动） */
@@ -176,6 +199,50 @@
       }
       return null;
     },
+    /* 矩形（无边框）专属命中：返回 handle 语义编码，未命中返回 null
+     *  判定区域（全部以矩形外接盒为基准）：
+     *   1) 四角缩放区：距角点 < RECT_CORNER_R（同时贴近纵边与横边）→ 沿该角自由缩放
+     *      -1 左上 / -2 右上 / -3 右下 / -4 左下；
+     *   2) 左右拉伸区：距左/右边线 < RECT_EDGE_W 的整条竖边（角点区之外）
+     *      → -5，拖拽仅左右拉伸、上下宽度恒定；
+     *   3) 上/下边缘区及左右边线余量 → -6 整体拖动；
+     *   4) 中心填充区（距四边均 ≥ RECT_BAND）：
+     *      · 未选中（selected=false）→ 返回 null，视为点击图表，不触发矩形交互；
+     *      · 已选中（selected=true） → 返回 -6，整块任意位置均可整体拖动平移。
+     *        （矩形无边框，边缘带不可见，若选中后仍要求精确点中 8px 窄带才能平移，
+     *          用户几乎无法完成整体拖动——故选中态下放开中心区。）
+     *  优先级：四角 > 左右拉伸 > 整体拖动 > 中心（未选中时穿透 / 已选中时整体拖动）。 */
+    _hitRect: function (chart, d, x, y, selected) {
+      var p = this._points(chart, d);
+      var x0 = Math.min(p[0].x, p[1].x), x1 = Math.max(p[0].x, p[1].x);
+      var y0 = Math.min(p[0].y, p[1].y), y1 = Math.max(p[0].y, p[1].y);
+      var wn = x1 - x0, hn = y1 - y0;
+      var nearL = Math.abs(x - x0), nearR = Math.abs(x - x1);
+      var nearT = Math.abs(y - y0), nearB = Math.abs(y - y1);
+      /* 1) 四角缩放：距角点 RECT_CORNER_R 内 → 优先级最高（该半径小于左右拉伸带宽度，
+       *    保证只有在真正落在角上时才缩放；离角稍远一点即回落到左右拉伸/整体拖动） */
+      if (nearL <= RECT_CORNER_R && nearT <= RECT_CORNER_R) return -1;   // 左上
+      if (nearR <= RECT_CORNER_R && nearT <= RECT_CORNER_R) return -2;   // 右上
+      if (nearR <= RECT_CORNER_R && nearB <= RECT_CORNER_R) return -3;   // 右下
+      if (nearL <= RECT_CORNER_R && nearB <= RECT_CORNER_R) return -4;   // 左下
+      /* 2) 左右拉伸：命中左右边线整条竖边（与正方形手柄位置一致，仅左右方向生效） */
+      if (nearL <= RECT_EDGE_W || nearR <= RECT_EDGE_W) {
+        if (y >= y0 - RECT_BAND && y <= y1 + RECT_BAND) return -5;
+      }
+      /* 3) 上/下边缘区：整体拖动（不改变形状） */
+      if ((nearT <= RECT_BAND || nearB <= RECT_BAND) && x >= x0 - RECT_BAND && x <= x1 + RECT_BAND) return -6;
+      /* 4) 左右边线的边缘余量（超出拉伸带的宽度）→ 整体拖动 */
+      if (nearL <= RECT_BAND || nearR <= RECT_BAND) {
+        if (y >= y0 - RECT_BAND && y <= y1 + RECT_BAND) return -6;
+      }
+      /* 矩形过小（长或宽不足 2*RECT_BAND）时边缘带可能完全覆盖 → 兜底整体拖动 */
+      if (wn <= RECT_BAND * 2 || hn <= RECT_BAND * 2) {
+        return (x >= x0 - RECT_BAND && x <= x1 + RECT_BAND && y >= y0 - RECT_BAND && y <= y1 + RECT_BAND) ? -6 : null;
+      }
+      /* 5) 中心填充区：已选中时可整体拖动；未选中时穿透（视为点击图表） */
+      if (selected && x >= x0 && x <= x1 && y >= y0 && y <= y1) return -6;
+      return null;
+    },
     _hitBody: function (chart, d, x, y) {
       var p = this._points(chart, d);
       if (d.type === 'hline') {
@@ -199,10 +266,9 @@
         return x >= pmx0 - HIT && x <= pmx1 + HIT && y >= pmy0 - HIT && y <= pmy1 + HIT;
       }
       if (d.type === 'rect') {
-        // 矩形：命中内部（含边缘容差）即可选中并整体拖动
-        var qx0 = Math.min(p[0].x, p[1].x), qx1 = Math.max(p[0].x, p[1].x);
-        var qy0 = Math.min(p[0].y, p[1].y), qy1 = Math.max(p[0].y, p[1].y);
-        return x >= qx0 - HIT && x <= qx1 + HIT && y >= qy0 - HIT && y <= qy1 + HIT;
+        /* 矩形（无边框）：统一走 _hitRect 判定——未选中时仅边缘区可命中（中心穿透），
+         * 已选中时整块可命中（中心区整体拖动）；此处仅作兜底，语义与 hitTest 保持一致 */
+        return this._hitRect(chart, d, x, y, this.selectedId === d.id) != null;
       }
       if (d.type === 'segment' || d.type === 'ray' || d.type === 'trend') {
         if (d.type === 'ray') {
@@ -315,6 +381,40 @@
     _handles: function (ctx, chart, d) {
       var p = this._points(chart, d);
       ctx.save();
+      /* 矩形（无边框）：两套手柄共存——
+       *  1) 四角圆点：角部拖拽缩放（自由改变横纵尺寸，对角固定）；
+       *  2) 左右边线中点正方形：仅左右拉伸（上下宽度恒定）。 */
+      if (d.type === 'rect') {
+        var x0 = Math.min(p[0].x, p[1].x), x1 = Math.max(p[0].x, p[1].x);
+        var y0 = Math.min(p[0].y, p[1].y), y1 = Math.max(p[0].y, p[1].y);
+        /* 1) 四角圆点（缩放） */
+        var corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        for (var ci = 0; ci < corners.length; ci++) {
+          ctx.beginPath();
+          ctx.arc(Math.round(corners[ci][0]) + 0.5, Math.round(corners[ci][1]) + 0.5, HANDLE_R, 0, Math.PI * 2);
+          ctx.fillStyle = '#131722';
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = d.color;
+          ctx.stroke();
+        }
+        /* 2) 左右边线中点的正方形（左右拉伸） */
+        var midY = (y0 + y1) / 2;
+        function sideKnob(sx, sy) {
+          var s = HANDLE_R;
+          ctx.beginPath();
+          ctx.rect(Math.round(sx) - s + 0.5, Math.round(sy) - s + 0.5, s * 2, s * 2);
+          ctx.fillStyle = '#131722';
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = d.color;
+          ctx.stroke();
+        }
+        sideKnob(x0, midY);
+        sideKnob(x1, midY);
+        ctx.restore();
+        return;
+      }
       for (var i = 0; i < p.length; i++) {
         ctx.beginPath();
         ctx.arc(Math.round(p[i].x) + 0.5, Math.round(p[i].y) + 0.5, HANDLE_R, 0, Math.PI * 2);
@@ -600,13 +700,9 @@
       var ry = Math.min(y1, y2), rh = Math.abs(y2 - y1);
       if (rw < 0.5 || rh < 0.5) return;                 // 尚未拉开面积时只显示手柄
       ctx.save();
-      ctx.fillStyle = hexA(d.color, RECT_FILL_A);       // 浅淡半透明填充
+      /* 无边框设计：仅绘制中间填充颜色，不描边（填充色随当前工具颜色与透明度可调） */
+      ctx.fillStyle = hexA(d.color, RECT_FILL_A);
       ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeStyle = d.color;
-      ctx.lineWidth = 1;
-      ctx.setLineDash(d.dash ? [6, 4] : []);
-      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
-      ctx.setLineDash([]);
       ctx.restore();
     },
 

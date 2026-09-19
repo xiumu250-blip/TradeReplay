@@ -3,6 +3,7 @@
  *  · 蜡烛图 + 成交量
  *  · 滚轮缩放 / 拖拽平移 / 十字光标
  *  · maxIndex 控制可见的最后一根 K 线（回放隐藏未来数据）
+ *  · viewLimit 控制可见的最早一根 K 线（回放中禁止向左翻阅更早的历史）
  * ========================================================= */
 (function (global) {
   'use strict';
@@ -48,6 +49,16 @@
   }
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  /* 本地自然日键（无交易日标记时的兜底口径） */
+  function fmtDay(t) {
+    var d = new Date(t);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  /* 时间轴上的交易日标注：月-日 */
+  function fmtMD(t) {
+    var d = new Date(t);
+    return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
 
   function KLineChart(canvas) {
     this.c = canvas;
@@ -68,6 +79,24 @@
     this.w = 0; this.h = 0; this.dpr = 1;
     this._minP = 0; this._maxP = 1;
     this.priceZoom = 1;          // 纵轴缩放系数：>1 拉近距离（显示为更小的价格区间）
+    /* ---- 回放可视范围限制（2026-09-18 需求；2026-09-19 修正锚点）----
+     * 仅允许查看「回放起点所在当天 + 前一整天」之后的 K 线，禁止翻阅更早的历史。
+     * viewLimitMode 决定「前一整天」的算法：
+     *   'prevDay'    —— 最早可看 = 锚点当天 00:00 再往前一整天（即前一天 00:00），字面语义
+     *   'rolling24h' —— 最早可看 = 锚点时刻往前滚动 24 小时
+     * 默认 'prevDay'。
+     *
+     * limitAnchor = 锚点在数据里的索引（回放起点，由 app 写入）。为空则退回「当前回放点」。
+     * 2026-09-19 修正：锚点从「当前回放点」改为「回放起点」——原先锚点随播放右移，
+     * 会把已经播放过的 K 线逐段挤出可看范围（表现为「播一会儿之前的 K 线全被清除」）。
+     * 锚定起点后已播放部分始终可回看，而起点之前的行情依旧看不到（防偷看的红线不变）。 */
+    this.viewLimit = true;
+    this.viewLimitMode = 'prevDay';
+    this.limitAnchor = null;     // 可查看下限的锚点索引（null → 用 maxIndex，旧语义）
+    this.leftLimited = false;    // 最近一次边界约束是否「因想看的更早而被拦下」（状态标志，到边界静默停住、不弹提示）
+    /* 顶到左边界时，在画布左侧保留的空白宽度（像素）——最早那根 K 线不贴住屏幕左边缘（2026-09-18 需求）。
+     * 留白区内不绘制任何行情内容（K 线 / EMA / 日期分割 / 时间网格）。 */
+    this.leftPadPx = 48;
   }
 
   KLineChart.prototype = {
@@ -92,6 +121,7 @@
       this.cw = 9;
       this.offset = 0;
       this._computeEMA(20);
+      this.clampOffset();     // 新数据也可能是「只截取了一段」的来源，统一过一遍范围约束
     },
 
     /* 切换主题配色（dark / light） —— 主题切换功能已移除 */
@@ -143,7 +173,7 @@
     /* ---------------- 价格区间 ---------------- */
     /* 自动区间（按当前可见K线） */
     autoRange: function () {
-      var i0 = Math.max(0, Math.floor(this.offset));
+      var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
       var lo = Infinity, hi = -Infinity;
       for (var i = i0; i <= i1; i++) {
@@ -182,21 +212,114 @@
     },
 
     /* ---------------- 视图操作 ---------------- */
-    clampOffset: function () {
+
+    /* 可查看的最早 K 线索引（回放范围限制）：
+     * 以「回放起点」（limitAnchor）为锚，往前最多一天。
+     * 返回 0 表示数据本身就还没到边界（不设限）。
+     * 2026-09-19 起「一天」= **一个交易日**（跳空分日）：最早可看 = 锚点所在交易日的
+     *   前一个交易日的起点（跳空时刻），而非「前一天 00:00」。 */
+    limitIndex: function () {
+      if (!this.viewLimit) return 0;
+      var ai = this.limitAnchor;
+      if (ai == null || !isFinite(ai)) ai = this.maxIndex;      // 未指定锚点 → 退回当前回放点
+      ai = clamp(Math.round(ai), 0, this.maxIndex);
+      var cur = this.data[ai];
+      if (!cur) return 0;
+      if (this.viewLimitMode === 'rolling24h') {
+        return this.indexOfTime(cur.t - 86400000);              // 滚动 24 小时
+      }
+      if (cur.d != null) {
+        /* 跳空分日：锚点交易日 = cur.d，「回放当天 + 前一整天」= 它 + 前一个交易日 */
+        var pd = cur.d - 1;
+        return pd <= 0 ? 0 : this.indexAtDay(pd);
+      }
+      var d = new Date(cur.t);
+      return this.indexOfTime(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - 86400000);
+    },
+    /* 第一条时间 >= t 的 K 线索引（数据按时间升序，二分） */
+    indexOfTime: function (t) {
+      var lo = 0, hi = this.maxIndex, ans = -1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (this.data[mid].t >= t) { ans = mid; hi = mid - 1; }
+        else lo = mid + 1;
+      }
+      return ans < 0 ? 0 : ans;
+    },
+    /* 交易日序号 → 该交易日第一根 K 线的索引（二分；交易日不存在时返回 0） */
+    indexAtDay: function (day) {
+      var lo = 0, hi = this.maxIndex, ans = -1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        var b = this.data[mid];
+        if (b.d == null) return 0;
+        if (b.d >= day) { ans = mid; hi = mid - 1; }
+        else lo = mid + 1;
+      }
+      return ans < 0 ? 0 : ans;
+    },
+    /* 可查看范围的下限索引（无限制时为 0） */
+    viewLimitIndex: function () { return this.limitIndex(); },
+
+    /* 左边界「墙」对应的最小 offset（含左侧留白宽度）；无限制时返回 null。
+     * 只用于「拦住继续向左拖/缩」，绝不用于把视口往右推（见 clampOffset）。 */
+    limitWall: function () {
+      var lim = this.limitIndex();
+      if (lim <= 0) return null;
+      return lim - this.leftPadPx / this.cw;
+    },
+
+    /* 当前视口内最早「可绘制」的 K 线索引（2026-09-18）：
+     * 顶到左边界时 offset 会略小于可看下限（左侧留白），留白区内不得绘制任何行情内容，
+     * 所以把绘制起点抬到可看下限，保证「留白就是留白」。 */
+    firstVisibleIndex: function () {
+      var i = Math.floor(this.offset);
+      var lim = this.limitIndex();
+      if (lim > i) i = lim;
+      return i < 0 ? 0 : i;
+    },
+    /* 左边界（最早可看 K 线左沿）在屏幕上的 x 坐标；未触及留白时返回 0（无需裁剪） */
+    leftCutX: function () {
+      var lim = this.limitIndex();
+      if (lim <= 0) return 0;
+      var x = this.x(lim) - this.cw / 2;
+      return x > this.plot.x ? x : 0;
+    },
+
+    /* 统一的范围约束（所有平移 / 缩放 / 跟随 / 定位的唯一出口）
+     * hard = true  ：用户主动操作（拖动平移、滚轮缩放）——左边缘不得越过「墙」；
+     * hard = false ：跟随 / 回放定位——只保证不越过数据两端，允许视口停在墙左侧
+     *                （左侧自然留白，画布由 firstVisibleIndex / leftCutX 保证不画出
+     *                被限制的更早 K 线），**绝不把视口往右推**。
+     * 2026-09-19 修正：原先一律用 minOff = lim - 留白 硬推视口，跟随锚点（最新 K 线固定在
+     *   82% 处）会被边界顶掉；当可看跨度（前一整天 + 当天）小于一屏时（高周期、缩小后），
+     *   前沿会被压到画布最左侧，右侧整片空白 —— 看起来就是「已播放的 K 线被清除」。
+     *   现在限制只拦「继续向左拖/缩」，不再参与跟随定位。
+     * before：本次用户操作前的 offset（hard 模式下，「本来就在墙左侧」时不强行拉回）。 */
+    clampOffset: function (hard, before) {
       var vc = this.visibleCount();
       var maxOff = Math.max(0, this.maxIndex - 1);
-      var minOff = -vc * 0.7;
-      this.offset = clamp(this.offset, minOff, maxOff + 1);
+      var want = this.offset;
+      var minOff = -vc * 0.7;                  // 数据开头允许左侧留白
+      var wall = this.limitWall();
+      if (wall != null) {
+        var b = hard ? Math.min(wall, before == null ? want : before) : Math.min(wall, want);
+        if (b > minOff) minOff = b;
+      }
+      this.offset = clamp(want, minOff, maxOff + 1);
+      this.leftLimited = wall != null && this.offset <= wall + 1e-9;   // 视口已顶到（或越过）边界
     },
     panBy: function (dx) {
+      var before = this.offset;
       this.offset -= dx / this.cw;
-      this.clampOffset();
+      this.clampOffset(true, before);          // 用户拖动：左边界硬拦（不把视口往右推）
     },
     zoomAt: function (x, factor) {
+      var before = this.offset;
       var idx = this.idxAt(x);
       this.cw = clamp(this.cw * factor, 0.4, 90);
       this.offset = idx - (x - this.plot.x) / this.cw;
-      this.clampOffset();
+      this.clampOffset(true, before);          // 用户缩放：左边界硬拦（同样不往右推视口）
     },
     scrollToIndex: function (i, rightFrac) {
       var vc = this.visibleCount();
@@ -223,12 +346,16 @@
       this.ema = ema;
     },
 
-    /* ---------------- 每日日期竖直虚线分割 ---------------- */
+    /* ---------------- 交易日分割线（跳空分日，2026-09-19） ----------------
+     * 日界 = K 线「交易日序号 d」发生变化的位置。d / ds 由 DataUtil.markSessions 按**跳空时刻**
+     * 写入（不再是本地 00:00），所以分割线恰好落在跳空发生的那根 K 线左沿，并在时间轴标出日期。
+     * 没有 d 的数据（例如合成示例）退回旧的「自然日」口径。 */
     _daySeparators: function (pl) {
       if (this.interval >= 86400000 || this.data.length < 2) return;
       var ctx = this.ctx;
-      var i0 = Math.max(0, Math.floor(this.offset));
+      var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
+      var prev = null, labels = [];
       ctx.save();
       ctx.beginPath();
       ctx.rect(pl.x, pl.y, pl.w, pl.h);
@@ -236,20 +363,43 @@
       ctx.strokeStyle = 'rgba(120,123,134,0.42)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
-      var prevDay = null;
       for (var i = i0; i <= i1; i++) {
-        var day = new Date(this.data[i].t).getDate();
-        if (prevDay != null && day !== prevDay) {
+        var b = this.data[i];
+        if (!b) continue;
+        var key = (b.d != null) ? b.d : fmtDay(b.t);
+        if (prev != null && key !== prev) {
           var x = Math.round(this.x(i) - this.cw / 2) + 0.5;
           if (x >= pl.x && x <= pl.x + pl.w) {
             ctx.beginPath();
             ctx.moveTo(x, pl.y); ctx.lineTo(x, pl.y + pl.h);
             ctx.stroke();
+            labels.push({ x: x, t: (b.ds != null ? b.ds : b.t) });
           }
         }
-        prevDay = day;
+        prev = key;
       }
       ctx.restore();
+
+      /* 日期标注：在每个交易日的第一根（= 跳空处）标出该交易日日期；
+       * 位置记在 this._dayLabelX 上，供时间网格避让，避免两行文字叠在一起。 */
+      this._dayLabelX = [];
+      if (!labels.length) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pl.x, pl.y, pl.w, pl.h + 20);
+      ctx.clip();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = C.axisText;
+      var lastX = -1e9;
+      for (var k = 0; k < labels.length; k++) {
+        var L = labels[k];
+        if (L.x - lastX < 40) continue;              // 太密就不标，宁可少标也不糊成一片
+        ctx.fillText(fmtMD(L.t), L.x, pl.y + pl.h + 12);
+        this._dayLabelX.push(L.x);
+        lastX = L.x;
+      }
+      ctx.restore();
+      ctx.textAlign = 'left';
     },
 
     /* ---------------- EMA20 渲染 ---------------- */
@@ -264,7 +414,7 @@
       ctx.lineWidth = 1.4;
       ctx.setLineDash([]);
       var started = false;
-      var i0 = Math.max(0, Math.floor(this.offset));
+      var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
       for (var i = i0; i <= i1; i++) {
         var v = this.ema[i];
@@ -279,7 +429,9 @@
 
     barAt: function (x) {
       var i = Math.round(this.idxAt(x));
-      if (i < 0 || i > this.maxIndex) return -1;
+      var f = this.firstVisibleIndex();
+      if (i < f) i = f;                        // 左侧留白区归到最早可看的那根，不暴露更早的 K 线
+      if (i > this.maxIndex) return -1;
       return i;
     },
 
@@ -300,13 +452,18 @@
 
       var pl = this.plot, pp = this.pricePane;
 
+      this._daySeparators(pl);      // 先定交易日分割线与日期标注，时间网格随后避让
       this._timeGrid(pl);
-      this._daySeparators(pl);
       this._priceGrid(pl);
+      /* 左侧留白：顶到可看边界时，边界左侧一律不画行情内容（K 线 / EMA / 持仓浮盈 / 画线），
+       * 只保留坐标网格与外框，视觉上是一段干净的空白（不贴左缘）。 */
+      var cut = this.leftCutX();
+      if (cut > 0) { ctx.save(); ctx.beginPath(); ctx.rect(cut, 0, this.w - cut, this.h); ctx.clip(); }
       this._candles(pp);
       this._emaLine(pp);
       if (this.overlaysRender) this.overlaysRender(ctx, this);
       if (this.drawingsRender) this.drawingsRender(ctx, this);
+      if (cut > 0) ctx.restore();
       this._nowLine(pl);
       if (this.mouse) this._crosshair(pl);
       this._border(pl);
@@ -370,9 +527,10 @@
       var vc = this.visibleCount();
       var step = niceIndexStep(Math.max(1, Math.ceil(64 / this.cw)));
       var first = Math.ceil(this.offset / step) * step;
+      var dayLbl = this._dayLabelX || [];      // 交易日日期标注的位置，避让不入画
       ctx.textAlign = 'center';
       for (var i = first; i <= this.offset + vc; i += step) {
-        if (i < 0 || i > this.maxIndex) continue;
+        if (i < this.firstVisibleIndex() || i > this.maxIndex) continue;   // 左侧留白区内不画时间网格
         var x = Math.round(this.x(i)) + 0.5;
         if (x < pl.x || x > pl.x + pl.w) continue;
         ctx.strokeStyle = C.grid;
@@ -380,6 +538,9 @@
         ctx.beginPath();
         ctx.moveTo(x, pl.y); ctx.lineTo(x, pl.y + pl.h);
         ctx.stroke();
+        var hit = false;
+        for (var q = 0; q < dayLbl.length; q++) if (Math.abs(dayLbl[q] - x) < 34) { hit = true; break; }
+        if (hit) continue;                      // 让日期标注独占该处，避免两行字重叠
         ctx.fillStyle = C.axisText;
         ctx.fillText(this._fmtTime(this.data[i].t), x, pl.y + pl.h + 12);
       }
@@ -388,7 +549,7 @@
 
     _candles: function (pp) {
       var ctx = this.ctx;
-      var i0 = Math.max(0, Math.floor(this.offset));
+      var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
       var bw = Math.max(1, this.cw - Math.max(1, this.cw * 0.24));
       for (var i = i0; i <= i1; i++) {

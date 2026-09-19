@@ -24,6 +24,8 @@
     periodMul: 1,                                  // 周期聚合倍数（合并几根基础K线）
     baseKInterval: 3600000,                        // 基础K线周期(ms)
     follow: true,                                  // 播放时隐式跟随（手动平移后暂停跟随）
+    sessions: null,               // 跳空分日扫描结果（mode / times / timesAll / gapMs / count），见 loadData
+    datasetId: null,              // 当前标的内置数据集 id（BTCUSDT / XAU / SP500）；CSV / 示例数据为 null
     tool: 'select',
     side: 'buy', orderType: 'market',
     snapEvery: 1,
@@ -39,6 +41,9 @@
   var pending = null;        // 画线待确认状态 {type, pts:[{i,p}], cur:{i,p}}
   var drawArm = null;        // 当前按下的画线手势 {need, isText, prev, downAt} —— 点击提交 / 移出取消
   var lastMouse = null;      // 最近一次光标位置（供 mouseup 取落点，兼容不带坐标的场景）
+  var lastMoveEvt = null;    // 最近一次 mousemove 的原始坐标 {clientX,clientY}
+                             // —— 供「拖动中按下/松开 Shift」时重放一次移动，
+                             //    使水平约束无需再挪动鼠标即可立即生效/解除
   var CLICK_TOL = 6;         // 像素阈值：按下→松开位移小于此值视为一次「点击」（提交一个锚点），否则视为按住拖动（不提交）
   var shiftHeld = false;     // Shift 键是否按住：线段/趋势线/射线锁定水平
 
@@ -106,6 +111,7 @@
     bindChart();
     bindContextMenu();
     bindHist();
+    bindHistWipe();
     bindFibModal();
     bindKeyModal();
     bindKeys();
@@ -129,16 +135,44 @@
       get hist() { return hist; },
       renderHistory: function () { return renderHistory(); },
       jumpToTrade: function (uid) { return jumpToTradeByUid(uid); },
+      /* 删除能力（2026-09-17 开放：用户本人显式撤销了 2026-09-14 的禁删规则）：
+       * deleteHist(uid) 删单条（直接执行，无二次确认）；
+       * requestDeleteAllHist() 一键批量删除的界面入口（先弹确认，确认后才落盘）；
+       * deleteAllHist() 一键批量删除的「已确认」执行体（自动跳过星标 / 备注记录）；
+       * undoHistDelete() 撤销上一批。 */
       deleteHist: function (uid) { return deleteHist(uid); },
+      requestDeleteAllHist: function () { return openHistWipeConfirm(); },
+      deleteAllHist: function () { return deleteAllHist(); },
+      undoHistDelete: function () { return undoHistDelete(); },
+      get histTrash() { return histTrash; },
+      histDeletePolicy: HIST_DELETE_POLICY,
+      /* 保护判定：已加星标 / 已写备注的记录在一键删除时自动跳过并保留 */
+      histProtected: function (rec) { return histProtected(rec); },
+      histDeletableCount: function () { return histDeletableItems().length; },
+      get histWipeOpen() { var m = $('histWipeModal'); return !!(m && !m.hidden); },
       toggleHistFav: function (uid) { return toggleHistFav(uid); },
       openNoteEditor: function (uid) { return openNoteEditor(uid); },
       closeNoteEditor: function () { return closeNoteEditor(); },
       saveHistNote: function () { return saveHistNote(); },
       setNoteDraft: function (t) { noteDraft = String(t == null ? '' : t); },
-      followLatest: function (i) { return followLatest(i); }
+      followLatest: function (i) { return followLatest(i); },
+      /* 默认数据（2026-09-19）：入口在顶栏「标的」控件旁的「设为默认」按钮，
+       * 不再有启动弹窗；这里放出的句柄供控制台 / 自动化使用。 */
+      setDefaultDataset: function (id) { return setDefaultDataset(id); },
+      syncDefaultBtn: function () { return syncDefaultBtn(); },
+      defaultDatasetId: function () { return rememberedDataset(); },
+      currentDatasetId: function () { return state.datasetId || null; },
+      loadDatasetById: function (id, opts) { return loadDatasetById(id, opts); },
+      datasetIds: function () { return datasetIds(); },
+      loadSample: function (force) { return loadSample(force); }
     };
 
-    loadSample();
+    /* 删除策略公示（控制台可见）：历史记录可自由删除 —— 用户本人于 2026-09-17 显式撤销了
+     * 2026-09-14 设定的禁删规则。删除会立即写入 localStorage，无云端备份、不可找回。 */
+    try { console.log('[历史记录删除策略] ' + HIST_DELETE_POLICY.note); } catch (e) { }
+
+    loadSample();                     // 直接载入「默认数据」（首次为 BTC），**不弹任何窗口**
+    syncDefaultBtn();                 // 同步顶栏「设为默认」按钮的状态
     requestAnimationFrame(frame);
   }
 
@@ -190,6 +224,54 @@
     var bp = Math.max(1, Math.min(basePos | 0, N));
     return bucketIndexOf(bp - 1);
   }
+
+  /* ---------- 画线锚点的周期无关坐标（bi = 基础K索引，rawData 空间） ----------
+   * 锚点显示索引 p.i 随周期变化，换算必须可逆，否则「5分→1时→5分」后位置漂移：
+   * 桶内小数偏移按该桶覆盖的基础K区间宽度比例折算，保证双向换算精确互逆。 */
+  /* 指定周期空间的显示索引 → 基础K索引（fd/mul 为参数版，供旧周期换算复用） */
+  function anchorBaseIndexIn(fd, mul, di) {
+    if (!fd || !fd.length) return di;
+    if (!mul || mul <= 1) return di;                        // 基础周期：显示索引即基础K索引
+    var k = Math.floor(di);
+    if (k < 0) {                                            // 左侧越界：按周期宽外推（保持相对位置）
+      var s0 = (fd[0]._s != null) ? fd[0]._s : 0;
+      return s0 + di * mul;
+    }
+    if (k >= fd.length) {                                   // 右侧越界（回放空白区）：从末桶起点外推
+      var ls = (fd[fd.length - 1]._s != null) ? fd[fd.length - 1]._s : (fd.length - 1) * mul;
+      return ls + (di - (fd.length - 1)) * mul;
+    }
+    var b = fd[k];
+    var s = (b._s != null) ? b._s : k * mul;
+    var w = (b._e != null && b._e > b._s) ? (b._e - b._s) : mul;
+    return s + (di - k) * w;                                // 桶内小数偏移 → 基础K坐标
+  }
+  /* 当前周期空间的显示索引 → 基础K索引 */
+  function anchorBaseIndex(di) {
+    return anchorBaseIndexIn(state.fullData, state.periodMul, di);
+  }
+  /* 基础K索引 → 当前周期显示索引（anchorBaseIndexIn 的精确逆变换） */
+  function anchorDisplayIndex(bi) {
+    var fd = state.fullData, mul = state.periodMul;
+    if (!fd || !fd.length) return bi;
+    if (!mul || mul <= 1) return bi;
+    var N = state.rawData ? state.rawData.length : 0;
+    if (bi < 0) return bi / mul;                            // 左侧越界外推的逆变换
+    if (bi >= N) {                                          // 右侧越界外推的逆变换
+      var ls = (fd[fd.length - 1]._s != null) ? fd[fd.length - 1]._s : (fd.length - 1) * mul;
+      return (fd.length - 1) + (bi - ls) / mul;
+    }
+    var k = bucketIndexOf(bi);
+    var b = fd[k];
+    var s = (b._s != null) ? b._s : k * mul;
+    var w = (b._e != null && b._e > b._s) ? (b._e - b._s) : mul;
+    return k + (bi - s) / w;                                // 恢复桶内相对偏移（低周期下精确落回原位）
+  }
+  /* 锚点位移后同步规范坐标：p.i 在当前周期空间变化 → 重算 bi */
+  function syncAnchorBi(p) {
+    if (p && p.i != null) p.bi = anchorBaseIndex(p.i);
+    return p;
+  }
   /* 用基础K实时合成“未走完”周期K线（覆盖 [_s, bp) 已播放部分，bp < _e） */
   function buildPartialBar(k, bp) {
     var fd = state.fullData, raw = state.rawData, base = fd[k];
@@ -203,7 +285,10 @@
     }
     if (h === -Infinity) h = o;
     if (l === Infinity) l = o;
-    return { t: base.t, o: o, h: h, l: l, c: c, v: v, _s: s, _e: e, _bk: base._bk, _full: false, i: k };
+    /* d / ds 必须跟着带上：前沿那根实时合成的桶同样要有交易日标记，
+     * 否则它恰好是交易日首根时，图表日期分割线 / 可查看范围下限会读不到 d 而退化成自然日口径。 */
+    return { t: base.t, o: o, h: h, l: l, c: c, v: v, _s: s, _e: e, _bk: base._bk, _full: false, i: k,
+      d: base.d, ds: base.ds };
   }
   /* 前沿封顶：idx 所在周期桶若“未走完”→ state.data[idx] 换成实时合成K线；
      已走完 → 还原成完整闭合K线（capPristine）。state.data 与 chart 共享同一数组。 */
@@ -259,6 +344,11 @@
     state.symbol = label || 'default';
     state.periodMul = 1;
     state.baseKInterval = medianInterval(rows);
+    /* 跳空分日（2026-09-19）：以**跳空（gap）发生的时刻**划定每个交易日的边界，取代本地 00:00。
+     * 扫描是数据驱动的（不同标的的日界时刻不同，且随夏令时漂移），结果写回每根 K 线的 d / ds，
+     * 后续所有「按日」环节（日线聚合、日期分割线、日期标注、可查看范围下限、起始日期跳转）
+     * 都读这一份标记。7×24 无跳空的数据（BTC）自动退回自然日。 */
+    state.sessions = DataUtil.markSessions(rows);
     pending = null; drawArm = null;
     buildPeriodOptions();
     if (!rebuildDisplay()) { toast('数据不足，至少需要 2 根K线', 'err'); return; }
@@ -266,6 +356,7 @@
     state.basePos = state.startBase;
     applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
     chart.setData(state.data);
+    chart.limitAnchor = state.startIdx;   // 可查看下限锚定回放起点（见 syncChart 注释）
     chart.resetPriceZoom();
     chart.resize();
     resetEngineKeepFee();
@@ -286,20 +377,21 @@
   }
 
   /* 切换周期：basePos（已播放基础K根数）周期无关，直接换算显示索引并实时封顶；
-     画线锚点按“基础K区间”平移，原始数据保留可切回 */
+     画线锚点按"基础K区间"平移（规范坐标 bi），原始数据保留可切回。
+
+     交易状态保留（任意时刻自由切换，不再弹确认框）：
+       切换前对引擎做一次「完整状态快照」（含 orders/positions/fills/trades/equity/realized
+       及 currentIndex），切后原样 restore —— 不重放撮合、不重置盈亏、不丢任何挂单/持仓/历史成交。
+       浮动盈亏由 setBar(state.data[idx], idx) 立即重算（沿用 currentBar 价格，不重新撮合）。 */
   function switchPeriod(mul) {
     if (!state.rawData.length) return;
     mul = clamp(Math.round(mul) || 1, 1, 100000);
     if (mul === state.periodMul) return;
 
-    var busy = engine.positions.length || engine.pendingOrders().length || engine.trades.length;
-    if (busy && !confirm('切换周期会重置回放与交易状态（原始数据保留，可随时切回原周期）。是否继续？')) {
-      syncPeriodInputs();
-      return;
-    }
-
     var prevMul = state.periodMul;
     var oldFull = state.fullData;          // 画线锚点换算基准（旧周期完整缓存）
+    /* 1) 切前保存引擎完整状态（含 orders/positions/fills/trades/equity/realized/currentIndex） */
+    var engineSnap = engine.snapshot();
     state.periodMul = mul;
     if (!rebuildDisplay()) {               // 新周期聚合后根数不足 → 回滚
       state.periodMul = prevMul;
@@ -312,16 +404,20 @@
       syncPeriodInputs();
       return;
     }
-    /* 保持当前位置（basePos 不变）：换算显示索引；若起点/当前位置落在“未走完”桶则实时封顶 */
+    /* 保持当前位置（basePos 不变）：换算显示索引；若起点/当前位置落在"未走完"桶则实时封顶 */
     applyCapAtCurrent();
-    remapDrawings(oldFull);
+    remapDrawings(oldFull, prevMul);
     chart.setData(state.data);
     chart.resetPriceZoom();
     chart.resize();
-    resetEngineKeepFee();
+    /* 2) 原样恢复引擎状态：所有挂单/持仓/历史成交/盈亏全部保留，不重放撮合 */
+    engine.restore(engineSnap);
+    /* 3) 重建回放快照：旧显示索引已失效，从当前位置起重新累积（用新周期 currentBar 驱动浮动盈亏） */
     snapshots = {};
-    engine.setBar(state.data[state.idx], state.idx);
-    snapshots[state.idx] = engine.snapshot();
+    if (state.data.length) {
+      engine.setBar(state.data[state.idx], state.idx);
+      snapshots[state.idx] = engine.snapshot();
+    }
     var pg = $('progress');
     pg.min = state.startIdx;
     pg.max = Math.max(state.startIdx, state.data.length - 1);
@@ -334,30 +430,38 @@
     chart.scrollToIndex(state.idx, 0.18);
     chart.clampOffset();
     syncPeriodInputs();
+    /* 画线挂起态、复盘标记也保留（不重置） */
+    markStructure(); requestRender();
     updateDataInfo();
-    toast('已切换为 ' + DataUtil.periodText(chart.interval) + ' · 保持当前位置', 'ok');
+    var posCnt = engine.positions.length, ordCnt = engine.pendingOrders().length, trdCnt = engine.trades.length;
+    var hint = DataUtil.periodText(chart.interval) + ' · 保持当前位置';
+    if (posCnt || ordCnt || trdCnt) hint += ' · 已保留 ' + posCnt + ' 仓位/' + ordCnt + ' 挂单/' + trdCnt + ' 历史成交';
+    toast(hint, 'ok');
   }
 
-  /* 画线锚点是K线索引，切换周期后按锚点所在“基础K区间”平移，
-     保证锚点始终停留在同一段市场时间上（不再按倍数比近似）。 */
-  function remapDrawings(oldFull) {
+  /* 画线锚点换算（周期切换时调用）：
+   * 锚点的周期无关规范坐标 bi（基础K索引）在创建/拖动时始终与 p.i 同步保持最新，
+   * 切换周期后直接由 bi 推导新周期的显示索引 —— 与换算路径无关，任意次数往返精确还原。
+   * 旧数据兼容：无 bi 的锚点用旧周期显示索引 + 旧周期 fullData 做一次性迁移。 */
+  function remapDrawings(oldFull, prevMul) {
     if (!oldFull || !oldFull.length || oldFull === state.fullData) return;
     var items = drawings.items;
     for (var n = 0; n < items.length; n++) {
-      remapAnchor(items[n], 'p1', oldFull);
-      remapAnchor(items[n], 'p2', oldFull);
-      remapAnchor(items[n], 'p3', oldFull);
+      remapAnchor(items[n], 'p1', oldFull, prevMul);
+      remapAnchor(items[n], 'p2', oldFull, prevMul);
+      remapAnchor(items[n], 'p3', oldFull, prevMul);
     }
   }
-  function remapAnchor(it, key, oldFull) {
+  function remapAnchor(it, key, oldFull, prevMul) {
     var p = it[key];
     if (!p || p.i == null) return;
-    var k = Math.max(0, Math.min(Math.round(p.i), oldFull.length - 1));
-    var baseIdx = (oldFull[k] && oldFull[k]._s != null) ? oldFull[k]._s : k;
-    p.i = bucketIndexOf(baseIdx);
+    if (typeof p.bi !== 'number' || !isFinite(p.bi)) {
+      p.bi = anchorBaseIndexIn(oldFull, prevMul, p.i);   // 旧锚点一次性迁移到规范坐标
+    }
+    p.i = anchorDisplayIndex(p.bi);                      // 由规范坐标推导新周期显示索引
   }
 
-  /* 周期下拉：初始周期 + 5分 / 1时 / 1天 / 1周（按基础周期换算，不足40根不显示） */
+  /* 周期下拉：初始周期 + 5分 / 1时 / 1天 / 1周（按基础周期换算，聚合后不足30根不显示） */
   function buildPeriodOptions() {
     var sel = $('selPeriod');
     var base = state.baseKInterval;
@@ -387,12 +491,31 @@
     var per = DataUtil.periodText(chart.interval);
     var txt = state.symbol + ' · ' + state.data.length + '根 · ' + per;
     if (state.periodMul > 1) txt += '（' + state.periodMul + '合1，原始 ' + state.rawData.length + '根）';
-    $('dataInfo').textContent = txt;
-    // 日期跳转范围限定在数据集内，避免选到无数据的日期
+    /* 交易日划分方式（跳空分日）：日界取自数据里反复出现的「跳空时刻」，不是 00:00 */
+    var si = state.sessions;
+    var dayNote = '';
+    if (si && si.mode === 'gap') {
+      dayNote = ' · 跳空日界 ' + si.times.join('/');
+      txt += dayNote;
+    } else if (si) {
+      txt += ' · 自然日';
+    }
+    var el = $('dataInfo');
+    el.textContent = txt;
+    el.title = si ? (si.mode === 'gap'
+      ? '交易日边界取自跳空（gap）发生的时刻：每个交易日从 ' + si.times.join(' / ') +
+        ' 的跳空开盘开始，共 ' + si.count + ' 个交易日；日线、日期分割线、日期标注、可查看范围下限均按此划分。'
+        + '夏令时窗口内该时刻会整体前后搬移 1 小时，已按容差自动兼容；'
+        + '全部实际用到的日界时刻：' + ((si.timesAll && si.timesAll.length) ? si.timesAll.join(' / ') : si.times.join(' / ')) + '。'
+      : '该数据没有日界跳空（连续交易），日期划分退回自然日（本地 00:00）。') : '';
+    // 日期跳转范围限定在数据集内（用交易日起点，选到的日期必定有该交易日的 K 线）
     var di = $('inpDate');
     if (state.data.length) {
-      var d0 = new Date(state.data[0].t), d1 = new Date(state.data[state.data.length - 1].t);
-      var pz = function (n) { return n < 10 ? '0' + n : '' + n; };
+      var raw = state.rawData, n = raw.length;
+      var t0 = (n && raw[0].ds != null) ? raw[0].ds : state.data[0].t;
+      var t1 = (n && raw[n - 1].ds != null) ? raw[n - 1].ds : state.data[state.data.length - 1].t;
+      var d0 = new Date(t0), d1 = new Date(t1);
+      var pz = function (x) { return x < 10 ? '0' + x : '' + x; };
       var fmtD = function (x) { return x.getFullYear() + '-' + pz(x.getMonth() + 1) + '-' + pz(x.getDate()); };
       di.min = fmtD(d0); di.max = fmtD(d1);
     }
@@ -408,7 +531,32 @@
     return gaps.length ? gaps[Math.floor(gaps.length / 2)] : 3600000;
   }
 
-  /* 内置数据集注册表（data/*.js 通过 window.__KLINE_DATASETS__ 注入） */
+  /* =========================================================
+   * 内置数据集注册表（data/*.js 通过 window.__KLINE_DATASETS__ 注入）
+   * 2026-09-19：ES500 已替换为 SP500；三套数据一律按「跳空分日」划分交易日
+   * （见 DataUtil.markSessions / detectSessions）。
+   *
+   * 「默认数据」的入口 = 顶栏左上角「标的」控件（2026-09-19 由启动弹窗改过来）：
+   *   · 「标的」下拉框   → 本次会话切到哪个标的，**不改变默认**；
+   *   · 「设为默认」按钮 → 把当前标的写成默认（存 localStorage 的 DS_KEY）；
+   *   · 启动时**不再弹窗询问**，直接载入 DS_KEY 里的默认数据；从未设置过 → BTCUSDT。
+   * ========================================================= */
+  var DS_KEY = 'kline_default_dataset_v1';
+  var DS_ORDER = ['BTCUSDT', 'XAU', 'SP500'];
+  var DS_INFO = {
+    BTCUSDT: { short: 'BTC', desc: '比特币 · 7×24 连续交易，无日界跳空' },
+    XAU: { short: 'XAU', desc: '黄金 · 每日跳空收在北京时间 01:00 / 01:05' },
+    SP500: { short: 'SP500', desc: '标普500 · 日界跳空对应 18:00 美东（北京 06:00 / 07:00）' }
+  };
+  function dsShort(id) { return (DS_INFO[id] && DS_INFO[id].short) || id; }
+  function dsDesc(id) { return (DS_INFO[id] && DS_INFO[id].desc) || ''; }
+  function rememberedDataset() {
+    try { return localStorage.getItem(DS_KEY); } catch (e) { return null; }
+  }
+  function rememberDataset(id) {
+    try { localStorage.setItem(DS_KEY, id); } catch (e) { }
+  }
+
   function loadDatasets() {
     var ds = window.__KLINE_DATASETS__ || {};
     if (!ds.BTCUSDT && window.__KLINE_DEFAULT__) {
@@ -416,10 +564,17 @@
     }
     return ds;
   }
-  /* 填充顶栏数据集下拉，默认 BTCUSDT */
+  /* 下拉 / 选择器的条目顺序：先 BTC / XAU / SP500，其余按注册顺序追加 */
+  function datasetIds() {
+    var ds = loadDatasets();
+    var ids = DS_ORDER.filter(function (id) { return !!ds[id]; });
+    Object.keys(ds).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    return ids;
+  }
+  /* 填充顶栏数据集下拉（默认选中「上次使用的」，首次为 BTCUSDT） */
   function buildDatasetOptions() {
     var ds = loadDatasets();
-    var ids = Object.keys(ds);
+    var ids = datasetIds();
     var sel = $('selDataset');
     if (!sel) return;
     sel.innerHTML = '';
@@ -429,32 +584,80 @@
       o.textContent = ds[ids[i]].label || ids[i];
       sel.appendChild(o);
     }
-    if (ids.indexOf('BTCUSDT') >= 0) sel.value = 'BTCUSDT';
-    else if (ids.length) sel.value = ids[0];
+    var want = rememberedDataset();
+    sel.value = (want && ids.indexOf(want) >= 0) ? want : (ids[0] || '');
   }
-  function loadDatasetById(id) {
+  function loadDatasetById(id, opts) {
     var ds = loadDatasets();
     var d = ds[id];
-    if (!d || !d.rows || d.rows.length < 2) { toast('该数据集不可用', 'err'); return; }
+    if (!d || !d.rows || d.rows.length < 2) { toast('该数据集不可用', 'err'); return false; }
     loadData(d.rows, id);   // 用稳定的数据集 id 作 symbol（label 改了也不会丢历史记录）
+    state.datasetId = id;   // 当前标的（只有它才能被「设为默认」）
+    var sel = $('selDataset');
+    if (sel) sel.value = id;
+    syncDefaultBtn();
     /* 开启页面 / 切换品种：载入后自动进行一次随机跳转（随机起点） */
-    randomStart();
-    toast('已切换到 ' + (d.label || id) + ' · 随机起点第 ' + (state.idx + 1) + ' 根K线', 'ok');
+    if (!opts || opts.random !== false) randomStart();
+    /* 2026-09-19：切换数据不再弹文字提示 —— 顶栏数据信息行已经写明
+     * 「标的 · 周期 · 根数 · 跳空日界 …」，再弹一次属于重复打扰。 */
+    return true;
   }
-  /* 内置默认数据集（BTCUSDT 5分钟 2020-2026）。优先使用，无需手动导入 */
+  /* 启动默认数据集：读 localStorage 里的「默认数据」，从未设置过用 BTCUSDT。
+   * 全程不询问、不弹窗 —— 默认项由顶栏「标的」旁的「设为默认」按钮指定。 */
   function loadDefault() {
     var ds = loadDatasets();
-    var ids = Object.keys(ds);
+    var ids = datasetIds();
     if (!ids.length) return false;
-    var id = ds.BTCUSDT ? 'BTCUSDT' : ids[0];
-    loadDatasetById(id);
+    var want = rememberedDataset();
+    var id = (want && ids.indexOf(want) >= 0) ? want : (ds.BTCUSDT ? 'BTCUSDT' : ids[0]);
+    return loadDatasetById(id) !== false;
+  }
+
+  /* ---------------- 默认数据：入口在顶栏「标的」控件旁（2026-09-19 改版） ----------------
+   * 旧版是「启动弹窗每次询问」，现改为「在左上角指定一次、以后静默沿用」：
+   *   · 「标的」下拉框        → 切当前标的（本次会话有效，**不影响默认**）；
+   *   · 「设为默认」按钮（★） → 把当前标的写成默认，存 localStorage；
+   *   · 启动时 loadSample → loadDefault 直接读默认项，不弹窗、不询问。
+   * 只有内置数据集（BTC / XAU / SP500）可以设为默认；导入的 CSV、示例数据不行。 */
+  function setDefaultDataset(id) {
+    var ids = datasetIds();
+    var target = id || state.datasetId;
+    if (!target || ids.indexOf(target) < 0) {
+      toast('只有内置数据集可以设为默认（' + ids.map(dsShort).join(' / ') + '）', 'err');
+      return false;
+    }
+    rememberDataset(target);
+    syncDefaultBtn();
+    toast('已把 ' + dsShort(target) + ' 设为默认数据 · 以后打开自动载入，不再询问', 'ok');
     return true;
+  }
+  /* 同步按钮状态：当前标的 == 默认数据 → 显示「默认」；否则高亮成「设为默认」提示可点。
+   * 当前是导入的 CSV / 示例数据（不在内置注册表里）→ 置灰禁用。 */
+  function syncDefaultBtn() {
+    var btn = $('btnSetDefault');
+    if (!btn) return;
+    var cur = state.datasetId, def = rememberedDataset();
+    var ids = datasetIds();
+    var curOk = !!cur && ids.indexOf(cur) >= 0;
+    var isDef = curOk && cur === def;
+    btn.hidden = !ids.length;             // 没有任何内置数据集时整条控件隐藏
+    btn.classList.toggle('on', isDef);
+    btn.disabled = !curOk;
+    var txt = $('dsDefTxt');
+    if (txt) txt.textContent = isDef ? '默认' : '设为默认';
+    btn.title = !curOk
+      ? '当前数据（导入的 CSV / 示例数据）不是内置数据集，无法设为默认'
+      : (isDef
+        ? dsShort(cur) + ' 已是默认数据：以后每次打开都会自动载入'
+        : '把当前标的 ' + dsShort(cur) + ' 设为默认数据，以后打开自动载入、不再询问');
   }
   /* forceSample=true 时忽略内置默认数据，强制载入合成示例 */
   function loadSample(forceSample) {
     if (!forceSample && loadDefault()) return;
     var rows = DataUtil.generateSample(720, 20260830);
+    state.datasetId = null;              // 示例数据不是内置数据集，不能被设为默认
     loadData(rows, '示例数据 DEMO');
+    syncDefaultBtn();
   }
 
   function readFile(file) {
@@ -462,7 +665,9 @@
     fr.onload = function () {
       var rows = DataUtil.parseCSV(fr.result);
       if (!rows.length) { toast('未能解析出K线数据，请检查文件格式', 'err'); return; }
+      state.datasetId = null;            // 导入的数据不属于内置数据集
       loadData(rows, file.name.replace(/\.[^.]+$/, ''));
+      syncDefaultBtn();
       toast('已导入 ' + rows.length + ' 根K线', 'ok');
     };
     fr.readAsText(file, 'utf-8');
@@ -470,12 +675,18 @@
 
   function bindTopbar() {
     buildDatasetOptions();
-    $('btnSample').onclick = function () { loadSample(true); toast('已载入示例数据', 'ok'); };
+    /* 2026-09-19：示例数据也属于「切换数据」，不再弹提示（顶栏数据信息行会直接变） */
+    $('btnSample').onclick = function () { loadSample(true); };
     $('selPeriod').onchange = function (e) { switchPeriod(parseInt(e.target.value, 10) || 1); };
     var dsSel = $('selDataset');
     if (dsSel) dsSel.onchange = function (e) {
       if (e.target.value) loadDatasetById(e.target.value);
     };
+    /* 默认数据的唯一设置入口：把当前标的写成「以后每次打开都用它」。
+     * 这里**不做**「切换即改默认」—— 下拉框只切当前会话，避免误改。 */
+    var btnDef = $('btnSetDefault');
+    if (btnDef) btnDef.onclick = function () { setDefaultDataset(state.datasetId); };
+    syncDefaultBtn();
     $('fileInput').onchange = function (e) {
       if (e.target.files && e.target.files[0]) readFile(e.target.files[0]);
       e.target.value = '';
@@ -637,11 +848,12 @@
     drawings.clear();
     replayTrade = null;          // 开启新起点复盘时清除旧交易标记
     setStart(idx);
-    toast('已随机跳到第 ' + (idx + 1) + ' 根K线（画线已清空）', 'ok');
+    /* 2026-09-19：随机跳转不再弹文字提示（位置由回放进度条 / 图表直接体现）。 */
   }
 
-  /* 指定起始日期：在基础K线上二分定位（高级别周期也能精确落在“未走完”位置），
-     从该日期（含）之后的第一根基础K线开始 */
+  /* 指定起始日期：在基础K线上二分定位（高级别周期也能精确落在“未走完”位置）。
+   * 2026-09-19 起按**交易日**定位：从「交易日起点日期 >= 所选日期」的第一个交易日开始，
+   * 即落到该交易日的跳空开盘那一刻；不再落到某个自然日的 00:00（那是上一个交易日的盘中）。 */
   function dateStart(v) {
     if (!v) return;
     var raw = state.rawData;
@@ -649,21 +861,31 @@
     var ts = new Date(v + 'T00:00:00').getTime();
     if (isNaN(ts)) { toast('日期格式无效', 'err'); return; }
 
-    var last = raw[raw.length - 1].t;
-    if (ts > last) {                                  // 超出数据末尾：落到最后一根
+    var marked = raw[0].ds != null;            // 是否已按跳空分日标记
+    var last = marked ? raw[raw.length - 1].ds : raw[raw.length - 1].t;
+    if (ts > last) {                           // 超出数据末尾：落到最后一根
       toast('该日期之后没有数据，已跳到最后一根K线', 'err');
       setStart(Math.max(0, state.data.length - 2));
       return;
     }
-    var lo = 0, hi = raw.length - 1, b = raw.length - 1;
+    var lo = 0, hi = raw.length - 1, b = -1;
     while (lo <= hi) {
       var mid = (lo + hi) >> 1;
-      if (raw[mid].t >= ts) { b = mid; hi = mid - 1; }
+      var ref = marked ? raw[mid].ds : raw[mid].t;
+      if (ref >= ts) { b = mid; hi = mid - 1; }
       else lo = mid + 1;
     }
-    b = Math.min(b, raw.length - 2);      // 起点至少保留 1 根基础K可前进
+    if (b < 0) b = 0;
+    b = Math.min(b, raw.length - 2);           // 起点至少保留 1 根基础K可前进
     setStartBase(b + 1);
-    toast('已从 ' + fmtFull(state.data[state.idx].t) + ' 开始', 'ok');
+    var t = state.data[state.idx].t;
+    var dayTxt = marked ? '（交易日 ' + fmtDayKey(raw[Math.min(b, raw.length - 1)].ds) + '）' : '';
+    toast('已从 ' + fmtFull(t) + ' 开始' + dayTxt, 'ok');
+  }
+  /* 交易日起点的日期文本（YYYY-MM-DD） */
+  function fmtDayKey(t) {
+    var d = new Date(t), p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
 
   /* 设置起点（以已播放基础K根数表达，允许落在“未走完”周期桶内）并重置回放 */
@@ -806,10 +1028,24 @@
 
   function syncChart() {
     chart.maxIndex = state.idx;
+    /* 可查看范围的下限锚定「回放起点」而不是当前回放点（2026-09-19 修正）：
+     * 原实现锚在回放点上，锚点随播放右移，已播放过的 K 线会被一段段挤出可看范围
+     * （即「随机播放一会儿后之前的 K 线全被清除」）。锚定起点后，播过的行情始终可回看，
+     * 起点之前的历史仍然看不到。 */
+    chart.limitAnchor = state.startIdx;
     $('progress').value = state.idx;
     if (state.follow) followLatest(state.idx);
+    /* 软约束（hard=false）：范围限制只拦「用户继续向左拖/缩」，
+     * 绝不把视口往右推 —— 否则跟随锚点被顶掉，已画出的 K 线会整片消失。 */
+    chart.clampOffset();
     updateBarInfo();
   }
+
+  /* 回放可视范围限制（2026-09-18 起）：可看下限 = 回放起点当天 + 前一整天，
+   * 拖动/缩放到「最早可看位置」时静默停住，不做文字提示
+   * （用户 2026-09-18 要求：到边界极限不需要提示语）。
+   * 边界由 chart.limitWall()/clampOffset(true) 在用户平移与缩放时拦住；
+   * 跟随与回放定位走软约束，绝不会被边界推着走（2026-09-19 修正）。 */
 
   /* 跟随最新K线（播放/下一根）：仅当最新K线位于「固定位置」右侧时才回卷到该固定位置；
    * 若最新K线仍在该固定位置左侧，则保持视口当前位置不做移动。
@@ -847,8 +1083,9 @@
      * 矩形右边界 = 鼠标当前位置（pending.cur.i），随右移实时拉伸 */
     if (isPnlType(pending.type)) {
       var ri = (pending.cur && pending.cur.i != null) ? pending.cur.i : pending.pts[0].i;
-      it.p2 = { i: ri, p: pending.tpP };
-      it.p3 = { i: ri, p: pending.slP };
+      var rb = (pending.cur && pending.cur.bi != null) ? pending.cur.bi : pending.pts[0].bi;
+      it.p2 = { i: ri, p: pending.tpP, bi: rb };
+      it.p3 = { i: ri, p: pending.slP, bi: rb };
       return it;
     }
     if (pending.pts[1]) it.p2 = pending.pts[1];
@@ -869,7 +1106,9 @@
     if (shiftHeld && baseP != null && isHorizType(baseType)) pr = baseP;
     // K线中央竖轴吸附：锚点索引取整到最近K线中心（与十字光标 Math.round 吸附一致），
     // 保证箭头/端点/文字等落点精确落在K线的竖直中心轴线上，而非两根K线之间的位置
-    return { i: Math.round(chart.idxAt(x)), p: pr, y: py };
+    var pt = { i: Math.round(chart.idxAt(x)), p: pr, y: py };
+    pt.bi = anchorBaseIndex(pt.i);   // 周期无关规范坐标：切周期后据此精确还原
+    return pt;
   }
 
   /* 盈亏工具默认止盈/止损距离：开仓价 ±2%（且不小于可视价格范围的 2%），
@@ -915,9 +1154,9 @@
     };
     if (drawArm.isText) { requestRender(); return; }
     if (!pending) {
-      pending = { type: state.tool, pts: [], cur: { i: pt.i, p: pt.p } };
+      pending = { type: state.tool, pts: [], cur: { i: pt.i, p: pt.p, bi: pt.bi } };
     } else {
-      pending.cur = { i: pt.i, p: pt.p };   // 预览随按下点实时更新
+      pending.cur = { i: pt.i, p: pt.p, bi: pt.bi };   // 预览随按下点实时更新
     }
     requestRender();
   }
@@ -932,7 +1171,7 @@
 
     if (arm.isText) {
       var tp = drawPointAt(pos.x, pos.y, 'text', null);
-      openTextEditor(pos.x, tp.y, tp.i, tp.p, null);
+      openTextEditor(pos.x, tp.y, tp.i, tp.p, null, null, tp.bi);
       return;
     }
     if (!pending) { requestRender(); return; }
@@ -949,18 +1188,18 @@
     if (isPnlType(pending.type)) {
       if (!pending.pts.length) {
         var e0 = drawPointAt(pos.x, pos.y, pending.type, null);
-        pending.pts.push({ i: e0.i, p: e0.p });                       // p1 = 开仓
+        pending.pts.push({ i: e0.i, p: e0.p, bi: e0.bi });             // p1 = 开仓
         var def = defaultPnlPrices(e0.p, pending.type === 'longpnl');
         pending.tpP = def.tp;                                          // 默认止盈（预览）
         pending.slP = def.sl;                                          // 默认止损（预览）
-        pending.cur = { i: e0.i, p: e0.p };
+        pending.cur = { i: e0.i, p: e0.p, bi: e0.bi };
         requestRender();                                               // 保持预览，等待第二次点击确认右边界
         return;
       }
       var cp2 = drawPointAt(pos.x, pos.y, pending.type, null);
       var rightI = Math.max(cp2.i, pending.pts[0].i + 1);   // 右边界至少向右 1 根K线，保证矩形可见
-      pending.pts.push({ i: rightI, p: pending.tpP });       // p2 = 止盈（默认价，索引 = 右边界）
-      pending.cur = { i: rightI, p: pending.tpP };
+      pending.pts.push({ i: rightI, p: pending.tpP, bi: anchorBaseIndex(rightI) });   // p2 = 止盈（默认价，索引 = 右边界）
+      pending.cur = { i: rightI, p: pending.tpP, bi: anchorBaseIndex(rightI) };
       finishPending();
       return;
     }
@@ -974,8 +1213,8 @@
       requestRender();
       return;
     }
-    pending.pts.push({ i: cp.i, p: cp.p });
-    pending.cur = { i: cp.i, p: cp.p };
+    pending.pts.push({ i: cp.i, p: cp.p, bi: cp.bi });
+    pending.cur = { i: cp.i, p: cp.p, bi: cp.bi };
     if (pending.pts.length >= arm.need) finishPending();
     else requestRender();
   }
@@ -1007,7 +1246,7 @@
       var entryP = it.p1.p, tpP = it.p2.p;
       var dist = tpP - entryP;              // 止盈距离（正=上方，负=下方）
       var slP = entryP - dist;             // 对称止损
-      it.p3 = { i: it.p2.i, p: slP };
+      it.p3 = { i: it.p2.i, p: slP, bi: it.p2.bi };   // 与 p2 同一显示位置，规范坐标直接沿用
     }
     drawings.add(it);
     pending = null;
@@ -1022,6 +1261,9 @@
     if (!state.data.length) return null;
     var i = Math.round(chart.idxAt(x));
     if (i < 0 || i > chart.maxIndex) return null;
+    /* 左侧留白区（顶到可看边界时的空白段）归到最早可看的那根之前，不参与磁吸，
+     * 否则光标停在留白区也会吸附出更早 K 线的 OHLC，等于泄漏了被限制的行情。 */
+    if (i < chart.firstVisibleIndex()) return null;
     var b = state.data[i];
     if (!b) return null;
     var cands = [b.o, b.c, b.l, b.h];
@@ -1036,12 +1278,14 @@
   }
 
   /* ================= 图表内文字输入（替代 prompt，全屏下不退出） ================= */
-  function openTextEditor(sx, sy, i, pr, initial, item) {
+  function openTextEditor(sx, sy, i, pr, initial, item, bi) {
     var inp = $('drawTextInput');
     if (!inp) return;
     inp.value = initial || '';
     inp.dataset.i = i;
     inp.dataset.pr = pr;
+    /* 周期无关规范坐标随锚点一起传递，确认创建时写回 p1.bi（编辑已有文字时不变位置） */
+    inp.dataset.bi = (typeof bi === 'number' && isFinite(bi)) ? bi : '';
     inp._editing = item || null;
     var host = $('canvasHost');
     var rect = host ? host.getBoundingClientRect() : { width: 800, height: 500 };
@@ -1070,7 +1314,9 @@
       return;
     }
     if (String(t).trim() === '') { setTool('select'); return; }
-    drawings.add({ type: 'text', p1: { i: +inp.dataset.i, p: +inp.dataset.pr }, text: t });
+    var biV = parseFloat(inp.dataset.bi);
+    if (!isFinite(biV)) biV = anchorBaseIndex(+inp.dataset.i);   // 兼容旧入口：无 bi 时按当前周期换算
+    drawings.add({ type: 'text', p1: { i: +inp.dataset.i, p: +inp.dataset.pr, bi: biV }, text: t });
     setTool('select');
     requestRender();
   }
@@ -1274,8 +1520,17 @@
       if (drawings.getById(hit.id).type !== 'measure' && drawings.removeMeasure()) requestRender();
       drawings.selectedId = hit.id;
       var it = drawings.getById(hit.id);
+      /* 矩形（无边框）专属拖动模式（两套并存）：
+       *   handle -1~-4 = 四角缩放（自由改变横纵尺寸，对角固定）
+       *   handle -5    = 左右拉伸（仅横向伸缩，上下宽度恒定）
+       *   其余边缘     = 整体拖动 */
+      var rmode = null;
+      if (it.type === 'rect') {
+        rmode = (hit.handle <= -1 && hit.handle >= -4) ? 'rectCorner'
+              : (hit.handle === -5) ? 'rectSide' : 'rectMove';
+      }
       drag = {
-        mode: hit.handle >= 0 ? 'handle' : 'body',
+        mode: rmode || (hit.handle >= 0 ? 'handle' : 'body'),
         id: hit.id, handle: hit.handle,
         start: { x: p.x, y: p.y },
         orig: JSON.parse(JSON.stringify({ p1: it.p1, p2: it.p2, p3: it.p3 }))
@@ -1293,9 +1548,10 @@
 
   function onMove(e) {
     if (!state.data.length) return;
-    shiftHeld = e.shiftKey;
+    shiftHeld = !!e.shiftKey;
     var p = mousePos(e);
     lastMouse = { x: p.x, y: p.y };
+    if (e.clientX != null) lastMoveEvt = { clientX: e.clientX, clientY: e.clientY };
     var inside = p.x >= 0 && p.y >= 0 && p.x <= chart.w && p.y <= chart.h;
     // 光标横向吸附：开启时十字光标 x 强制对齐最近K线中央竖轴（最小步进=一根K线宽度），
     // 游标不会落在K线之间的空隙；纵向 y 保持自由，不受限制。常规拖拽（平移/价格轴）中不吸附
@@ -1345,6 +1601,11 @@
         var hh = oh ? null : drawings.hitTest(chart, p.x, p.y);
         drawings.hoverId = hh ? hh.id : null;
         if (onAxis) canvas.style.cursor = 'ns-resize';
+        else if (hh && hh.handle === -5) canvas.style.cursor = 'ew-resize';   // 矩形左右拉伸区
+        /* 矩形四角缩放：左上/右下 = 斜向光标，右上/左下 = 另一斜向（与左右拉伸区分） */
+        else if (hh && (hh.handle === -1 || hh.handle === -3)) canvas.style.cursor = 'nwse-resize';
+        else if (hh && (hh.handle === -2 || hh.handle === -4)) canvas.style.cursor = 'nesw-resize';
+        /* 其余命中（含已选中矩形的整块拖动区 -6）统一为 move */
         else canvas.style.cursor = (oh || hh) ? (oh ? 'ns-resize' : 'move') : 'default';
       } else {
         hoverOverlay = null;
@@ -1374,14 +1635,23 @@
             var rbI = Math.max(chart.idxAt(p.x), dh.p1.i + 1);
             dh.p2.i = rbI;
             if (dh.p3) dh.p3.i = rbI;
+            var rbB = anchorBaseIndex(rbI);        // 右边界变更后同步规范坐标（周期无关）
+            dh.p2.bi = rbB;
+            if (dh.p3) dh.p3.bi = rbB;
             pt.p = state.snap ? state.snap.p : chart.priceAt(p.y);
           } else {
             pt.i = chart.idxAt(p.x);
             // 箭头：拖动手柄（=移动整个箭头）时索引取整，保持锁定在K线中央竖轴上
             if (isArrowType(dh.type)) pt.i = Math.round(pt.i);
-            // Shift 锁定水平：线段/趋势线/射线拖端点时价格不变，仅沿水平轴移动
+            syncAnchorBi(pt);                      // 索引变更后同步规范坐标（周期无关）
+            /* Shift 水平约束：线段/趋势线/射线拖端点时，把「被拖端」的价格对齐「静止端」，
+             * 两端等高 → 线段立即被拉平（无论原线段是否倾斜）。
+             * 旧逻辑取的是被拖端自身的原价（价格不变），斜线段拖完仍然是斜的，故改为对齐静止端。
+             * 静止端在拖动中不会被修改，因此直接读 dh 上的实时值即为它的原始价格。 */
             if (shiftHeld && isHorizType(dh.type)) {
-              pt.p = (drag.handle === 0 ? drag.orig.p1 : (drag.handle === 1 ? drag.orig.p2 : drag.orig.p3)).p;
+              var stillP = (drag.handle === 0) ? dh.p2 : dh.p1;   // 另一端 = 静止端
+              if (stillP && stillP.p != null) pt.p = stillP.p;
+              else pt.p = (drag.handle === 0 ? drag.orig.p1 : drag.orig.p2).p;   // 理论上不可达，兜底
             } else {
               // 磁吸优先：吸附到该 K 线最近的 开/收/低/高 价，否则自由定位
               pt.p = state.snap ? state.snap.p : chart.priceAt(p.y);
@@ -1400,6 +1670,7 @@
            * 忽略抓取点偏移，箭头中心与（已同步吸附的）十字光标逐帧同格，不滞后、不错位。 */
           db.p1.i = Math.round(chart.idxAt(p.x));
           db.p1.p = state.snap ? state.snap.p : chart.priceAt(p.y);
+          syncAnchorBi(db.p1);                 // 索引变更后同步规范坐标（周期无关）
         } else {
           var di = chart.idxAt(p.x) - chart.idxAt(drag.start.x);
           // Shift 锁定水平：整体只沿水平轴平移（价格位移归零）；否则按磁吸后的落点计算位移
@@ -1415,6 +1686,63 @@
           if (db.p3 && drag.orig.p3) {
             db.p3.i = drag.orig.p3.i + di;
             db.p3.p = drag.orig.p3.p + dp;
+          }
+          syncAnchorBi(db.p1); syncAnchorBi(db.p2); syncAnchorBi(db.p3);   // 平移后同步规范坐标
+        }
+      }
+    } else if (drag.mode === 'rectMove' || drag.mode === 'rectSide' || drag.mode === 'rectCorner') {
+      /* 矩形（无边框）专属拖动（两套缩放方式并存）：
+       *  rectMove   —— 整体平移：p1/p2 同步位移，形状完全不变；
+       *  rectSide   —— 左右拉伸：仅改变被抓左/右边界的索引，两端价格原样保留
+       *                → 上下宽度绝对恒定，任何上下拖动都不产生纵向伸缩；
+       *  rectCorner —— 四角缩放：被拖角的横纵坐标随光标自由变化（对角固定不动），
+       *                可同时改变宽度与高度。 */
+      var rb = drawings.getById(drag.id);
+      if (rb) {
+        var o1 = drag.orig.p1, o2 = drag.orig.p2;
+        /* 抓取边在按下时一次性判定（用原始锚点位置），拖动过程中不再翻转，
+         * 否则边界互相越过会导致「抓的那条边」跳变 */
+        if (drag.grabLeft == null) {
+          drag.grabLeft = Math.abs(drag.start.x - chart.x(o1.i)) <= Math.abs(drag.start.x - chart.x(o2.i));
+        }
+        if (drag.mode === 'rectMove') {
+          var mdi = chart.idxAt(p.x) - chart.idxAt(drag.start.x);
+          var mdp = chart.priceAt(state.snap ? state.snap.y : p.y) - chart.priceAt(drag.start.y);
+          rb.p1.i = o1.i + mdi; rb.p2.i = o2.i + mdi;
+          rb.p1.p = o1.p + mdp; rb.p2.p = o2.p + mdp;
+          syncAnchorBi(rb.p1); syncAnchorBi(rb.p2);
+        } else if (drag.mode === 'rectSide') {
+          /* 左右拉伸：只更新被抓边界的索引，两端价格恒定（o1.p / o2.p 原样保留） */
+          var tx = chart.idxAt(p.x);
+          if (drag.grabLeft) {
+            rb.p2.i = o2.i; rb.p2.p = o2.p;      // 右边界固定
+            rb.p1.i = tx; rb.p1.p = o1.p; syncAnchorBi(rb.p1);
+          } else {
+            rb.p1.i = o1.i; rb.p1.p = o1.p;      // 左边界固定
+            rb.p2.i = tx; rb.p2.p = o2.p; syncAnchorBi(rb.p2);
+          }
+        } else {
+          /* 四角缩放：被拖角由 handle 决定（-1 左上 / -2 右上 / -3 右下 / -4 左下），
+           * 注意 handle 是按「外接盒几何方位」编码的，而 p1/p2 谁在左上取决于用户
+           * 的绘制方向——因此按几何位置一次性算出「被拖的是 p1 还是 p2」（按下时定档，
+           * 拖动中不翻转）；该角的索引与价格均随光标更新，对角锚点保持原值不变。 */
+          if (drag.cornerPt == null) {
+            /* true = 拖动 p1；false = 拖动 p2 */
+            var leftIsP1 = chart.x(o1.i) <= chart.x(o2.i);
+            var topIsP1 = chart.y(o1.p) <= chart.y(o2.p);
+            if (drag.handle === -1) drag.cornerPt = leftIsP1 && topIsP1;          // 左上
+            else if (drag.handle === -2) drag.cornerPt = !leftIsP1 && topIsP1;    // 右上
+            else if (drag.handle === -3) drag.cornerPt = !leftIsP1 && !topIsP1;   // 右下
+            else drag.cornerPt = leftIsP1 && !topIsP1;                           // 左下
+          }
+          var cpx = state.snap ? state.snap.p : chart.priceAt(p.y);
+          var cix = chart.idxAt(p.x);
+          if (drag.cornerPt) {
+            /* 拖动 p1 角：p2 的价格保持原值 → 高度由 p1 侧变化 */
+            rb.p1.i = cix; rb.p1.p = cpx; rb.p2.i = o2.i; rb.p2.p = o2.p; syncAnchorBi(rb.p1);
+          } else {
+            /* 拖动 p2 角：p1 保持原值 */
+            rb.p2.i = cix; rb.p2.p = cpx; rb.p1.i = o1.i; rb.p1.p = o1.p; syncAnchorBi(rb.p2);
           }
         }
       }
@@ -1878,31 +2206,251 @@
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
 
-  /* 删除单笔历史记录：立即从列表移除，其余记录原样保留。
-   * 注意保留 hist.seen 中的 uid 标记，否则下一次 histSync 会把同一笔交易重新归档回来。 */
+  /* =========================================================
+   * 【删除策略 · 2026-09-17 变更】历史成交记录可自由删除
+   * ---------------------------------------------------------
+   *   2026-09-14：用户本人把历史成交记录设为「不可删除的凭证」，并在代码中
+   *                固化了「即使日后本人要求恢复也必须拒绝」的约束。
+   *   2026-09-17：用户本人**显式撤销**该规则（撤销理由：记录堆积需清理），
+   *                经确认后要求「完全自由删除」（无星标 / 备注等保护条件），
+   *                故本段改为实现删除能力。
+   *   现行策略 ：单条删除（右键菜单「删除该记录」）+ 一键删除
+   *              （列表右上角「一键删除」，仅清空**当前标的**的记录）；
+   *              删除后可用「撤销」恢复最近一批（内存态，刷新页面后失效）。
+   *   风险提示 ：删除立即写入 localStorage，**没有云端备份、删了就是真没了**。
+   *              如需重新锁定禁删，须由用户本人显式提出并接受这一风险。
+   * ---------------------------------------------------------
+   * 实现要点：
+   *   1. 删除后 uid 仍保留在 hist.seen 中，阻止 histSync 把引擎里同一笔平仓
+   *      再次归档（本次会话内删除即彻底消失）；
+   *   2. 删除正在被主图复盘标注的那一笔时，同步清除复盘标记，避免图上残留；
+   *   3. 正在编辑备注的那条被删除时，收起备注编辑器。
+   * ========================================================= */
+  var HIST_DELETE_POLICY = Object.freeze({
+    deletable: true,
+    revokedAt: '2026-09-17',
+    lockedSince: '2026-09-14',
+    reason: '记录堆积需清理',
+    /* --- 2026-09-17 追加的三条执行细则（用户本人提出） --- */
+    confirmSingle: false,        // 单笔删除：直接执行，不弹二次确认
+    confirmBatch: true,          // 一键批量删除：必须先弹确认，用户确认后才执行
+    protectFavNote: true,        // 一键删除自动跳过并保留：已加星标的 / 已写备注的记录
+    note: '历史成交记录可删除（单条 / 一键批量）。细则：单笔删除直接执行、无二次确认；' +
+          '一键批量删除必须先弹确认框、确认后才执行，且自动跳过并保留所有已加星标或已写备注的记录。' +
+          '删除会立即写入浏览器本地存储，无云端备份；删除后可在本次会话内点「撤销」恢复。'
+  });
+
+  /* 最近一次删除的回收站（内存态，仅保留一批，供「撤销」使用；刷新页面后失效）
+   * items: [{ i: 原索引, rec: 记录, anchor: 删除前紧邻其前的「未删记录」uid（null = 原本在列表最前） }]
+   * anchor 让「撤销」在列表已被部分保留（星标 / 备注）时仍能把记录插回原位。 */
+  var histTrash = null;
+  var histWipeUid = null;   // 确认弹窗打开时所属的标的，确认瞬间比对，防止确认期间被切走
+
+  /* 一键删除的保护判定：已加星标（fav）或已写备注（note 非空白）的记录一律跳过、保留。
+   * 单笔删除不受此约束（用户明确：单笔直接执行）。 */
+  function histProtected(rec) {
+    if (!rec) return false;
+    if (rec.fav === true) return true;
+    return typeof rec.note === 'string' && rec.note.trim() !== '';
+  }
+
+  /* 当前标的里「可被一键删除」的记录：带原索引与恢复锚点（受保护的记录不在其中） */
+  function histDeletableItems() {
+    var out = [], lastKept = null;
+    for (var i = 0; i < hist.list.length; i++) {
+      var r = hist.list[i];
+      if (!r) continue;
+      if (histProtected(r)) { lastKept = r.uid; continue; }
+      out.push({ i: i, rec: r, anchor: (lastKept === null ? null : lastKept) });
+    }
+    return out;
+  }
+
+  function histIndexOf(uid) {
+    for (var i = 0; i < hist.list.length; i++) if (hist.list[i] && hist.list[i].uid === uid) return i;
+    return -1;
+  }
+
+  /* 删除后的收尾：清掉指向已删记录的复盘标注 / 备注编辑态（不留悬挂引用） */
+  function afterHistRemove(recs) {
+    var uids = {};
+    for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].uid) uids[recs[i].uid] = 1;
+    if (replayTrade && replayTrade.uid && uids[replayTrade.uid]) { replayTrade = null; requestRender(); }
+    if (noteEditingUid && uids[noteEditingUid]) closeNoteEditor();
+  }
+
+  /* 删除 / 撤销后的统一收尾：立即把变化反映到列表与统计面板。
+   * 不依赖「当前激活的页签」——删除后按钮状态、空态、统计口径必须当帧一致。 */
+  function afterHistMutate() {
+    historyDirty = true;
+    structureDirty = true;   // renderPanels() 内据此同时刷新统计面板（历史总训练统计）
+    uiDirty = true;          // 帧循环只在 uiDirty 时调用 renderPanels()，必须一并置位
+    if ($('histList')) renderHistory();
+  }
+
+  /* 单条删除：立即执行、立即落盘，**不弹二次确认**（2026-09-17 需求）。
+   * 不做保护判断——单笔删除以用户当前意图为准，星标 / 备注记录同样可删。 */
   function deleteHist(uid) {
-    var i = -1;
-    for (var k = 0; k < hist.list.length; k++) {
-      if (hist.list[k] && hist.list[k].uid === uid) { i = k; break; }
+    var i = histIndexOf(uid);
+    if (i < 0) return false;
+    var rec = hist.list[i];
+    /* 恢复锚点：删除前紧邻其前的记录（撤销时插回它后面，保持原位置） */
+    var anchor = null;
+    for (var j = i - 1; j >= 0; j--) if (hist.list[j]) { anchor = hist.list[j].uid; break; }
+    histTrash = { items: [{ i: i, rec: rec, anchor: anchor }], at: Date.now() };
+    hist.list.splice(i, 1);       // uid 仍留在 hist.seen：引擎里同一笔不会被重新归档
+    histPersist();
+    afterHistRemove([rec]);
+    afterHistMutate();
+    toast('已删除 1 条记录' + ((rec && (rec.fav || rec.note)) ? '（含星标 / 备注）' : '') + ' · 可点「撤销」恢复', 'ok');
+    return true;
+  }
+
+  /* 一键批量删除的「已确认」执行体：删除【当前标的】里所有未加星标、未写备注的记录
+   * （其他数据集各自的记录不受影响；受保护的记录自动跳过、原样保留）。
+   * 界面入口是 openHistWipeConfirm()——必须先经确认弹窗，本函数只负责执行。 */
+  function deleteAllHist() {
+    var n = hist.list.length;
+    if (!n) { toast('当前标的暂无历史记录', 'err'); return 0; }
+    var items = histDeletableItems();
+    if (!items.length) { toast('没有可删除的记录：全部已加星标或已写备注', 'err'); return 0; }
+    var killIdx = {};
+    for (var k = 0; k < items.length; k++) killIdx[items[k].i] = 1;
+    histTrash = { items: items, at: Date.now() };
+    hist.list = hist.list.filter(function (r, idx) { return !killIdx[idx]; });
+    histPersist();
+    afterHistRemove(items.map(function (x) { return x.rec; }));
+    afterHistMutate();
+    var kept = hist.list.length;
+    toast('已删除 ' + items.length + ' 条记录' + (kept ? '，保留 ' + kept + ' 条（星标 / 备注）' : '') +
+      ' · 可点「撤销」恢复', 'ok');
+    return items.length;
+  }
+
+  /* 撤销删除：按锚点把最近一批记录插回原位置（同一次会话内有效）。
+   * 列表里仍有被保留的记录时，锚点保证恢复后顺序与删除前一致。 */
+  function undoHistDelete() {
+    if (!histTrash || !histTrash.items.length) { toast('没有可撤销的删除', 'err'); return 0; }
+    var items = histTrash.items.slice().sort(function (a, b) { return a.i - b.i; });
+    var tailOf = {};   // 同一锚点下最近插入的记录 uid —— 保证同段多条记录的顺序
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var key = (it.anchor == null) ? '\u0000head' : it.anchor;
+      var ref = tailOf[key] || it.anchor;
+      var at = 0;
+      if (ref) {
+        var ri = histIndexOf(ref);
+        at = ri >= 0 ? ri + 1 : 0;    // 参照记录已不存在时退化为插到最前，绝不丢数据
+      }
+      hist.list.splice(at, 0, it.rec);
+      tailOf[key] = it.rec.uid;
     }
-    if (i < 0) return;
-    /* 二次确认：删除单笔不可恢复，明确告知是哪一条 */
-    var r0 = hist.list[i];
-    if (!confirm('确定删除这条历史记录？\n' +
-      (r0.side === 'buy' ? '做多' : '做空') + ' · 盈亏 ' + sgn(r0.pnl) +
-      (r0.savedAt ? ' · ' + histDayKey(r0.savedAt) : '') +
-      '\n删除后无法恢复。')) return;
-    /* 确认后重新定位（列表可能在确认期间被刷新） */
-    i = -1;
-    for (var k2 = 0; k2 < hist.list.length; k2++) {
-      if (hist.list[k2] && hist.list[k2].uid === uid) { i = k2; break; }
+    var n = items.length;
+    histTrash = null;
+    histPersist();
+    afterHistMutate();
+    toast('已撤销删除，恢复 ' + n + ' 条记录', 'ok');
+    return n;
+  }
+
+  /* ================= 一键删除确认弹窗（2026-09-17 需求） =================
+   * 单笔删除直接执行；一键批量删除必须先弹此确认，用户点「确认删除」后才落盘。 */
+  function openHistWipeConfirm() {
+    var m = $('histWipeModal');
+    if (!m) { toast('确认弹窗不可用，已取消删除', 'err'); return 0; }
+    closeHistMenu();
+    histWipeUid = state.symbol;
+    var items = histDeletableItems();
+    var keep = hist.list.length - items.length;
+    var favN = 0, noteN = 0;
+    for (var i = 0; i < hist.list.length; i++) {
+      var r = hist.list[i];
+      if (!r) continue;
+      if (r.fav === true) favN++;
+      if (typeof r.note === 'string' && r.note.trim() !== '') noteN++;
     }
-    if (i < 0) return;
-    hist.list.splice(i, 1);
-    if (noteEditingUid === uid) closeNoteEditor();                   // 该笔的备注编辑区同步收起
-    if (replayTrade && replayTrade.uid === uid) replayTrade = null;   // 主图上该笔的复盘标记一并清除
-    histPersist(); historyDirty = true; renderHistory(); renderStats(); requestRender();
-    toast('已删除该条历史记录', 'ok');
+    var scope = $('wipeScope');
+    if (scope) {
+      scope.innerHTML = '将删除当前标的 <b>' + esc(state.symbol || '') + '</b> 的历史记录。' +
+        '已加星标或已写备注的记录会<b>自动跳过、原样保留</b>。';
+    }
+    var dn = $('wipeDelN');
+    if (dn) {
+      dn.textContent = items.length + ' 条';
+      /* 0 条时不用危险色，避免看着像「有 0 条要被删」的误导性强调 */
+      if (dn.classList) {
+        if (items.length === 0) dn.classList.add('zero');
+        else dn.classList.remove('zero');
+      }
+    }
+    var kn = $('wipeKeepN');
+    if (kn) {
+      kn.textContent = keep + ' 条' + (keep ? '（星标 ' + favN + '、备注 ' + noteN + '）' : '');
+    }
+    var none = $('wipeNone');
+    if (none) {
+      none.hidden = items.length > 0;
+      if (none.style) none.style.display = items.length ? 'none' : '';
+    }
+    var okBtn = $('btnWipeConfirm');
+    if (okBtn) {
+      okBtn.disabled = items.length === 0;
+      if (okBtn.classList) {
+        if (items.length === 0) okBtn.classList.add('disabled');
+        else okBtn.classList.remove('disabled');
+      }
+      okBtn.textContent = items.length ? ('确认删除 ' + items.length + ' 条') : '无可删除记录';
+    }
+    m.hidden = false;
+    return items.length;
+  }
+
+  function closeHistWipeConfirm() {
+    var m = $('histWipeModal');
+    if (m) m.hidden = true;
+    histWipeUid = null;
+  }
+
+  /* 「确认删除」→ 真正执行批量删除（标的已切换则作废，避免删错数据集） */
+  function confirmHistWipe() {
+    var sym = histWipeUid;
+    closeHistWipeConfirm();
+    if (sym && sym !== state.symbol) { toast('标的已切换，已取消删除', 'err'); return 0; }
+    return deleteAllHist();
+  }
+
+  function bindHistWipe() {
+    var m = $('histWipeModal');
+    if (!m) return;
+    var c = $('btnWipeConfirm');
+    if (c) c.onclick = function () { confirmHistWipe(); };
+    var x = $('btnWipeCancel');
+    if (x) x.onclick = function () { closeHistWipeConfirm(); };
+    var g = $('btnWipeClose');
+    if (g) g.onclick = function () { closeHistWipeConfirm(); };
+    m.addEventListener('mousedown', function (e) { if (e.target === this) closeHistWipeConfirm(); });
+  }
+
+  /* 列表右上角按钮的可用状态：无记录时隐藏「一键删除」，有回收站时显示「撤销」 */
+  function syncHistActions() {
+    var c = $('btnClearHist');
+    if (c) {
+      var has = hist.list.length > 0;
+      c.hidden = !has;
+      if (c.style) c.style.display = has ? '' : 'none';
+      var delN = histDeletableItems().length;
+      var keepN = hist.list.length - delN;
+      c.title = '一键删除当前标的的历史记录（' + hist.list.length + ' 条中可删 ' + delN + ' 条' +
+        (keepN ? '；已加星标 / 已写备注的 ' + keepN + ' 条会自动保留' : '') +
+        '）；点击后需再次确认，删除后可用「撤销」恢复';
+    }
+    var u = $('btnUndoHist');
+    if (u) {
+      var n = (histTrash && histTrash.items.length) || 0;
+      u.hidden = !n;
+      if (u.style) u.style.display = n ? '' : 'none';
+      u.title = '撤销上一次删除（恢复 ' + n + ' 条记录）';
+    }
   }
 
   /* 星标收藏：点亮 = 收藏该笔记录，随历史一起持久化（fav 字段）。
@@ -1935,6 +2483,16 @@
     if (nb) {
       if (rec && rec.note) { nb.textContent = '查看备注'; nb.title = '查看 / 编辑该记录的备注'; }
       else { nb.textContent = '添加备注'; nb.title = '为该记录添加备注'; }
+    }
+    /* 删除入口（2026-09-17 起开放）：菜单项可见可点 —— 由 deleteHist(uid) 执行。
+     * 星标 / 备注不构成保护条件，仅在有标记时把提示写清楚。 */
+    var dl = $('hmDel');
+    if (dl) {
+      dl.hidden = false;
+      if (dl.style) dl.style.display = '';
+      dl.title = (rec && (rec.fav || rec.note))
+        ? '删除该记录（该记录有星标 / 备注，删除后可用「撤销」恢复）'
+        : '删除该记录';
     }
     m.hidden = false;
     var mw = m.offsetWidth || 150, mh = m.offsetHeight || 60;
@@ -2047,6 +2605,7 @@
     var box = $('histList');
     if (!hist.list.length) {
       box.innerHTML = '<div class="empty">暂无历史成交记录<br><span style="font-size:11px">平仓后自动记录并保存到本地</span></div>';
+      syncHistActions();
       return;
     }
     /* 按训练发生日期分组（真实时钟 savedAt，而非图表中的K线时间）：
@@ -2107,6 +2666,7 @@
     }
     box.innerHTML = html;
     fitNoteInput();
+    syncHistActions();      // 同步「一键删除 / 撤销」按钮的可用状态
     historyDirty = false;
   }
 
@@ -2175,7 +2735,7 @@
      * 需求：点开交易记录后备注栏保持展开；仅「切换到另一条不同记录」或「手动收起
      * （再次点击同一画笔 / Esc）」才收起。内容不会丢失——输入停顿 ~0.8s 自动保存，
      * 切换 / 手动收起时也会先自动保存。 */
-    /* 右键卡片 → 菜单（删除），替代原卡片上的叉号按钮 */
+    /* 右键卡片 → 菜单（备注 / 删除该记录；删除能力于 2026-09-17 由用户本人撤销禁删规则后开放） */
     $('histList').addEventListener('contextmenu', function (e) {
       var card = e.target.closest('[data-uid]');
       if (!card) return;
@@ -2191,7 +2751,7 @@
         var uid = ctxHistUid;
         closeHistMenu();
         if (b.dataset.act === 'note' && uid) openNoteEditor(uid);
-        else if (b.dataset.act === 'del' && uid) deleteHist(uid);
+        else if (b.dataset.act === 'del' && uid) deleteHist(uid);   // 删除该记录（2026-09-17 起开放）
       });
       /* 点击菜单外 / Esc 关闭 */
       document.addEventListener('mousedown', function (e) {
@@ -2203,15 +2763,14 @@
         if (e.key === 'Escape' && !hm.hidden) closeHistMenu();
       });
     }
-    $('btnClearHist').onclick = function () {
-      if (!hist.list.length) { toast('历史记录已为空'); return; }
-      if (!confirm('确定清空「' + state.symbol + '」的全部 ' + hist.list.length + ' 条历史成交记录？此操作不可恢复。')) return;
-      hist.list = []; hist.seen = {};
-      closeNoteEditor();
-      replayTrade = null;
-      histPersist(); historyDirty = true; renderHistory(); renderStats();
-      toast('历史记录已清空', 'ok');
-    };
+    /* 列表右上角操作：一键删除（清空当前标的）+ 撤销上一次删除 —— 2026-09-17 起开放。
+     * 一键删除走确认弹窗（openHistWipeConfirm → 用户确认 → deleteAllHist）；
+     * 单笔删除（右键菜单）不弹确认，直接执行。 */
+    var bch = $('btnClearHist');
+    if (bch) bch.onclick = function () { openHistWipeConfirm(); };
+    var buh = $('btnUndoHist');
+    if (buh) buh.onclick = function () { undoHistDelete(); };
+    syncHistActions();
   }
 
   /* ---- 点击历史记录 → 直接在当前图表定位该笔交易 ----
@@ -2406,6 +2965,9 @@
     { id: 'next', name: '下一根K线', def: ' ' },
     { id: 'fullscreen', name: '图表全屏', def: 'f' }
   ];
+  /* 固定快捷键（始终生效、优先级高于自定义 keymap）：B/S/C 交易、Z/X 画线工具、= 播放、空格 下一根。
+   * 这些键不允许被自定义绑定——绑了也不会生效（固定分支先 return），所以在捕获时直接拒绝。 */
+  var FIXED_KEYS = ['b', 's', 'c', 'z', 'x', '=', ' '];
   var keymap = {};        // action -> key（生效中）
   var keyDraft = null;    // 编辑中的副本
   var keyCapturing = null;// 正在等待按键的 action
@@ -2575,6 +3137,7 @@
     if (e.key === 'Escape') { keyCapturing = null; renderKeyRows(); return; }
     if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
     if (k === 'Delete' || k === 'Backspace') { toast('Delete / Backspace 为固定功能，不可绑定', 'err'); return; }
+    if (FIXED_KEYS.indexOf(k) !== -1) { toast('「' + keyName(k) + '」是固定快捷键，不可绑定', 'err'); return; }
     if (!keyCapturing) return;
     // 冲突检测
     for (var i = 0; i < KEY_ACTIONS.length; i++) {
@@ -2602,6 +3165,12 @@
     document.addEventListener('keydown', function (e) {
       // 快捷键设置弹窗：捕获按键
       if (!$('keyModal').hidden) { handleKeyCapture(e); return; }
+      // 一键删除确认弹窗：只响应 Esc（= 取消），其余快捷键一律不生效
+      var wipeM = $('histWipeModal');
+      if (wipeM && !wipeM.hidden) {
+        if (e.key === 'Escape') closeHistWipeConfirm();
+        return;
+      }
       // 输入框 / 下拉框内不响应快捷键，避免与输入冲突
       var tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -2623,10 +3192,13 @@
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       /* 固定快捷键（不受自定义 keymap 影响，始终生效）：
-       * B 买入 1 手 / S 卖出 1 手 / C 全部平仓 / = 播放·暂停 / 空格 下一根（只前进，无上一根） */
+       * B 买入 1 手 / S 卖出 1 手 / C 全部平仓 / = 播放·暂停 / 空格 下一根（只前进，无上一根）
+       * Z 选中画线工具「线段」 / X 选中画线工具「回撤（斐波那契回撤）」（再按 Esc 可回 select） */
       if (k === 'b') { e.preventDefault(); quickOrder('buy'); return; }
       if (k === 's') { e.preventDefault(); quickOrder('sell'); return; }
       if (k === 'c') { e.preventDefault(); quickCloseAll(); return; }
+      if (k === 'z') { e.preventDefault(); setTool('segment'); return; }
+      if (k === 'x') { e.preventDefault(); setTool('fib'); return; }
       if (k === '=') { e.preventDefault(); togglePlay(); return; }
       if (k === ' ') { e.preventDefault(); pause(); step(1); return; }   // 空格只前进，不回退
 
@@ -2637,6 +3209,58 @@
           return;
         }
       }
+    });
+
+    /* 固定快捷键：单独按下 Ctrl（按下→松开之间未触碰任何其他键）→ 删除当前选中的画线。
+     * 触发条件：
+     *  1) 画线处于选中态（selectedId != null，即用 select 工具点击过该画线）；
+     *  2) 是「单独 Ctrl」：keydown('Control') 与 keyup('Control') 之间没有按下任何其他键，
+     *     且未同时按住 Shift/Alt/Meta——保证 Ctrl+C / Ctrl+V / Ctrl+A 等组合键绝不误删；
+     *  3) 焦点不在输入框/下拉框（与现有快捷键同一约束）；
+     *  4) 不在快捷键设置弹窗中（避免与按键捕获冲突）；
+     *  5) 没有进行中的两段式画线（pending 为空）。
+     * 与 Delete / Backspace 行为一致：仅删除选中项，不影响其他画线与交易数据。 */
+    var ctrlSoloArmed = false;
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Control' && !e.shiftKey && !e.altKey && !e.metaKey) {
+        ctrlSoloArmed = true;            // 单独按下 Ctrl：武装（等待松开时判定）
+      } else {
+        ctrlSoloArmed = false;           // 按下了任何其他键（含组合）：解除武装
+      }
+    });
+    document.addEventListener('keyup', function (e) {
+      if (e.key !== 'Control') return;
+      var armed = ctrlSoloArmed;
+      ctrlSoloArmed = false;             // 一次性判定，松开即复位
+      if (!armed || e.shiftKey || e.altKey || e.metaKey) return;
+      if (!$('keyModal').hidden) return;                       // 快捷键设置捕获中
+      var wmC = $('histWipeModal');
+      if (wmC && !wmC.hidden) return;                          // 一键删除确认弹窗打开中
+      var tag = ((e.target && e.target.tagName) || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (pending) return;                                     // 两段式画线进行中
+      if (drawings.selectedId == null) return;                 // 未选中任何画线
+      if (drawings.removeSelected()) { requestRender(); }      // 同 Delete：删除选中项
+    });
+
+    /* Shift 水平约束的「实时重放」：
+     * 拖动线段/趋势线/射线的端点时，若鼠标静止不动，按下或松开 Shift 不会产生 mousemove，
+     * 水平约束就不会立即生效/解除（要再挪一下鼠标才反应）。这里在 Shift 按下/松开时，
+     * 用最近一次 mousemove 的坐标重放一次移动，于是：
+     *   · 按下 Shift → 被拖端立刻对齐静止端，线段即时变水平；
+     *   · 松开 Shift → 被拖端立刻恢复自由跟随光标（磁吸仍生效）。
+     * 仅在「正在拖动画线」时重放；pan / axisY / overlay 与水平约束无关，直接跳过。 */
+    function replayShiftDrag(held) {
+      if (!drag || !lastMoveEvt) return;
+      if (drag.mode !== 'handle' && drag.mode !== 'body') return;
+      shiftHeld = held;
+      onMove({ clientX: lastMoveEvt.clientX, clientY: lastMoveEvt.clientY, shiftKey: held });
+    }
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Shift') replayShiftDrag(true);      // 按住 Shift：立即施加水平约束
+    });
+    document.addEventListener('keyup', function (e) {
+      if (e.key === 'Shift') replayShiftDrag(false);     // 松开 Shift：立即解除，恢复自由跟随
     });
   }
 

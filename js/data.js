@@ -240,6 +240,187 @@
   }
 
   /* =========================================================
+   * 跳空分日（交易日 / session day）—— 2026-09-19 需求
+   * ---------------------------------------------------------
+   * 日期划分**不再以 00:00 为每日边界**，而是以「跳空（gap）发生的时间点」为边界：
+   *   一个交易日 = 从「上一次会话中断（收盘跳空）后的开盘那一刻」起，
+   *   到下一次跳空之前为止；该交易日的边界时间戳 = 当天第一根 K 线的时间。
+   *
+   * 为什么必须从数据里算，而不是写死某个钟点：
+   *   · SP500：日界跳空 110 分钟，落在 18:00 美东 —— 北京时间 06:00（夏令时）/ 07:00（冬令时）
+   *   · XAU  ：日界跳空 65 / 75 分钟，落在北京时间 01:00 / 01:05
+   *   · BTC  ：7×24 连续交易，**根本没有日跳空** → 自动退回自然日（本地 00:00）
+   * 各标的时刻不同、还会随夏令时漂移，所以这里直接**从数据中找出那个「每天出现一次」的
+   * 中断时刻**：真正的日界每天最多出现一次，而数据缺口可能复用同一时刻、但覆盖的日数很少。
+   *
+   * ⚠ 夏令时会把这个时刻**整体搬移 1 小时**，且只持续很短的一段窗口（XAU 实测：常年收在
+   *   01:00 / 01:05，但每年 3 月与 10 月末各有 1~2 周前移到 00:00 / 00:05；SP500 同理）。
+   *   若只做「精确命中时刻」的匹配，这些天就会被并进相邻交易日 —— 表现为「明明有跳空却不
+   *   划分」「连续好多天都没有分割线」。因此边界判定改为**带容差的时刻匹配 + 体量匹配**。
+   * ========================================================= */
+  var SESSION = {
+    gapMul: 3,              // 候选跳空：相邻两根间隔 ≥ 基础周期 × 3（5 分钟数据 = 15 分钟）
+    minDays: 3,             // 同一时刻至少要覆盖 3 个不同自然日，才认定为「每日跳空」
+    coverRatio: 0.25,       // 或达到最高覆盖日数的 25%（容纳夏令时造成的双时间点，如 06:00 / 07:00）
+    driftTolMs: 5400000,    // 日界时刻容差 90 分钟：吸收夏令时造成的整体搬移（1 小时）+ 少量抖动
+    breakRatio: 0.5,        // 时刻匹配时，跳空至少要达到典型日界跳空的 50%（过滤边界附近的小数据洞）
+    bigGapMul: 4,           // 「大跳空」= 典型日界跳空的 4 倍以上
+    bigGapMs: 10800000      // 且至少 3 小时 —— 周末 / 假期 / 长休市，无论开在哪一刻都算日界
+  };
+
+  /* 本地自然日 / 时刻 / 当日零点 / 所在周周一零点 */
+  function ymd(t) { var d = new Date(t); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function hm(t) { var d = new Date(t); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function midnight(t) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  function mondayMidnight(t) {
+    var d = new Date(t); d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));      // 周一 = 0 … 周日 = 6
+    return d.getTime();
+  }
+  /* 当日内的时间槽序号（按基础周期取整）：用于把「跳空后那一刻」聚类 */
+  function daySlot(t, baseMs) { return Math.floor((t - midnight(t)) / baseMs); }
+
+  /**
+   * 扫描「每日跳空」发生的时刻（数据驱动，见上方说明）
+   * @returns {{mode,baseMs,gapMs,times,slots,breaks,count}}
+   *   mode  ：'gap' 已找到日界跳空 / 'calendar' 未找到（退回自然日）
+   *   times ：跳空后那一刻的本地时刻集合，如 ['06:00','07:00']
+   *   breaks：每个交易日第一根 K 线的索引（升序）
+   */
+  function detectSessions(rows, opts) {
+    opts = opts || {};
+    var o = {
+      gapMul: opts.gapMul || SESSION.gapMul,
+      minDays: opts.minDays == null ? SESSION.minDays : opts.minDays,
+      coverRatio: opts.coverRatio == null ? SESSION.coverRatio : opts.coverRatio
+    };
+    var res = { mode: 'calendar', baseMs: 0, gapMs: 0, times: [], timesAll: [], slots: [], breaks: [], count: 0 };
+    var n = rows ? rows.length : 0;
+    if (n < 3) return res;
+
+    /* 1) 基础周期 = 相邻间隔的中位数（对少量缺口免疫） */
+    var gs = [];
+    for (var i = 1; i < n; i++) { var g = rows[i].t - rows[i - 1].t; if (g > 0) gs.push(g); }
+    if (!gs.length) return res;
+    gs.sort(function (a, b) { return a - b; });
+    var baseMs = gs[Math.floor(gs.length / 2)];
+    res.baseMs = baseMs;
+
+    /* 2) 候选跳空：间隔 ≥ 基础周期 × gapMul */
+    var thr = baseMs * o.gapMul;
+    var cand = [];
+    for (var j = 1; j < n; j++) if (rows[j].t - rows[j - 1].t >= thr) cand.push(j);
+    if (!cand.length) return res;
+
+    /* 3) 按「跳空后那一刻所处的当日时间槽」聚类，统计各自覆盖了多少个**不同的自然日** */
+    var byKey = {}, order = [];
+    for (var c = 0; c < cand.length; c++) {
+      var idx = cand[c];
+      var slot = daySlot(rows[idx].t, baseMs);
+      if (!byKey[slot]) { byKey[slot] = { days: {}, sizes: [], sample: rows[idx].t }; order.push(slot); }
+      byKey[slot].days[ymd(rows[idx].t)] = 1;
+      byKey[slot].sizes.push(rows[idx].t - rows[idx - 1].t);
+    }
+    var best = 0;
+    for (var k = 0; k < order.length; k++) {
+      var cov = Object.keys(byKey[order[k]].days).length;
+      if (cov > best) best = cov;
+    }
+    /* 入选门槛：至少覆盖 minDays 个自然日、或达到最高覆盖的 coverRatio；
+     * 样本很短时（只够几次跳空）按候选数的一半放宽，避免「上传几天 CSV 就认不出日界」。 */
+    var need = Math.max(2, Math.min(o.minDays, Math.ceil(cand.length * 0.5)), best * o.coverRatio);
+    var gapSizes = [], slotMs = [];
+    for (var m = 0; m < order.length; m++) {
+      var e = byKey[order[m]];
+      if (Object.keys(e.days).length < need) continue;
+      res.slots.push(order[m]);
+      slotMs.push(order[m] * baseMs);       // 该主时刻「自当日 0 点起的毫秒数」
+      for (var s = 0; s < e.sizes.length; s++) gapSizes.push(e.sizes[s]);
+    }
+    if (!res.slots.length) return res;
+
+    /* 4) 交易日边界 = 所有「日界型」跳空，两条判据**取并集**：
+     *    (a) 时刻匹配（带容差）+ 体量下限：跳空后那一刻落在某个主时刻 ±driftTolMs 内，
+     *        **并且** 跳空本身 ≥ 典型日界跳空的一半。
+     *        主时刻是「每天出现一次」的那个钟点，但夏令时会让它整体搬移 1 小时 ——
+     *        XAU 常年收在 01:00 / 01:05，而每年 3 月与 10 月末的窗口里会前移到 00:00 / 00:05；
+     *        SP500 同理（06:00 ↔ 07:00）。带容差才能把这些天也划开；
+     *        带体量下限则避免把「边界时刻附近的小数据洞」也误当成日界（否则会切出几十分钟
+     *        的畸形交易日）。
+     *    (b) 体量匹配：跳空本身 ≥ max(bigGapMs, 典型日界跳空 × bigGapMul) ——
+     *        周末 / 假期 / 长休市不管开在哪一刻，都必定是新交易日的边界。
+     * 旧实现只做「精确命中时刻」(a 的无容差版)，漂移出去的那些天全部落选 → 被并进相邻
+     * 交易日，正好就是「有跳空却不划分」「连续多天都没有分割线」的根因。 */
+    gapSizes.sort(function (a, b) { return a - b; });
+    var refGap = gapSizes.length ? gapSizes[Math.floor(gapSizes.length / 2)] : 0;
+    var bigMs = Math.max(SESSION.bigGapMs, refGap * SESSION.bigGapMul);
+    var minBreakMs = refGap * SESSION.breakRatio;
+    var usedTimes = {};
+    for (var q = 0; q < cand.length; q++) {
+      var qi = cand[q], dt = rows[qi].t - rows[qi - 1].t;
+      var hit = dt >= bigMs;
+      if (!hit && dt >= minBreakMs) {
+        var tod = rows[qi].t - midnight(rows[qi].t);
+        for (var w = 0; w < slotMs.length; w++) {
+          if (Math.abs(tod - slotMs[w]) <= SESSION.driftTolMs) { hit = true; break; }
+        }
+      }
+      if (!hit) continue;
+      res.breaks.push(qi);
+      var tk = hm(rows[qi].t);
+      usedTimes[tk] = (usedTimes[tk] || 0) + 1;
+    }
+    if (!res.breaks.length) return res;
+    res.gapMs = refGap;
+    res.mode = 'gap';
+    /* res.times = 实际用作日界的那些钟点（含夏令时漂移出来的时刻）。
+     * 先取「出现次数最多的 4 个」（避免个别零星时刻把 01:05 这种主力时刻挤掉），
+     * 再按时间先后排列 —— 这个数组会显示在顶栏「跳空日界 …」里。 */
+    res.times = Object.keys(usedTimes)
+      .sort(function (a, b) { return usedTimes[b] - usedTimes[a] || (a < b ? -1 : 1); })
+      .slice(0, 4)
+      .sort();
+    res.timesAll = Object.keys(usedTimes).sort();   // 全部实际日界时刻（含零星漂移）
+    return res;
+  }
+
+  /**
+   * 给每根基础 K 线打交易日标记（就地写入，返回扫描结果）
+   *   row.d  = 交易日序号（0 起，连续）
+   *   row.ds = 该交易日的**起点时间戳**（= 跳空发生的时刻；自然日模式下为当日 00:00）
+   */
+  function markSessions(rows, opts) {
+    var info = detectSessions(rows, opts);
+    var n = rows ? rows.length : 0;
+    if (!n) return info;
+    var i, d = 0, ds = 0, cur = null;
+    if (info.mode === 'gap') {
+      var brk = {};
+      for (i = 0; i < info.breaks.length; i++) brk[info.breaks[i]] = 1;
+      ds = rows[0].t;
+      for (i = 0; i < n; i++) {
+        if (i > 0 && brk[i]) { d++; ds = rows[i].t; }   // 跳空处 = 新交易日的边界
+        rows[i].d = d; rows[i].ds = ds;
+      }
+    } else {
+      /* 无日界跳空（如 BTC 7×24 连续交易）：退回自然日，边界为本地 00:00 */
+      for (i = 0; i < n; i++) {
+        var day = ymd(rows[i].t);
+        if (day !== cur) { cur = day; if (i > 0) d++; ds = midnight(rows[i].t); }
+        rows[i].d = d; rows[i].ds = ds;
+      }
+    }
+    info.count = d + 1;
+    /* 各交易日的起点时间戳（下标 = 交易日序号）：供多日周期按交易日成组 */
+    var starts = new Array(info.count);
+    for (i = 0; i < n; i++) if (starts[rows[i].d] == null) starts[rows[i].d] = rows[i].ds;
+    info.dayStarts = starts;
+    /* 扫描结果挂在数组上，供 aggNatural 取用（判断某周期是否会跨越日界） */
+    try { rows.__sess = info; } catch (e) { }
+    return info;
+  }
+
+  /* =========================================================
    * 自然周期对齐 + 实时合成
    *  - specOf(mul, baseMs)：周期倍数 → 聚合规格（'base' / 'H' / 'D' / 'W' / 固定毫秒网格）
    *  - bucketStart(t, spec)：某根基础K线所属周期桶的自然起点
@@ -258,25 +439,46 @@
     return 'base';
   }
 
-  function bucketStart(t, spec) {
+  /**
+   * 某根 K 线所属周期桶的自然起点
+   *   spec：'base' / 'H' / 'D' / 'W' / 固定毫秒网格
+   *   bar ：基础 K 线（可带交易日标记 d / ds，由 markSessions 写入）
+   *   sess：会话扫描结果（含典型跳空时长 gapMs 与各交易日起点 dayStarts）
+   *
+   * 跳空分日规则（2026-09-19）：
+   *   · 'D' 日线桶 = **一个交易日** → 取该交易日起点 ds（= 跳空发生的时刻），不再取本地 00:00；
+   *   · 'W' 周线桶 = 交易日起点所在自然周的周一（按会话分组，同一交易日不会被周界劈开）；
+   *   · 日内网格（整点 / 固定时长）：仅当**桶宽 > 一次日内跳空**（桶会横跨日界、把两个交易日
+   *     的 K 线合进同一根）时，才把网格原点移到会话起点；否则保持原有自然网格（整点 / 0 点对齐）。
+   */
+  function bucketStart(t, spec, bar, sess) {
     if (spec === 'base' || spec == null) return t;
+    var ds = (bar && bar.ds != null) ? bar.ds : null;
+    var gapMs = (sess && sess.gapMs) ? sess.gapMs : 0;
     var d, dow, dur, hours, mins;
-    if (spec === 'H') { d = new Date(t); d.setMinutes(0, 0, 0); return d.getTime(); }
-    if (spec === 'D') { d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
-    if (spec === 'W') {
-      d = new Date(t); d.setHours(0, 0, 0, 0);
-      dow = (d.getDay() + 6) % 7;           // 周一=0 … 周日=6
-      d.setDate(d.getDate() - dow);
-      return d.getTime();
+    if (spec === 'H') {
+      if (ds != null && gapMs > 0 && 3600000 > gapMs) return ds + Math.floor((t - ds) / 3600000) * 3600000;
+      d = new Date(t); d.setMinutes(0, 0, 0); return d.getTime();
     }
+    if (spec === 'D') { return ds != null ? ds : midnight(t); }
+    if (spec === 'W') { return mondayMidnight(ds != null ? ds : t); }
     dur = +spec;
     if (!(dur > 0)) return t;
-    if (dur >= 86400000) {                  // ≥1日 且非日历周/日：按本地自然日网格取整
+    if (dur >= 86400000) {                  // ≥1日 且非日/周：按交易日成组（无会话信息时退回本地自然日网格）
       var days = Math.round(dur / 86400000);
+      if (ds != null && bar.d != null && sess && sess.dayStarts) {
+        var blk = Math.floor(bar.d / days) * days;
+        var st = sess.dayStarts[Math.min(blk, sess.dayStarts.length - 1)];
+        if (st != null) return st;
+      }
       d = new Date(t); d.setHours(0, 0, 0, 0);
       var y0 = new Date(d.getFullYear(), 0, 1);
       var k = Math.floor((d.getTime() - y0.getTime()) / 86400000 / days);
       return y0.getTime() + k * days * 86400000;
+    }
+    if (ds != null && gapMs > 0 && dur > gapMs) {
+      /* 桶宽 > 一次日内跳空 → 会横跨日界，改以会话起点为网格原点（保证不跨交易日） */
+      return ds + Math.floor((t - ds) / dur) * dur;
     }
     if (dur >= 3600000) {                   // ≥1时：按整点网格取整（如 2时 → 0/2/4 点）
       hours = Math.round(dur / 3600000);
@@ -293,24 +495,29 @@
 
   /**
    * 自然周期聚合缓存（时间升序基础K线 → 自然边界周期K线）
-   * @returns {Array<{t,o,h,l,c,v,i,_s,_e,_bk,_full}>}
+   * 每根结果都会带上 `d` / `ds`（交易日序号 / 交易日起点），取自该桶的第一根基础 K 线 ——
+   * 因此图表层的「日期分割线」「可查看范围下限」在任何周期下都按交易日工作。
+   * @returns {Array<{t,o,h,l,c,v,i,_s,_e,_bk,_full,d,ds}>}
    */
   function aggNatural(rows, spec) {
     rows = rows || [];
     if (!rows.length) return [];
     spec = spec || 'base';
+    var sess = rows.__sess || null;          // markSessions 挂上的会话扫描结果
     if (spec === 'base') {
       return rows.map(function (b, i) {
-        return { t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v, i: i, _s: i, _e: i + 1, _bk: 'base', _full: true };
+        return { t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v, i: i, _s: i, _e: i + 1, _bk: 'base', _full: true,
+          d: b.d, ds: b.ds };
       });
     }
     var out = [], cur = null, curS = null;
     for (var i = 0; i < rows.length; i++) {
       var b = rows[i];
-      var s = bucketStart(b.t, spec);
+      var s = bucketStart(b.t, spec, b, sess);
       if (!cur || s !== curS) {
         if (cur) { cur._e = i; cur.i = out.length; out.push(cur); }
-        cur = { t: s, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0, _s: i, _e: i + 1, _bk: String(spec), _full: true };
+        cur = { t: s, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0, _s: i, _e: i + 1, _bk: String(spec), _full: true,
+          d: b.d, ds: b.ds };
         curS = s;
       } else {
         if (b.h > cur.h) cur.h = b.h;
@@ -370,6 +577,10 @@
     toCSV: toCSV,
     download: download,
     fmtDateTime: fmtDateTime,
-    parseTime: parseTime
+    parseTime: parseTime,
+    /* 跳空分日（2026-09-19）：识别「每日跳空」时刻并给基础 K 线打交易日标记 */
+    detectSessions: detectSessions,
+    markSessions: markSessions,
+    sessionOpts: SESSION
   };
 })(window);

@@ -102,6 +102,11 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .btn:active{transform:translateY(.5px);}
 .btn.ghost{color:var(--text-dim);background:transparent;}
 .btn.ghost:hover{color:var(--text);background:var(--panel-2);}
+/* 危险主按钮（一键删除确认弹窗的「确认删除」） */
+.btn.danger{color:#fff;background:var(--sl);border-color:var(--sl);}
+.btn.danger:hover{background:#ff6a33;border-color:#ff6a33;color:#fff;}
+.btn.danger:active{transform:translateY(.5px);}
+.btn.danger.disabled,.btn.danger:disabled{background:var(--panel-2);color:var(--text-mute);border-color:var(--line);cursor:not-allowed;box-shadow:none;}
 
 /* 周期 / 标的 选择 */
 .period-box{
@@ -350,7 +355,21 @@ kbd{
 .toast.ok{background:#0e3022;border-color:var(--down);color:#b9f0d6;}
 
 /* ---- 历史成交记录 ---- */
-.hist-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;}
+.hist-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;gap:6px;}
+/* 列表右上角操作组：「撤销」（仅在有可撤销批次时出现）+「一键删除」 */
+.hist-acts{display:flex;align-items:center;gap:4px;flex:0 0 auto;}
+.mini-btn.danger{color:var(--sl);border-color:rgba(250,84,28,.38);}
+.mini-btn.danger:hover{background:rgba(250,84,28,.14);color:var(--sl);border-color:var(--sl);}
+/* 一键删除确认弹窗：待删 / 保留的条数对照 */
+.wipe-scope b{color:var(--text);font-weight:600;}
+.wipe-stat{border:1px solid var(--line-soft);border-radius:var(--radius);background:var(--panel-2);padding:6px 8px;}
+.wipe-row{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--text-dim);line-height:1.9;}
+.wipe-row b{font-weight:600;font-variant-numeric:tabular-nums;}
+.wipe-del{color:var(--sl);}
+.wipe-del.zero{color:var(--text-mute);}
+.wipe-keep{color:var(--accent);}
+/* 「没有可删除的记录」提示：用警示色边框与文字区分于普通说明 */
+#wipeNone{border-color:rgba(240,160,32,.45);color:var(--warn);}
 .hist-card{cursor:pointer;transition:border-color .12s;display:flex;align-items:center;gap:4px;flex-wrap:nowrap;white-space:nowrap;}
 .hist-card:hover{border-color:var(--line-strong);background:var(--panel-3);}
 /* 按天分组 */
@@ -471,3 +490,23 @@ kbd{
   .rp-info,.status{display:none;}
   .replay-bar{padding:0 8px;gap:5px;}
 }
+
+/* ============ 默认数据：顶栏「标的」控件旁的「设为默认」按钮（2026-09-19） ============
+   设置入口只有这一处 —— 点一下把当前标的写成默认（存 localStorage），
+   以后每次打开自动载入、不再弹窗询问。已是默认时按钮显示「默认」并常亮。 */
+.ds-box{gap:4px;}
+.ds-def{
+  display:inline-flex;align-items:center;gap:3px;
+  height:18px;padding:0 6px;margin-left:1px;
+  font-family:inherit;font-size:9.5px;line-height:1;letter-spacing:.02em;
+  color:var(--text-dim);background:transparent;
+  border:1px solid var(--line);border-radius:var(--radius-sm);
+  cursor:pointer;white-space:nowrap;transition:color .12s,border-color .12s,background .12s;
+}
+.ds-def[hidden]{display:none;}
+.ds-def .star{font-size:9px;line-height:1;color:var(--text-mute);transition:color .12s;}
+.ds-def:hover:not(:disabled){color:var(--text);border-color:var(--line-strong);background:var(--panel-3);}
+.ds-def:hover:not(:disabled) .star{color:var(--accent);}
+.ds-def.on{color:var(--accent);border-color:var(--accent);background:var(--panel-3);}
+.ds-def.on .star{color:var(--accent);}
+.ds-def:disabled{color:var(--text-mute);opacity:.5;cursor:not-allowed;}

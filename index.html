@@ -21,7 +21,11 @@
     </div>
     <div class="period-box ds-box" data-page-node-id="ukp5EfkjASEmmiEo0DU2PO">
       <span class="lbl" data-page-node-id="zWwFi7UE4TUZTTlGZjjHLj">标的</span>
-      <select id="selDataset" title="切换内置数据集" data-page-node-id="plm1ky7175y3tF22U1ZTbf"></select>
+      <select id="selDataset" title="切换内置数据集（BTC / XAU / SP500）——只切本次会话，不改变默认数据" data-page-node-id="plm1ky7175y3tF22U1ZTbf"></select>
+      <!-- 默认数据的唯一入口：把当前标的设为「以后每次打开都用它」，不弹窗、不再询问 -->
+      <button class="ds-def" id="btnSetDefault" hidden data-page-node-id="btnSetDefault01">
+        <span class="star" data-page-node-id="dsDefStar0001">&#9733;</span><span id="dsDefTxt" data-page-node-id="dsDefTxt00001">设为默认</span>
+      </button>
     </div>
     <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
     <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
@@ -42,13 +46,13 @@
       <div class="toolbar" data-page-node-id="fiub1zhJ5m1e6bEHyvChtG">
         <div class="tool-group" id="toolGroup" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
           <button class="tool active" data-tool="select" title="选择 / 拖动画线" data-page-node-id="GOOzJy0w5ShJjuJn1sXNxX">选择</button>
-          <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
+          <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点；快捷键 Z 选中本工具" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
           <button class="tool" data-tool="ray" title="射线：点击设起点，再次点击确认方向" data-page-node-id="1xVhFRhyLsNyz6a21gKX7V">射线</button>
           <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
-          <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；内部浅淡半透明填充，颜色可用调色板调整" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
+          <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
           <button class="tool" data-tool="measure" title="测量：点击设起点，再次点击确认终点，显示区间K线根数与波动百分比" data-page-node-id="6gbbOwm1bmiofGABHOkT3x">测量</button>
-          <button class="tool" data-tool="fib" title="斐波回撤：点击两次（起点→终点）" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">斐波回撤</button>
-          <button class="tool" data-tool="fibext" title="斐波扩展 AB=CD：点击 A、B、C 三次" data-page-node-id="IeM9xLGlRyCgLCNh4kBMio">斐波扩展</button>
+          <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
+          <button class="tool" data-tool="fibext" title="拓展（斐波那契拓展 AB=CD）：点击 A、B、C 三次" data-page-node-id="IeM9xLGlRyCgLCNh4kBMio">拓展</button>
           <button class="tool" data-tool="text" title="文字标注：点击一下放置" data-page-node-id="TAkgueiAbPuWJxJPt4GT7a">文字</button>
           <button class="tool" data-tool="arrowup" title="向上箭头：点击一下放置（看涨）" data-page-node-id="E3CCxbfUXIwZHVAzkL7D4C">↑箭头</button>
           <button class="tool" data-tool="arrowdown" title="向下箭头：点击一下放置（看跌）" data-page-node-id="umRhTGJQRAGkEL5FA0GSHY">↓箭头</button>
@@ -107,14 +111,14 @@
         <div class="help-card" id="helpCard" hidden data-page-node-id="yCZHXoHvZ8M5xVLhmn9ZeF">
           <h4 data-page-node-id="mkCUdLKD1p6q4WK9Xi7F9F">使用说明</h4>
           <ol data-page-node-id="tLsXUcfEIfzALh5q84iRC5">
-            <li data-page-node-id="dc3Yw1XO7jOv41Zs7DmjS4"><b data-page-node-id="Jq2nBS9KUzSXmR8BNXoqF7">数据与周期</b>：顶栏「标的」可在内置数据集间切换（BTCUSDT / XAU / ES500，默认 BTCUSDT，均为 5 分钟 K 线），切换即重新载入；也可「导入 CSV」或拖入文件。图表工具栏「周期」提供 初始周期、5分、1时、1天、1周（按基础周期自动换算，不足30根不显示），全屏时仍可切换。</li>
-            <li data-page-node-id="HDXL1Qts5yE2WNnydS8gNH"><b data-page-node-id="gGBQGkNlMSi684TzC0RZI2">回放</b>：<b data-page-node-id="on18spMilda2y8xN2JQh12">=</b> 播放/暂停，<b data-page-node-id="UEuykjNo3zFmOiA3nnS1fn">空格</b> 播放下一根K线（<b data-page-node-id="m8PuXsHdxmaT7bfxk9tvul">只前进不回退，不提供「上一根」</b>），顶部滑块可拖到任意位置（向回拖动自动回滚交易状态）。播放时自动跟随最新K线——仅在最新K线位于固定位置<b data-page-node-id="5C0wYIcb7Tfweg6fbdjH6R">右侧</b>时才回卷到固定位置，位于左侧则保持视口不动；手动平移后暂停跟随，再次播放恢复。「随机起点」随机跳转，「起始日期」从指定日期开始。</li>
+            <li data-page-node-id="dc3Yw1XO7jOv41Zs7DmjS4"><b data-page-node-id="Jq2nBS9KUzSXmR8BNXoqF7">数据与周期</b>：页面启动<b data-page-node-id="defDataHelp001">不弹窗、直接载入「默认数据」</b>（首次为 BTCUSDT）。改默认数据：先在左上角「标的」下拉框切到 BTC / XAU / SP500，再点同一行的 <b data-page-node-id="defDataHelp002">★ 设为默认</b>——按钮转为常亮的「默认」，此后每次打开都静默载入它，不再询问；<b data-page-node-id="defDataHelp003">只切下拉框不会改默认</b>（按钮保持「设为默认」态即表示当前不是默认项，常亮「默认」则表示就是它），导入的 CSV / 示例数据不能设为默认。顶栏「标的」可随时切换（均为 5 分钟 K 线），也可「导入 CSV」或拖入文件。<b data-page-node-id="quietSwitchHelp1">切换数据、示例数据、随机起点全部静默</b>——不再弹出任何文字提示，变化直接体现在顶栏数据信息行与图表上，只有出错（数据不足、日期越界、文件解析失败）才提示。<br><b data-page-node-id="gapDayHelp001">日界 = 跳空时刻（不是 00:00）</b>：每个交易日的边界取数据中<b data-page-node-id="gapDayHelp002">跳空发生的那一刻</b>——SP500 为北京时间 06:00 / 07:00、XAU 为 01:00 / 01:05（夏令时窗口整体前移到 00:00 / 00:05）、BTC 无跳空则退回自然日。判定带 <b data-page-node-id="gapDayHelp004">±90 分钟时刻容差</b>（吸收夏令时造成的 1 小时搬移）+ <b data-page-node-id="gapDayHelp005">体量兜底</b>（≥3 小时的长休市一定是新交易日），因此每个跳空都会被划开、不会漏划，也不会把边界附近的小数据洞误当成日界。该划分统一作用于 ① 数据读取（每根 K 线标注交易日序号与交易日起点）② 日 / 周 / 小时聚合（日线 t = 跳空开盘时刻，不跨交易日合并）③ 图表日期分割线与标注 ④ 可查看范围下限 ⑤ 起始日期跳转，顶栏数据信息会直接写出「跳空日界 …」或「自然日」（鼠标停在该行可看全部实际日界时刻）。<br>图表工具栏「周期」提供 初始周期、5分、1时、1天、1周（按基础周期自动换算，不足30根不显示），全屏时仍可切换；1时 / 1天 一律按<b data-page-node-id="gapDayHelp003">自然整点 / 交易日边界</b>对齐、1周 = 周一，因此低周期切到高周期时每根高周期K线都是「同一时间窗口」的合并结果，不会因数据起点不同而错位，也不会被非交易时段劈开。</li>
+            <li data-page-node-id="HDXL1Qts5yE2WNnydS8gNH"><b data-page-node-id="gGBQGkNlMSi684TzC0RZI2">回放</b>：<b data-page-node-id="on18spMilda2y8xN2JQh12">=</b> 播放/暂停，<b data-page-node-id="UEuykjNo3zFmOiA3nnS1fn">空格</b> 播放下一根K线（<b data-page-node-id="m8PuXsHdxmaT7bfxk9tvul">只前进不回退，不提供「上一根」</b>），顶部滑块可拖到任意位置（向回拖动自动回滚交易状态）。播放时自动跟随最新K线——仅在最新K线位于固定位置<b data-page-node-id="5C0wYIcb7Tfweg6fbdjH6R">右侧</b>时才回卷到固定位置，位于左侧则保持视口不动；手动平移后暂停跟随，再次播放恢复。「随机起点」随机跳转，「起始日期」从指定日期开始。<b data-page-node-id="viewLimitHelp001">可查看范围限制</b>：回放中只允许查看<b data-page-node-id="viewLimitHelp002">回放起点所在交易日 + 前一个交易日</b>之后的 K 线（日界按跳空时刻计，最早可看到「前一交易日的跳空起点」），向左拖动 / 缩小到最早位置即被拦住，无法翻阅更早的历史行情（起点之前的行情永远看不到）。这条下限<b data-page-node-id="viewLimitHelp003">锚定在回放起点上、不会随播放往后移</b>，所以已经播放过的 K 线始终留在可看范围内、可以随时往回翻；顶到边界时左侧会留出一段空白，最早那根 K 线不会贴住屏幕左边缘。</li>
             <li data-page-node-id="koTHbhESRTK1fUhjQNmdFw"><b data-page-node-id="TbMLwAk2Kwf1qO4Uz7iX2N">下单</b>：<b data-page-node-id="mjL4gVuTIFBxNF8iYLMzIa">图表右键</b> —— 在图表空白处右键只显示两个精简选项（不显示价格）：高于现价为「限价做空 / 突破做多」，低于现价为「限价做多 / 突破做空」，点击即在鼠标所指价格挂单（固定 1 手）；挂单为限价 / Stop 单，在后续K线触及价格时成交。右键点在已有挂单线上时只显示「撤销此挂单」，不再弹出下单项。</li>
             <li data-page-node-id="crGn8ncURH8JQ0QDK0Ex3v"><b data-page-node-id="2hz1SBULqw5Eua7kxFaeql">改单与止盈止损</b>：直接在图表上拖动 <span class="tag-amber" data-page-node-id="feexjacv5ymVUsh3Okx8aI">挂单</span> 横线改价；开仓后上下拖动 <span style="color:#6ea8ff;font-weight:600" data-page-node-id="EvK8Ad97mTIB7vgBA3ruxH">蓝色开仓线</span>——拖到盈利一侧松手设<b data-page-node-id="205m53Ty335LoQyqAGfSSd">止盈</b>，亏损一侧设<b data-page-node-id="TBC6X3YAzMnlR1A0Nzc3NU">止损</b>；也可在持仓卡片里填写。</li>
-            <li data-page-node-id="xVw4iNoOl4KqFFAygZpThP"><b data-page-node-id="pboqHcskeOUO9XCzDFEjjn">历史成交记录</b>：右侧「历史」页签按训练日分组记录每笔成交的方向与盈亏，自动保存在浏览器本地；<b data-page-node-id="tfeQBWZueHHNhpRHwZ1SJO">点击任意一笔</b>即直接在当前图表定位到该笔交易的<b data-page-node-id="TtGZtf85N97vjcZpBDJbyu">平仓位置</b>并<b data-page-node-id="ldCtzPzBaQ0p7Ppo1OWOBP">自动在卡片下方展开备注编辑器</b>（再次点击该卡片收起；无需进入任何详情界面），主图随即以<b data-page-node-id="T4Pzq42wle8PyF19Uqy44F">高亮虚线</b>（盈红亏绿）串起<b data-page-node-id="AoTm6i9DZPACiVTo0oJYEg">进场点</b>与<b data-page-node-id="SmeHCZXLbHtCOayBbrYjKs">平仓点</b>，两端各绘一枚<b data-page-node-id="F3rcF7TBcPUBE8u9qWPW3Z">方向箭头</b>区分开仓与平仓，箭头<b data-page-node-id="D9ILj3OjGfhoFvpFHeHNBd">整体置于整根K线之外、不被实体或影线遮挡</b>——<b data-page-node-id="AQz8IepLL7f2VAlZXvfqYq">做多</b>：开仓K线下影线下方画<b data-page-node-id="zfSQsBgyUWKvSHKeaTcoid">红色上箭头▲</b>、平仓K线上影线上方画<b data-page-node-id="GnkqPX997wHtLn2oCJ86O8">绿色下箭头▼</b>；<b data-page-node-id="CgoBJtaYpWEUxaHNiwhPdL">做空</b>：开仓K线上影线上方画<b data-page-node-id="bGwEojHvOAFxqmkHN6vuQQ">绿色下箭头▼</b>、平仓K线下影线下方画<b data-page-node-id="WzjV9vmvgASCllwuwijqw8">红色上箭头▲</b>（买红卖绿、开平位置分明；无文字角标、虚线上无中点箭头；箭头留出固定像素间距，贴近图区上下边界时自动翻到另一侧，不压价格轴/标签，任意缩放与周期下清晰可见）；卡片右侧<b data-page-node-id="Xq7q9rYk0wpMgfuG8DnA2g">星标</b>点亮即收藏（金色实心★，再次点击取消），卡片上的<b data-page-node-id="PizWZ5AoctMDu4tOl08KC6">✎ 小画笔</b>点击即<b data-page-node-id="8qZJSBGajHu929YZtLmd5J">定位跳转到该笔交易位置</b>，并在该记录卡片<b data-page-node-id="hjpuiM7TipjMGBEJnD9XtY">正下方展开内联备注编辑器</b>（不弹独立窗口，可<b data-page-node-id="80cljW9ynFl9egueuCWOQt">边看图边备注</b>；有备注时画笔高亮，再次点击画笔收起；<b data-page-node-id="pToXnZpXxc9J0W3Xc0pFmY">自动保存</b>：输入停顿后自动落账、<b data-page-node-id="gwIuq0DcdvajbRDxjVD1JY">无需点保存按钮</b>，点击其他记录 / 空白处 / 图表 / Esc 收起时也先自动保存再收起，忘点保存不丢内容；输入框内<b data-page-node-id="8BkFKCMiH8K1ZafVgWmFgR">回车 = 换行</b>、不提交；清空内容后离开编辑器 = 删除备注；备注文本不在卡片上直接展示）；也可<b data-page-node-id="zuqeroaXIzucxmtyocPgUn">右键点击记录</b>弹出菜单：<b data-page-node-id="T8xic45rLXWElwARIY4z9j">备注</b>（有备注时菜单显示「<b data-page-node-id="0JIKRkWBNksLxAGHMJpBKJ">查看备注</b>」、无备注显示「添加备注」，同样在该卡片下方展开编辑器；内容随记录持久化、刷新后仍显示）与<b data-page-node-id="ugsKexzHCGvdRPT8Wpi2WJ">删除该记录</b>（二次确认防误删），清空历史立即生效；历史总训练统计始终基于现存记录计算，删除/清空的记录即时从统计中剔除。</li>
-            <li data-page-node-id="KgocCyHw5J8OibEXhPl27r"><b data-page-node-id="UsLXmd3EuFMZKGx0lVT9Ph">画线</b>：所有画线工具统一采用<b data-page-node-id="UAcBgDsvHCs7jXqNtQzlX3">两段式点击</b>交互——<b data-page-node-id="zCHkcrIimj2jMFD2fwZdvJ">第一次点击</b>设置起点并启动画线（可移动鼠标实时预览），<b data-page-node-id="GcZggLhCkNXUj49Bf1FqD0">再次点击</b>确认并完成（单点工具如 水平射线/箭头/文字 点击一下即放置（水平射线从锚点起向右延伸）；线段/射线/测量/斐波回撤 需两次点击；斐波扩展需 A、B、C 三次点击）。按住拖动<b data-page-node-id="CDHQculoCtYP75ldSwQu6z">不</b>成图（仅预览），须在目标处干净地点击确认。按 <b data-page-node-id="6KJSycuNIlf05mVZnUhiW4">Esc</b> 或把指针移出图表即取消本次画线。<b data-page-node-id="kZUAoHXxqPC01kBu3WzUTS">颜色</b>：工具栏色板自由选色（支持任意颜色），「实线/虚线」按钮切换线型，每个工具独立记忆并保存；向上/向下<b data-page-node-id="SXPOrKpjZNFOjPvoelTxQN">箭头</b>为点击即放置的小实体标记（看涨/看跌）。<b data-page-node-id="QDyIUcOQvQeAoSLedPJC9y">测量</b>：点击起点、再点击终点，形成<b data-page-node-id="TyJESUhEUHst0z6MGX1dmB">半透明矩形（虚线边缘）</b>，中央标注区间 K 线根数（含两端）与价格波动百分比（以起点为基准，上涨为 +、下跌为 -）；测量结果保留在图表上，可整体拖动或拖端点随时更新，<b data-page-node-id="uR7fqlQfC56rL4kV4k3kN5">点击图表其他位置自动消失</b>。<b data-page-node-id="8Ux0CDG9Vrzn9uHBE4UrXF">做多盈亏 / 做空盈亏</b>：<b data-page-node-id="C89xGzPMr9MnSzAftVpHWb">首次点击</b>位置即固定为<b data-page-node-id="Hb13XmWXaX3kF1sBK3RbDQ">开仓价</b>（紫色虚线）并确定矩形左边界，同时立即显示<b data-page-node-id="EH2rScAlKemNj5Ft4zwUYp">默认止盈/止损</b>初始距离（做多：止盈在上/止损在下；做空：止盈在下/止损在上）；随后鼠标<b data-page-node-id="rhgC24r41kQso6rm2Y9PUs">向右移动</b>实时拉伸矩形预览，<b data-page-node-id="ccttH7YXXYSH4jpVD6rC7b">再次点击</b>确认矩形右边界成图。确认后可<b data-page-node-id="G8RrpGggosHBiZwbsjFA8D">自由拖动止盈线（红）/ 止损线（绿）</b>：垂直拖动调整该线价位、水平拖动移动矩形右边界（右边界不会越过开仓列），<b data-page-node-id="iAgRfsrV86oaQHuNpRdJKX">开仓线与左边界保持固定</b>；成图后自动检测<b data-page-node-id="djD1rfjXjfVqATxTFXYBVC">止盈/止损价位在区间内首次被K线触发（打到）的位置</b>作为<b data-page-node-id="1D6MnVIVb0EXUjnuCC0ZWz">离场位置</b>，以<b data-page-node-id="DcVqaPWufm8i6DcbIh7Tb3">虚线绘制「开仓 → 止盈离场」「开仓 → 止损离场」两条连线</b>（区间内未触发则该条连线不绘制）。止盈区为淡透明红、止损区为淡透明绿（盈红亏绿）。<b data-page-node-id="2u9LjcRi3vj5xmCeIQG6xD">标注规则</b>：开仓线、止盈线、止损线上<b data-page-node-id="tZHLA0ZolaTEQ8Vj0Ao9rn">不显示具体价格数值</b>——止盈线仅标「<b data-page-node-id="FFKD7mDZ6haLwSUePPC60I">止盈 ±x.xx%</b>」、止损线仅标「<b data-page-node-id="i0Y1kBG25eYM86CBOk8ABD">止损 ±x.xx%</b>」（百分比相对开仓价），开仓线不带文字；<b data-page-node-id="3NULvzoIDB0cdb9SDyC2UL">盈亏比 1:R</b> 以<b data-page-node-id="Z7GV77TrrYEc7OaOnqc1ZR">醒目徽章</b>固定在画线区域<b data-page-node-id="AbABQDhEQ30B4wer9DtOQ9">右上角</b>（深色底＋加粗大字号，不与线上标签/K线重叠）。双击斐波画线打开比例设置弹窗，可增删改、选预设、保存为默认；选中后 Delete 删除，拖动端点调整。</li>
-            <li data-page-node-id="h2sebvzD4WkmgaSdrbr6TQ"><b data-page-node-id="KTQuHRRDHyVdQ2QHQKkYCi">快捷键</b>：<b data-page-node-id="IKA3rsVLDeSppMfBgRqxBe">B</b> 市价买入 1 手、<b data-page-node-id="1woXYQkHhz4r2ZbCr3APUV">S</b> 市价卖出 1 手、<b data-page-node-id="duCtaThvDCf5bzoAKcGvbx">C</b> 全部平仓、<b data-page-node-id="1EXnOGbry8fYetiUlOjsNa">=</b> 播放/暂停、<b data-page-node-id="IHAZeGHxYsBjHqaKiw3Hf8">空格</b> 下一根K线，均固定生效（空格只前进不回退，无「上一根」）；工具栏「快捷键」按钮可自定义 播放、下一根、全屏 等按键。</li>
-            <li data-page-node-id="Vv7gwcjpsrxNjXOx7sH6Ke"><b data-page-node-id="eW6fo8KjqwAghsmJT22bke">图表操作</b>：滚轮＝横轴缩放，拖动空白＝平移，<b data-page-node-id="mevvYHSLXBJC4DoWNLWf7Y">右侧价格轴上下拖动＝纵轴缩放</b>（双击复位）。十字光标<b data-page-node-id="eQWEuzk1sB2tA62zuSNIwO">横向自动吸附</b>到K线中央竖轴（最小步进=一根K线宽度，不会落在K线间隙），纵向自由，始终生效无需设置；画线<b data-page-node-id="WHuGizRxz7IXqyR15U8f1i">锚点与十字光标同样横向吸附</b>到K线中央竖轴，箭头等落点精确对齐该竖轴，不落在两根K线之间；<b data-page-node-id="XF7F66OoayQbqEJ498fpJE">选中移动箭头时箭头中心直接绑定到光标</b>（横向取整锁定K线中央竖轴，光标也只能停留在K线中央竖轴上），箭头与十字光标逐帧同格、零滞后不错位。绘制线段/射线按住 <b data-page-node-id="4lw0SDC014JdwMFu1RJDBy">Shift</b> 可将线条锁定为水平（再次点击确认的瞬间预览也保持水平、不跳动）。<b data-page-node-id="VtASxGiJLNEerzA5TTg9Fd">↑/↓ 箭头标注的尺寸随图表缩放等比变化</b>——放大K线时箭头同步放大、缩小K线时同步缩小，始终与所标注K线的宽度保持固定比例，缩放过程连续自然、无突变或变形。</li>
+            <li data-page-node-id="xVw4iNoOl4KqFFAygZpThP"><b data-page-node-id="pboqHcskeOUO9XCzDFEjjn">历史成交记录</b>：右侧「历史」页签按训练日分组记录每笔成交的方向与盈亏，自动保存在浏览器本地；<b data-page-node-id="tfeQBWZueHHNhpRHwZ1SJO">点击任意一笔</b>即直接在当前图表定位到该笔交易的<b data-page-node-id="TtGZtf85N97vjcZpBDJbyu">平仓位置</b>并<b data-page-node-id="ldCtzPzBaQ0p7Ppo1OWOBP">自动在卡片下方展开备注编辑器</b>（再次点击该卡片收起；无需进入任何详情界面），主图随即以<b data-page-node-id="T4Pzq42wle8PyF19Uqy44F">高亮虚线</b>（盈红亏绿）串起<b data-page-node-id="AoTm6i9DZPACiVTo0oJYEg">进场点</b>与<b data-page-node-id="SmeHCZXLbHtCOayBbrYjKs">平仓点</b>，两端各绘一枚<b data-page-node-id="F3rcF7TBcPUBE8u9qWPW3Z">方向箭头</b>区分开仓与平仓，箭头<b data-page-node-id="D9ILj3OjGfhoFvpFHeHNBd">整体置于整根K线之外、不被实体或影线遮挡</b>——<b data-page-node-id="AQz8IepLL7f2VAlZXvfqYq">做多</b>：开仓K线下影线下方画<b data-page-node-id="zfSQsBgyUWKvSHKeaTcoid">红色上箭头▲</b>、平仓K线上影线上方画<b data-page-node-id="GnkqPX997wHtLn2oCJ86O8">绿色下箭头▼</b>；<b data-page-node-id="CgoBJtaYpWEUxaHNiwhPdL">做空</b>：开仓K线上影线上方画<b data-page-node-id="bGwEojHvOAFxqmkHN6vuQQ">绿色下箭头▼</b>、平仓K线下影线下方画<b data-page-node-id="WzjV9vmvgASCllwuwijqw8">红色上箭头▲</b>（买红卖绿、开平位置分明；无文字角标、虚线上无中点箭头；箭头留出固定像素间距，贴近图区上下边界时自动翻到另一侧，不压价格轴/标签，任意缩放与周期下清晰可见）；卡片右侧<b data-page-node-id="Xq7q9rYk0wpMgfuG8DnA2g">星标</b>点亮即收藏（金色实心★，再次点击取消），卡片上的<b data-page-node-id="PizWZ5AoctMDu4tOl08KC6">✎ 小画笔</b>点击即<b data-page-node-id="8qZJSBGajHu929YZtLmd5J">定位跳转到该笔交易位置</b>，并在该记录卡片<b data-page-node-id="hjpuiM7TipjMGBEJnD9XtY">正下方展开内联备注编辑器</b>（不弹独立窗口，可<b data-page-node-id="80cljW9ynFl9egueuCWOQt">边看图边备注</b>；有备注时画笔高亮，再次点击画笔收起；<b data-page-node-id="pToXnZpXxc9J0W3Xc0pFmY">自动保存</b>：输入停顿后自动落账、<b data-page-node-id="gwIuq0DcdvajbRDxjVD1JY">无需点保存按钮</b>，点击其他记录 / 空白处 / 图表 / Esc 收起时也先自动保存再收起，忘点保存不丢内容；输入框内<b data-page-node-id="8BkFKCMiH8K1ZafVgWmFgR">回车 = 换行</b>、不提交；清空内容后离开编辑器 = 删除备注；备注文本不在卡片上直接展示）；也可<b data-page-node-id="zuqeroaXIzucxmtyocPgUn">右键点击记录</b>弹出菜单：<b data-page-node-id="T8xic45rLXWElwARIY4z9j">备注</b>（有备注时菜单显示「<b data-page-node-id="0JIKRkWBNksLxAGHMJpBKJ">查看备注</b>」、无备注显示「添加备注」，同样在该卡片下方展开编辑器；内容随记录持久化、刷新后仍显示）与<b data-page-node-id="ugsKexzHCGvdRPT8Wpi2WJ">删除</b>——右键菜单「<b>删除该记录</b>」删单条（<b>直接执行、不弹二次确认</b>），列表右上角「<b>一键删除</b>」批量删除<b>当前标的</b>的记录（<b>必须先弹确认框、确认后才执行</b>，并且<b>自动跳过、保留所有已加星标或已写备注的记录</b>——受保护的记录不会被删掉，弹窗里会写明本次将删除多少条、保留多少条）。删除后右上角出现「<b>撤销</b>」，可恢复<b>最近一次删除</b>的那一批（仅本次会话内有效，刷新页面后无法找回）。注意：删除会立即写入浏览器本地存储，<b>没有云端备份、删了就是真没了</b>；历史总训练统计始终基于<b>现存记录</b>计算。（2026-09-17 经你本人确认开放删除，原 2026-09-14 的「不可删除」规则已撤销。）</li>
+            <li data-page-node-id="KgocCyHw5J8OibEXhPl27r"><b data-page-node-id="UsLXmd3EuFMZKGx0lVT9Ph">画线</b>：所有画线工具统一采用<b data-page-node-id="UAcBgDsvHCs7jXqNtQzlX3">两段式点击</b>交互——<b data-page-node-id="zCHkcrIimj2jMFD2fwZdvJ">第一次点击</b>设置起点并启动画线（可移动鼠标实时预览），<b data-page-node-id="GcZggLhCkNXUj49Bf1FqD0">再次点击</b>确认并完成（单点工具如 水平射线/箭头/文字 点击一下即放置（水平射线从锚点起向右延伸）；线段/射线/测量/矩形/回撤 需两次点击；拓展需 A、B、C 三次点击）。按住拖动<b data-page-node-id="CDHQculoCtYP75ldSwQu6z">不</b>成图（仅预览），须在目标处干净地点击确认。<b data-page-node-id="rEcTtOoL0001RectHelp001">矩形（无边框）：只显示中间半透明填充；选中后整块（含中间填充区）都可拖动平移，且两套手柄并存——四角圆点用于角部缩放（宽高同时改变、对角固定），左右边线中点的正方形用于纯左右拉伸（纵向拖动不改变上下宽度）；未选中时点击边缘区（距边 ≤ 8px）即可选中，此时点中间填充区视为点击图表、不触发矩形交互。</b>按 <b data-page-node-id="6KJSycuNIlf05mVZnUhiW4">Esc</b> 或把指针移出图表即取消本次画线。<b data-page-node-id="kZUAoHXxqPC01kBu3WzUTS">颜色</b>：工具栏色板自由选色（支持任意颜色），「实线/虚线」按钮切换线型，每个工具独立记忆并保存；向上/向下<b data-page-node-id="SXPOrKpjZNFOjPvoelTxQN">箭头</b>为点击即放置的小实体标记（看涨/看跌）。<b data-page-node-id="QDyIUcOQvQeAoSLedPJC9y">测量</b>：点击起点、再点击终点，形成<b data-page-node-id="TyJESUhEUHst0z6MGX1dmB">半透明矩形（虚线边缘）</b>，中央标注区间 K 线根数（含两端）与价格波动百分比（以起点为基准，上涨为 +、下跌为 -）；测量结果保留在图表上，可整体拖动或拖端点随时更新，<b data-page-node-id="uR7fqlQfC56rL4kV4k3kN5">点击图表其他位置自动消失</b>。<b data-page-node-id="8Ux0CDG9Vrzn9uHBE4UrXF">做多盈亏 / 做空盈亏</b>：<b data-page-node-id="C89xGzPMr9MnSzAftVpHWb">首次点击</b>位置即固定为<b data-page-node-id="Hb13XmWXaX3kF1sBK3RbDQ">开仓价</b>（紫色虚线）并确定矩形左边界，同时立即显示<b data-page-node-id="EH2rScAlKemNj5Ft4zwUYp">默认止盈/止损</b>初始距离（做多：止盈在上/止损在下；做空：止盈在下/止损在上）；随后鼠标<b data-page-node-id="rhgC24r41kQso6rm2Y9PUs">向右移动</b>实时拉伸矩形预览，<b data-page-node-id="ccttH7YXXYSH4jpVD6rC7b">再次点击</b>确认矩形右边界成图。确认后可<b data-page-node-id="G8RrpGggosHBiZwbsjFA8D">自由拖动止盈线（红）/ 止损线（绿）</b>：垂直拖动调整该线价位、水平拖动移动矩形右边界（右边界不会越过开仓列），<b data-page-node-id="iAgRfsrV86oaQHuNpRdJKX">开仓线与左边界保持固定</b>；成图后自动检测<b data-page-node-id="djD1rfjXjfVqATxTFXYBVC">止盈/止损价位在区间内首次被K线触发（打到）的位置</b>作为<b data-page-node-id="1D6MnVIVb0EXUjnuCC0ZWz">离场位置</b>，以<b data-page-node-id="DcVqaPWufm8i6DcbIh7Tb3">虚线绘制「开仓 → 止盈离场」「开仓 → 止损离场」两条连线</b>（区间内未触发则该条连线不绘制）。止盈区为淡透明红、止损区为淡透明绿（盈红亏绿）。<b data-page-node-id="2u9LjcRi3vj5xmCeIQG6xD">标注规则</b>：开仓线、止盈线、止损线上<b data-page-node-id="tZHLA0ZolaTEQ8Vj0Ao9rn">不显示具体价格数值</b>——止盈线仅标「<b data-page-node-id="FFKD7mDZ6haLwSUePPC60I">止盈 ±x.xx%</b>」、止损线仅标「<b data-page-node-id="i0Y1kBG25eYM86CBOk8ABD">止损 ±x.xx%</b>」（百分比相对开仓价），开仓线不带文字；<b data-page-node-id="3NULvzoIDB0cdb9SDyC2UL">盈亏比 1:R</b> 以<b data-page-node-id="Z7GV77TrrYEc7OaOnqc1ZR">醒目徽章</b>固定在画线区域<b data-page-node-id="AbABQDhEQ30B4wer9DtOQ9">右上角</b>（深色底＋加粗大字号，不与线上标签/K线重叠）。双击斐波画线打开比例设置弹窗，可增删改、选预设、保存为默认；选中后 Delete 删除，拖动端点调整。</li>
+            <li data-page-node-id="h2sebvzD4WkmgaSdrbr6TQ"><b data-page-node-id="KTQuHRRDHyVdQ2QHQKkYCi">快捷键</b>：<b data-page-node-id="IKA3rsVLDeSppMfBgRqxBe">B</b> 市价买入 1 手、<b data-page-node-id="1woXYQkHhz4r2ZbCr3APUV">S</b> 市价卖出 1 手、<b data-page-node-id="duCtaThvDCf5bzoAKcGvbx">C</b> 全部平仓、<b data-page-node-id="6KJSycuNIlf05mVZnUhiW4">Z</b> 选中画线工具「线段」、<b data-page-node-id="h2sebXKeyFibTool01">X</b> 选中画线工具「回撤（斐波那契回撤）」、<b data-page-node-id="1EXnOGbry8fYetiUlOjsNa">=</b> 播放/暂停、<b data-page-node-id="IHAZeGHxYsBjHqaKiw3Hf8">空格</b> 下一根K线、<b data-page-node-id="1EXnOGbry8fYetiUlOjsNa">Ctrl</b>（单独按）删除选中画线，均固定生效（空格只前进不回退，无「上一根」；Ctrl 须单独按下→松开，组合键不触发）；工具栏「快捷键」按钮可自定义 播放、下一根、全屏 等按键，固定快捷键不可改绑。</li>
+            <li data-page-node-id="Vv7gwcjpsrxNjXOx7sH6Ke"><b data-page-node-id="eW6fo8KjqwAghsmJT22bke">图表操作</b>：滚轮＝横轴缩放，拖动空白＝平移，<b data-page-node-id="mevvYHSLXBJC4DoWNLWf7Y">右侧价格轴上下拖动＝纵轴缩放</b>（双击复位）。十字光标<b data-page-node-id="eQWEuzk1sB2tA62zuSNIwO">横向自动吸附</b>到K线中央竖轴（最小步进=一根K线宽度，不会落在K线间隙），纵向自由，始终生效无需设置；画线<b data-page-node-id="WHuGizRxz7IXqyR15U8f1i">锚点与十字光标同样横向吸附</b>到K线中央竖轴，箭头等落点精确对齐该竖轴，不落在两根K线之间；<b data-page-node-id="XF7F66OoayQbqEJ498fpJE">选中移动箭头时箭头中心直接绑定到光标</b>（横向取整锁定K线中央竖轴，光标也只能停留在K线中央竖轴上），箭头与十字光标逐帧同格、零滞后不错位。绘制线段/射线按住 <b data-page-node-id="4lw0SDC014JdwMFu1RJDBy">Shift</b> 可将线条锁定为水平（再次点击确认的瞬间预览也保持水平、不跳动）；对<b data-page-node-id="4lw0SDC014JdwMFu1RJDBy">已画好</b>的线段/趋势线/射线，选中后拖动任一端点并按住 <b data-page-node-id="4lw0SDC014JdwMFu1RJDBy">Shift</b>，被拖端价格自动对齐静止端、两端等高（纵向拖动不再改变高度，只有横向跟随光标）；拖动中按下 Shift 即时变水平、松开即时恢复自由，鼠标不动也立即响应。<b data-page-node-id="VtASxGiJLNEerzA5TTg9Fd">↑/↓ 箭头标注的尺寸随图表缩放等比变化</b>——放大K线时箭头同步放大、缩小K线时同步缩小，始终与所标注K线的宽度保持固定比例，缩放过程连续自然、无突变或变形。</li>
           </ol>
           <div class="help-foot" data-page-node-id="2KNBqil1i1A4faDAUSWGtn"><button class="btn" id="btnHelpClose" data-page-node-id="yYOpFpGFJaGxO3jDok53Hi">知道了</button></div>
         </div>
@@ -140,8 +144,12 @@
         <!-- 历史成交记录（持久化） -->
         <div class="panel active" data-panel="hist" data-page-node-id="1gOLdwmSQPXVIrx91tM2zh">
           <div class="hist-head" data-page-node-id="KmMgBBVXsGJP79jiwg3XEP">
-            <span class="sec-title" style="margin:0" data-page-node-id="xd6jFnqYzGIefyTTKqlvRb">历史成交记录</span>
-            <button class="mini-btn" id="btnClearHist" title="清空本数据集的全部历史记录" data-page-node-id="rTzlIOc4PgQ9l3syQVyNhk">清空</button>
+<span class="sec-title" style="margin:0" data-page-node-id="xd6jFnqYzGIefyTTKqlvRb">历史成交记录</span>
+<!-- 删除能力于 2026-09-17 由用户本人撤销禁删规则后开放：单条（右键菜单，直接执行）/ 一键删除（本按钮，先弹确认，自动跳过星标与备注记录），删除后可「撤销」恢复上一批 -->
+<span class="hist-acts" data-page-node-id="rTzlIOc4PgQ9l3syQVyNhk">
+<button class="mini-btn" id="btnUndoHist" hidden title="撤销上一次删除" data-page-node-id="uNd0HiStUnDoBtn0001">撤销</button>
+<button class="mini-btn danger" id="btnClearHist" title="一键删除当前标的的全部历史记录" data-page-node-id="cLr0HiStClearBtn01">一键删除</button>
+</span>
           </div>
           <div class="list" id="histList" data-page-node-id="mxKCSQMLr6oH5EQt2o1Ora"></div>
         </div>
@@ -162,10 +170,35 @@
   </main>
 </div>
 
-<!-- ============ 历史记录右键菜单（备注 / 删除） ============ -->
+<!-- ============ 历史记录右键菜单（备注 / 删除该记录，2026-09-17 起开放删除） ============ -->
 <div class="ctx-menu" id="histMenu" hidden data-page-node-id="7sFWys7NCibPzpMIBcyq5G">
-  <button class="cm-item" id="hmNote" data-act="note" data-page-node-id="bisn8FKYX4JeRCCI2PM9Tr">添加备注</button>
-  <button class="cm-item danger" id="hmDel" data-act="del" data-page-node-id="2VUbM50a0IzQV5Neeq59vU">删除该记录</button>
+<button class="cm-item" id="hmNote" data-act="note" data-page-node-id="bisn8FKYX4JeRCCI2PM9Tr">添加备注</button>
+<div class="cm-sep" data-page-node-id="hIsTMenuSep0001"></div>
+<button class="cm-item danger" id="hmDel" data-act="del" title="删除该记录" data-page-node-id="2VUbM50a0IzQV5Neeq59vU">删除该记录</button>
+</div>
+
+<!-- ============ 一键删除确认弹窗（2026-09-17：批量删除必须先确认；单笔删除不弹） ============ -->
+<div class="modal-overlay" id="histWipeModal" hidden data-page-node-id="hIsTWipeModal001">
+  <div class="modal modal-sm" data-page-node-id="hIsTWipeBody0001">
+    <div class="modal-head" data-page-node-id="hIsTWipeHead0001">
+      <b data-page-node-id="hIsTWipeTitle001">一键删除历史记录</b>
+      <button class="modal-x" id="btnWipeClose" title="关闭" data-page-node-id="hIsTWipeClose001">&#10005;</button>
+    </div>
+    <div class="modal-body" data-page-node-id="hIsTWipeMain0001">
+      <div class="hint wipe-scope" id="wipeScope" style="margin:0 0 8px" data-page-node-id="hIsTWipeScope001">将删除当前标的的历史记录。已加星标或已写备注的记录会自动跳过、原样保留。</div>
+      <div class="wipe-stat" data-page-node-id="hIsTWipeStat0001">
+        <div class="wipe-row" data-page-node-id="hIsTWipeRowDel01"><span data-page-node-id="hIsTWipeDelLbl1">将删除</span><b class="wipe-del" id="wipeDelN" data-page-node-id="hIsTWipeDelN0001">0 条</b></div>
+        <div class="wipe-row" data-page-node-id="hIsTWipeRowKep01"><span data-page-node-id="hIsTWipeKepLbl1">自动保留（星标 / 备注）</span><b class="wipe-keep" id="wipeKeepN" data-page-node-id="hIsTWipeKeepN01">0 条</b></div>
+      </div>
+      <div class="hint" id="wipeNone" hidden style="margin:8px 0 0" data-page-node-id="hIsTWipeNone0001">当前标的没有可删除的记录：剩余记录都已加星标或已写备注，已全部保留。</div>
+      <div class="hint" style="margin:8px 0 0" data-page-node-id="hIsTWipeWarn0001">删除会立即写入浏览器本地存储，本项目没有云端备份。删除后可在本次会话内点列表右上角「撤销」恢复。</div>
+    </div>
+    <div class="modal-foot" data-page-node-id="hIsTWipeFoot0001">
+      <span class="spacer" data-page-node-id="hIsTWipeSpacer01"></span>
+      <button class="btn" id="btnWipeCancel" data-page-node-id="hIsTWipeCancel01">取消</button>
+      <button class="btn danger" id="btnWipeConfirm" data-page-node-id="hIsTWipeOk000001">确认删除</button>
+    </div>
+  </div>
 </div>
 
 <!-- ============ 斐波那契比例设置弹窗 ============ -->
@@ -182,7 +215,7 @@
       <div class="fib-presets" data-page-node-id="GLXKoDLyGrvUAfFNvVW52U">
         <span data-page-node-id="5UsAY4hoAvuruU1AlTAN5Z">预设：</span>
         <button class="btn mini-btn" data-preset="fib" data-page-node-id="5PQ7ilveatroJJZXqqKTex">默认回撤</button>
-        <button class="btn mini-btn" data-preset="fibext" data-page-node-id="9qqVZF0wP5WwUlKTlI7lry">默认扩展</button>
+        <button class="btn mini-btn" data-preset="fibext" data-page-node-id="9qqVZF0wP5WwUlKTlI7lry">默认拓展</button>
         <button class="btn mini-btn" data-preset="abcd" data-page-node-id="6E9uTGdCWu1gABwujlBvna">纯 AB=CD</button>
       </div>
     </div>
@@ -205,7 +238,7 @@
       <button class="modal-x" id="btnKeyClose" title="关闭" data-page-node-id="9BCyKuq2M8eNzdLElkQWXD">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="HxYlSQWMiwtGmDfmtH0YJt">
-      <div class="hint" style="margin:0 0 8px" data-page-node-id="wKhcPtXShzql26DICYsUei">点击按键框，然后按下想绑定的键。Delete / Esc 为固定功能不可绑定。</div>
+      <div class="hint" style="margin:0 0 8px" data-page-node-id="wKhcPtXShzql26DICYsUei">点击按键框，然后按下想绑定的键。Delete / Esc 为固定功能，B / S / C / Z / X / = / 空格 为固定快捷键，均不可绑定。</div>
       <div id="keyRows" data-page-node-id="MXRQrO9DlNQupaRmd8WH4u"></div>
     </div>
     <div class="modal-foot" data-page-node-id="v6mPkBwLA3iRic74iaii7K">
@@ -216,6 +249,8 @@
   </div>
 </div>
 
+<!-- 默认数据的设置入口在顶栏「标的」控件旁的「设为默认」按钮（见 <header> 里的 #btnSetDefault）：
+     启动时不再弹窗询问，直接载入已指定的默认数据。 -->
 <div id="toast" class="toast" data-page-node-id="s078AlMvTvEbjtkZucNOW3"></div>
 
 <script src="js/data.js"></script>
@@ -224,7 +259,7 @@
 <script src="js/trading.js"></script>
 <script src="data/btcusdt.js"></script>
 <script src="data/xau.js"></script>
-<script src="data/es500.js"></script>
+<script src="data/sp500.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
