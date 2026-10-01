@@ -247,14 +247,13 @@
    *   到下一次跳空之前为止；该交易日的边界时间戳 = 当天第一根 K 线的时间。
    *
    * 为什么必须从数据里算，而不是写死某个钟点：
-   *   · SP500：日界跳空 110 分钟，落在 18:00 美东 —— 北京时间 06:00（夏令时）/ 07:00（冬令时）
    *   · XAU  ：日界跳空 65 / 75 分钟，落在北京时间 01:00 / 01:05
    *   · BTC  ：7×24 连续交易，**根本没有日跳空** → 自动退回自然日（本地 00:00）
    * 各标的时刻不同、还会随夏令时漂移，所以这里直接**从数据中找出那个「每天出现一次」的
    * 中断时刻**：真正的日界每天最多出现一次，而数据缺口可能复用同一时刻、但覆盖的日数很少。
    *
    * ⚠ 夏令时会把这个时刻**整体搬移 1 小时**，且只持续很短的一段窗口（XAU 实测：常年收在
-   *   01:00 / 01:05，但每年 3 月与 10 月末各有 1~2 周前移到 00:00 / 00:05；SP500 同理）。
+   *   01:00 / 01:05，但每年 3 月与 10 月末各有 1~2 周前移到 00:00 / 00:05）。
    *   若只做「精确命中时刻」的匹配，这些天就会被并进相邻交易日 —— 表现为「明明有跳空却不
    *   划分」「连续好多天都没有分割线」。因此边界判定改为**带容差的时刻匹配 + 体量匹配**。
    * ========================================================= */
@@ -262,6 +261,7 @@
     gapMul: 3,              // 候选跳空：相邻两根间隔 ≥ 基础周期 × 3（5 分钟数据 = 15 分钟）
     minDays: 3,             // 同一时刻至少要覆盖 3 个不同自然日，才认定为「每日跳空」
     coverRatio: 0.25,       // 或达到最高覆盖日数的 25%（容纳夏令时造成的双时间点，如 06:00 / 07:00）
+    dayCoverRatio: 0.4,     // 入选槽位覆盖的自然日并集 / 数据跨度天数 —— 低于此视为「伪日界」，退回自然日
     driftTolMs: 5400000,    // 日界时刻容差 90 分钟：吸收夏令时造成的整体搬移（1 小时）+ 少量抖动
     breakRatio: 0.5,        // 时刻匹配时，跳空至少要达到典型日界跳空的 50%（过滤边界附近的小数据洞）
     bigGapMul: 4,           // 「大跳空」= 典型日界跳空的 4 倍以上
@@ -292,7 +292,8 @@
     var o = {
       gapMul: opts.gapMul || SESSION.gapMul,
       minDays: opts.minDays == null ? SESSION.minDays : opts.minDays,
-      coverRatio: opts.coverRatio == null ? SESSION.coverRatio : opts.coverRatio
+      coverRatio: opts.coverRatio == null ? SESSION.coverRatio : opts.coverRatio,
+      dayCoverRatio: opts.dayCoverRatio == null ? SESSION.dayCoverRatio : opts.dayCoverRatio
     };
     var res = { mode: 'calendar', baseMs: 0, gapMs: 0, times: [], timesAll: [], slots: [], breaks: [], count: 0 };
     var n = rows ? rows.length : 0;
@@ -330,21 +331,46 @@
      * 样本很短时（只够几次跳空）按候选数的一半放宽，避免「上传几天 CSV 就认不出日界」。 */
     var need = Math.max(2, Math.min(o.minDays, Math.ceil(cand.length * 0.5)), best * o.coverRatio);
     var gapSizes = [], slotMs = [];
+    var dayUnion = {};
     for (var m = 0; m < order.length; m++) {
       var e = byKey[order[m]];
       if (Object.keys(e.days).length < need) continue;
       res.slots.push(order[m]);
       slotMs.push(order[m] * baseMs);       // 该主时刻「自当日 0 点起的毫秒数」
+      for (var dk in e.days) if (e.days[dk]) dayUnion[dk] = 1;
       for (var s = 0; s < e.sizes.length; s++) gapSizes.push(e.sizes[s]);
     }
     if (!res.slots.length) return res;
+    /* 3b) 伪日界拦截（2026-09-20 新增）：**真日界必须「几乎每个交易日都出现」**。
+     * 上面那句 `best * coverRatio` 是**相对最高覆盖槽**算的，遇到「整日缺口型」数据会失效：
+     *   设数据跨 2422 天，中途约 400 天整日缺数据，缺口都从 00:00 起算 —— 301 个自然日
+     *   「碰巧」落在同一时刻，于是 `best` 本身就是这个偶然槽，门槛跟着被拉到它身上，一路入选。
+     *   后果：整段数据只划出 303 个「交易日」（正确应约 2000+ 个），日线聚合、日期分割线
+     *   全部变成「两段缺口之间的一大块」，体验上等于没有分日。
+     * 判据 = 入选槽位覆盖的**自然日并集** ÷ 数据跨度天数：
+     *   · XAU 01:00 + 01:05 合并 ≈ 65%（交易日 / 总天数，周末无数据）；
+     *   · 同一标的遇到夏令时，日界会拆成两个钟点（如 01:00 / 00:00）各覆盖一半，
+     *     **必须先并集再比**，否则单槽可能只有 30% 出头而被误杀；
+     *   · 上面那种 301 天 ≈ 12% → 明确判为「零散的数据缺口」，退回自然日。
+     * 阈值取 0.4：容得下数据首尾不完整、偶发缺跳空日、中途长停牌。 */
+    /* 跨度天数按**自然日边界**相减（不是首末时间戳相减）：数据从 06:00 开始、
+     * 23:55 结束的话，后者会把首尾各多算半天 → round 后多出 1 天，
+     * 在阈值临界处造成抖动。 */
+    var spanDays = Math.max(1,
+      Math.round((midnight(rows[n - 1].t) - midnight(rows[0].t)) / 86400000) + 1);
+    /* 覆盖率一并回传：调阈值 / 排查「某套数据为什么退回自然日」时不用再重算一遍 */
+    res.dayCover = Object.keys(dayUnion).length / spanDays;
+    if (res.dayCover < o.dayCoverRatio) {
+      res.slots = [];
+      return res;
+    }
 
     /* 4) 交易日边界 = 所有「日界型」跳空，两条判据**取并集**：
      *    (a) 时刻匹配（带容差）+ 体量下限：跳空后那一刻落在某个主时刻 ±driftTolMs 内，
      *        **并且** 跳空本身 ≥ 典型日界跳空的一半。
      *        主时刻是「每天出现一次」的那个钟点，但夏令时会让它整体搬移 1 小时 ——
      *        XAU 常年收在 01:00 / 01:05，而每年 3 月与 10 月末的窗口里会前移到 00:00 / 00:05；
-     *        SP500 同理（06:00 ↔ 07:00）。带容差才能把这些天也划开；
+     *        带容差才能把这些天也划开；
      *        带体量下限则避免把「边界时刻附近的小数据洞」也误当成日界（否则会切出几十分钟
      *        的畸形交易日）。
      *    (b) 体量匹配：跳空本身 ≥ max(bigGapMs, 典型日界跳空 × bigGapMul) ——

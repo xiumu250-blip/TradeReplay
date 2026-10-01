@@ -2,19 +2,24 @@
 /*
  * 把 D:\工具\K线数据 下的原始 CSV 转换为程序内置数据集 data/*.js
  * 用法: node tools/build_builtin_data.js            全部重建
- *       node tools/build_builtin_data.js SP500      只重建指定 id（避免重写未变动的大文件）
+ *       node tools/build_builtin_data.js XAU        只重建指定 id（避免重写未变动的大文件）
  *
  * 各 CSV 格式:
  *  - BTCUSDT_2020-2026.csv : 逗号分隔, "YYYY-MM-DD HH:MM:SS"
- *  - XAU_2020-2026.csv     : 分号分隔(带BOM), "YYYY.MM.DD HH:MM" (MT4/MT5格式)
- *  - SP500_2020_2026.csv   : 逗号分隔(带BOM), 表头含 ts 列
- *        ts(=UTC epoch 秒), datetime_utc, datetime_utc_plus_8, o,h,l,c, ao,ah,al,ac, v, source_year
- *        只取 ts + o/h/l/c/v 六列（ao/ah/al/ac 是另一路同标的序列，本项目不使用）。
- *        时间保留 **真实 UTC 时间戳**，因此浏览器（+8）呈现的就是 CSV 里的
- *        datetime_utc_plus_8 列 —— 北京时间的墙上时钟。
+ *  - XAU_2020-2026.csv     : 逗号分隔(带BOM), 首列是 **epoch 秒**（2026-09-23 换源后）；
+ *                            表头 ts,datetime_utc,datetime_utc_plus_8,o,h,l,c,ao,ah,al,ac,v,source_year
+ *                            （v 在第 12 列；ao/ah/al/ac 是另一路 ASK 序列，本项目不使用）
+ *  - NQ100_2020_2026.csv   : 逗号分隔(带BOM), 首列是 **epoch 秒**；
+ *                            表头 ts,o,h,l,c,ao,ah,al,ac,v,source_year（v 在第 10 列）
  *
  * 时间按墙上时钟(本地时区)解析——图表显示的时间与源文件一致。
- * （SP500 例外：保留真实 UTC 时间戳，见上。）
+ * epoch 分支保留的是 **真实 UTC 时间戳**，因此浏览器（+8）呈现出来的就是 CSV 里的
+ * datetime_utc_plus_8 列 —— 北京时间的墙上时钟。
+ *
+ * 2026-09-20：SP500 与 ETH 已按用户要求彻底移除，本工具里对应的条目也一并删除。
+ * 2026-09-23：XAU 源 CSV 换成了新导出的 epoch 列式文件（与 NQ100 同一套导出格式，
+ *   时间列由 "YYYY.MM.DD HH:MM" 字符串变成 epoch 秒 + 自带 UTC/UTC+8 两列日期），
+ *   旧的 MT4/MT5 分号格式解析（RE_MT）已无文件可用，随之删除。
  */
 'use strict';
 const fs = require('fs');
@@ -24,7 +29,6 @@ const ROOT = path.join(__dirname, '..');
 const SRC_DIR = 'D:/工具/K线数据';
 
 const RE_BTC = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/;
-const RE_MT  = /^(\d{4})\.(\d{2})\.(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 /* 各日期格式统一返回 [y,mo,d,h,mi,s] */
 function toParts(re, m) {
@@ -39,18 +43,21 @@ const JOBS = [
     delim: ',', re: RE_BTC,
   },
   {
+    /* 2026-09-23 换源：新导出的 XAU CSV 与 NQ100 同一套列式格式（epoch 秒 + Bid OHLC +
+     * ASK 的 ao/ah/al/ac + 手数成交量）。按列下标取值：t=0、o/h/l/c = 3/4/5/6、v = 11。 */
     csv: path.join(SRC_DIR, 'XAU_2020-2026.csv'),
     out: path.join(ROOT, 'data', 'xau.js'),
     id: 'XAU', label: 'XAU · 黄金 5分 2020-2026',
-    delim: ';', re: RE_MT, bom: true,
+    delim: ',', bom: true,
+    epoch: true, cols: { t: 0, o: 3, h: 4, l: 5, c: 6, v: 11 },
   },
   {
-    /* SP500：按列下标取值（表头里 ao/ah/al/ac 是另一路序列，跳过） */
-    csv: path.join(SRC_DIR, 'SP500_2020_2026.csv'),
-    out: path.join(ROOT, 'data', 'sp500.js'),
-    id: 'SP500', label: 'SP500 · 标普500 5分 2020-2026',
-    delim: ',', bom: true, epoch: true,
-    cols: { t: 0, o: 3, h: 4, l: 5, c: 6, v: 10 },
+    /* 2026-09-21 新增。epoch 分支：时间列是 true epoch（秒），图表按本地时区显示。 */
+    csv: path.join(SRC_DIR, 'NQ100_2020_2026.csv'),
+    out: path.join(ROOT, 'data', 'nq100.js'),
+    id: 'NQ100', label: 'NQ100 · 纳指100 5分 2020-2026',
+    delim: ',', bom: true,
+    epoch: true, cols: { t: 0, o: 1, h: 2, l: 3, c: 4, v: 9 },
   },
 ];
 

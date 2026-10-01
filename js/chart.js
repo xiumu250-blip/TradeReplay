@@ -79,11 +79,18 @@
     this.w = 0; this.h = 0; this.dpr = 1;
     this._minP = 0; this._maxP = 1;
     this.priceZoom = 1;          // 纵轴缩放系数：>1 拉近距离（显示为更小的价格区间）
-    /* ---- 回放可视范围限制（2026-09-18 需求；2026-09-19 修正锚点）----
-     * 仅允许查看「回放起点所在当天 + 前一整天」之后的 K 线，禁止翻阅更早的历史。
-     * viewLimitMode 决定「前一整天」的算法：
-     *   'prevDay'    —— 最早可看 = 锚点当天 00:00 再往前一整天（即前一天 00:00），字面语义
-     *   'rolling24h' —— 最早可看 = 锚点时刻往前滚动 24 小时
+    this.pricePan = 0;           // 纵轴平移量（价格单位）：正数 = 可视区间整体上移、画面内容下移
+    this.priceFixed = true;      // 纵轴「固定」状态：true = 区间完全由可见 K 线自动决定（2026-09-21）
+    /* 解除「纵轴固定」那一刻冻结下来的价格区间 [lo, hi]（2026-09-21 需求）。
+     * 纵轴自由时用它当基准，使**竖直方向比例恒定**：左右平移换掉一批可见 K 线，
+     * 竖向刻度也原样不动，只受 priceZoom（价格轴拖动缩放）与 pricePan（上下拖动平移）影响。
+     * null = 尚未冻结（固定态，或刚换了数据）。 */
+    this.priceFrozen = null;
+    /* ---- 回放可视范围限制（2026-09-18 需求；2026-09-19 修正锚点；2026-09-21 放宽为「多延伸一天」）----
+     * 仅允许查看「回放起点所在交易日 + 前两个交易日」之后的 K 线，禁止翻阅更早的历史。
+     * viewLimitMode 决定「往前多少」的算法：
+     *   'prevDay'    —— 最早可看 = 锚点当天 00:00 再往前两天（字面语义，默认）
+     *   'rolling24h' —— 最早可看 = 锚点时刻往前滚动 48 小时
      * 默认 'prevDay'。
      *
      * limitAnchor = 锚点在数据里的索引（回放起点，由 app 写入）。为空则退回「当前回放点」。
@@ -94,9 +101,6 @@
     this.viewLimitMode = 'prevDay';
     this.limitAnchor = null;     // 可查看下限的锚点索引（null → 用 maxIndex，旧语义）
     this.leftLimited = false;    // 最近一次边界约束是否「因想看的更早而被拦下」（状态标志，到边界静默停住、不弹提示）
-    /* 顶到左边界时，在画布左侧保留的空白宽度（像素）——最早那根 K 线不贴住屏幕左边缘（2026-09-18 需求）。
-     * 留白区内不绘制任何行情内容（K 线 / EMA / 日期分割 / 时间网格）。 */
-    this.leftPadPx = 48;
   }
 
   KLineChart.prototype = {
@@ -120,6 +124,7 @@
       this.priceDigits = mp >= 1000 ? 2 : mp >= 10 ? 2 : mp >= 1 ? 4 : 6;
       this.cw = 9;
       this.offset = 0;
+      this.priceFrozen = null;   // 数据换了，旧的冻结区间作废（自由态下会按新数据重新冻一次）
       this._computeEMA(20);
       this.clampOffset();     // 新数据也可能是「只截取了一段」的来源，统一过一遍范围约束
     },
@@ -190,21 +195,56 @@
       var padv = (hi - lo) * 0.08;
       return [lo - padv, hi + padv];
     },
-    /* 实际渲染区间 = 自动区间 / 纵轴缩放系数（围绕自动区间中心） */
+    /* 纵轴「基准区间」——决定竖直方向的比例尺：
+     *   固定态（priceFixed=true，默认）—— 完全由当前**可见** K 线自动决定（autoRange），
+     *     左右平移换一批 K 线，竖向刻度就跟着重新适配（原有行为不变）；
+     *   自由态（priceFixed=false，拖过价格轴之后）—— 用**解除固定那一刻冻结下来的区间**
+     *     当基准，竖向比例尺由此恒定：左右怎么平移、可见 K 线换成哪一批，都不再改变它
+     *     （2026-09-21 需求「竖直方向比例保持固定」）。
+     * 冻结值缺失时（例如外部直接改 priceFixed）按当前自动区间补冻一次，保证不跳变。 */
+    priceBase: function () {
+      if (this.priceFixed) return this.autoRange();
+      if (!this.priceFrozen) this.priceFrozen = this.autoRange();
+      return this.priceFrozen;
+    },
+    /* 实际渲染区间 = 基准区间中心 + 纵轴平移，再按纵轴缩放系数围绕中心收窄 */
     priceRange: function () {
-      var r = this.autoRange();
-      if (!this.priceZoom || Math.abs(this.priceZoom - 1) < 1e-6) return r;
-      var c = (r[0] + r[1]) / 2;
-      var half = (r[1] - r[0]) / 2 / this.priceZoom;
+      var r = this.priceBase();
+      var z = this.priceZoom || 1, pan = this.pricePan || 0;
+      if (Math.abs(z - 1) < 1e-6 && Math.abs(pan) < 1e-9) return [r[0], r[1]];
+      var c = (r[0] + r[1]) / 2 + pan;
+      var half = (r[1] - r[0]) / 2 / z;
       return [c - half, c + half];
     },
 
-    /* ---------------- 纵轴缩放 ---------------- */
-    /** 拖动价格轴：dy 为像素位移（向上拖为负 → 拉近/放大） */
+    /* ---------------- 纵轴缩放 / 平移 ---------------- */
+    /** 拖动价格轴：dy 为像素位移（向上拖为负 → 拉近/放大）。
+     *  一旦拖过价格轴就**自动解除「纵轴固定」**（2026-09-21 需求）：纵轴不再只由可见
+     *  K 线自动决定，此后上下拖动图表即可平移价格区间（见 panPriceBy）。
+     *  解除的同时把当前区间**冻结**为基准（priceFrozen）—— 这一步保证「拉伸/压缩」
+     *  的效果在左右平移过程中原样保持，不会被沿途的自动区间重算冲掉；
+     *  冻结取的是解除前的自动区间，所以松手瞬间画面不会跳。 */
     zoomPriceBy: function (dy) {
+      if (this.priceFixed) {
+        this.priceFrozen = this.autoRange();
+        this.priceFixed = false;
+      }
       this.priceZoom = clamp(this.priceZoom * Math.pow(1.006, -dy), 0.25, 12);
     },
-    resetPriceZoom: function () { this.priceZoom = 1; },
+    /** 上下拖动图表：dy 为像素位移（向下拖为正）。
+     *  与横向平移同一套「抓住图往哪拖、内容就往哪走」的手感：向下拖 = 画面内容下移
+     *  = 可视价格区间整体抬高（区间中心上移），因此 pricePan 加上位移折算的价格量。
+     *  位移折算：像素 → 价格，按「当前可视区间高度 ÷ 绘图区高度」1:1 换算。 */
+    panPriceBy: function (dy) {
+      var pp = this.pricePane;
+      if (!pp.h) return;
+      var r = this.priceRange();
+      this.pricePan += dy * (r[1] - r[0]) / pp.h;
+    },
+    /** 纵轴复位：缩放与平移一起清零，丢弃冻结区间，并重新「固定」（区间交回自动计算） */
+    resetPriceZoom: function () {
+      this.priceZoom = 1; this.pricePan = 0; this.priceFixed = true; this.priceFrozen = null;
+    },
     /** 是否命中右侧价格轴区域 */
     hitAxisY: function (x) {
       var pl = this.plot;
@@ -214,10 +254,11 @@
     /* ---------------- 视图操作 ---------------- */
 
     /* 可查看的最早 K 线索引（回放范围限制）：
-     * 以「回放起点」（limitAnchor）为锚，往前最多一天。
+     * 以「回放起点」（limitAnchor）为锚，往前最多**两天**（2026-09-21 由「一天」放宽）。
      * 返回 0 表示数据本身就还没到边界（不设限）。
      * 2026-09-19 起「一天」= **一个交易日**（跳空分日）：最早可看 = 锚点所在交易日的
-     *   前一个交易日的起点（跳空时刻），而非「前一天 00:00」。 */
+     *   前一个交易日的起点（跳空时刻），而非「前一天 00:00」；
+     *   现在是「前两个交易日」的起点。 */
     limitIndex: function () {
       if (!this.viewLimit) return 0;
       var ai = this.limitAnchor;
@@ -226,15 +267,15 @@
       var cur = this.data[ai];
       if (!cur) return 0;
       if (this.viewLimitMode === 'rolling24h') {
-        return this.indexOfTime(cur.t - 86400000);              // 滚动 24 小时
+        return this.indexOfTime(cur.t - 2 * 86400000);          // 滚动 48 小时
       }
       if (cur.d != null) {
-        /* 跳空分日：锚点交易日 = cur.d，「回放当天 + 前一整天」= 它 + 前一个交易日 */
-        var pd = cur.d - 1;
+        /* 跳空分日：锚点交易日 = cur.d，「回放当天 + 前两个交易日」= 它 + 前两个交易日 */
+        var pd = cur.d - 2;
         return pd <= 0 ? 0 : this.indexAtDay(pd);
       }
       var d = new Date(cur.t);
-      return this.indexOfTime(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - 86400000);
+      return this.indexOfTime(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - 2 * 86400000);
     },
     /* 第一条时间 >= t 的 K 线索引（数据按时间升序，二分） */
     indexOfTime: function (t) {
@@ -261,12 +302,16 @@
     /* 可查看范围的下限索引（无限制时为 0） */
     viewLimitIndex: function () { return this.limitIndex(); },
 
-    /* 左边界「墙」对应的最小 offset（含左侧留白宽度）；无限制时返回 null。
-     * 只用于「拦住继续向左拖/缩」，绝不用于把视口往右推（见 clampOffset）。 */
-    limitWall: function () {
+    /* 用户能把「最早可看的那根 K 线」向右拖到的最远位置所对应的 offset 下限（无限制时返回 null）
+     * —— 2026-09-21 需求：最左侧 K 线的位置不再固定，可一路拖到绘图区**正中**。
+     * 再往右只会留下大片空白（那根 K 线右边再无行情内容），所以仍以下限止住。
+     * 注意放宽的只是「视口能停在哪」（offset 下限），**不是**可看范围本身：
+     * 更早的行情依旧一根都不画 —— 绘制起点由 firstVisibleIndex / leftCutX 保证（防偷看的红线不变）。 */
+    limitCenterFloor: function () {
       var lim = this.limitIndex();
       if (lim <= 0) return null;
-      return lim - this.leftPadPx / this.cw;
+      var pl = this.plot;
+      return lim - (pl.w / 2 - this.cw / 2) / this.cw;
     },
 
     /* 当前视口内最早「可绘制」的 K 线索引（2026-09-18）：
@@ -287,27 +332,29 @@
     },
 
     /* 统一的范围约束（所有平移 / 缩放 / 跟随 / 定位的唯一出口）
-     * hard = true  ：用户主动操作（拖动平移、滚轮缩放）——左边缘不得越过「墙」；
-     * hard = false ：跟随 / 回放定位——只保证不越过数据两端，允许视口停在墙左侧
+     * hard = true  ：用户主动操作（拖动平移、滚轮缩放）——不得越过 offset 下限（limitCenterFloor）；
+     * hard = false ：跟随 / 回放定位——只保证不越过数据两端，允许视口停在更靠右的位置
      *                （左侧自然留白，画布由 firstVisibleIndex / leftCutX 保证不画出
      *                被限制的更早 K 线），**绝不把视口往右推**。
      * 2026-09-19 修正：原先一律用 minOff = lim - 留白 硬推视口，跟随锚点（最新 K 线固定在
-     *   82% 处）会被边界顶掉；当可看跨度（前一整天 + 当天）小于一屏时（高周期、缩小后），
-     *   前沿会被压到画布最左侧，右侧整片空白 —— 看起来就是「已播放的 K 线被清除」。
-     *   现在限制只拦「继续向左拖/缩」，不再参与跟随定位。
-     * before：本次用户操作前的 offset（hard 模式下，「本来就在墙左侧」时不强行拉回）。 */
+     *   82% 处）会被边界顶掉；当可看跨度小于一屏时（高周期、缩小后），前沿会被压到画布
+     *   最左侧，右侧整片空白 —— 看起来就是「已播放的 K 线被清除」。现在限制只拦「继续
+     *   向左拖/缩」，不再参与跟随定位。
+     * 2026-09-21 修正：下限从「最早那根停在左缘 48px」放宽到「停在绘图区正中」——
+     *   用户可以把最左侧那根 K 线拖到图表中间（见 limitCenterFloor）。
+     * before：本次用户操作前的 offset（hard 模式下，「本来就在下限左侧」时不强行拉回）。 */
     clampOffset: function (hard, before) {
       var vc = this.visibleCount();
       var maxOff = Math.max(0, this.maxIndex - 1);
       var want = this.offset;
       var minOff = -vc * 0.7;                  // 数据开头允许左侧留白
-      var wall = this.limitWall();
-      if (wall != null) {
-        var b = hard ? Math.min(wall, before == null ? want : before) : Math.min(wall, want);
+      var floor = this.limitCenterFloor();
+      if (floor != null) {
+        var b = hard ? Math.min(floor, before == null ? want : before) : Math.min(floor, want);
         if (b > minOff) minOff = b;
       }
       this.offset = clamp(want, minOff, maxOff + 1);
-      this.leftLimited = wall != null && this.offset <= wall + 1e-9;   // 视口已顶到（或越过）边界
+      this.leftLimited = floor != null && this.offset <= floor + 1e-9;   // 视口已顶到（或越过）下限
     },
     panBy: function (dx) {
       var before = this.offset;

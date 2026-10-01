@@ -212,6 +212,12 @@
       o.filledIdx = idx;
       o.filledTime = this.currentBar ? this.currentBar.t : null;
 
+      // 周期无关的成交桶基础K区间 [bs, be)：切周期后用它按成交价在当前周期里二次定位，
+      // 避免整数往返只落回桶首那一根（见 app.js refineEngineIdx / remapEngineIndices）。
+      var bk = this.currentBar;
+      var bs = (bk && bk._s != null) ? bk._s : null;
+      var be = (bk && bk._e != null) ? bk._e : null;
+
       var fee = this.feeOf(o.qty);
       var pos = {
         id: this.seq++,
@@ -221,6 +227,7 @@
         entry: price,
         entryIdx: idx,
         entryTime: o.filledTime,
+        entryBs: bs, entryBe: be,          // 开仓桶基础K区间（周期无关）
         sl: o.sl, tp: o.tp,
         fee: fee
       };
@@ -228,7 +235,8 @@
       this.fills.push({
         id: this.seq++, orderId: o.id, positionId: pos.id,
         idx: idx, time: o.filledTime, side: o.side, qty: o.qty,
-        price: price, type: o.type, action: 'open', fee: fee, reason: reason
+        price: price, type: o.type, action: 'open', fee: fee, reason: reason,
+        bs: bs, be: be                      // 开仓桶基础K区间（周期无关）
       });
       this.realized -= fee;
       this._pushEquity(idx);
@@ -240,11 +248,17 @@
       var fee = this.feeOf(pos.qty);
       var pnl = gross - fee;
       this.realized += pnl;
+      // 平仓桶基础K区间（周期无关）；开仓桶区间沿用持仓里记录的那一份。
+      var bk = this.currentBar;
+      var bs = (bk && bk._s != null) ? bk._s : null;
+      var be = (bk && bk._e != null) ? bk._e : null;
       this.trades.push({
         id: this.seq++, positionId: pos.id,
         side: pos.side, qty: pos.qty,
         entry: pos.entry, exit: price,
         entryIdx: pos.entryIdx, exitIdx: idx,
+        entryBs: pos.entryBs, entryBe: pos.entryBe,   // 开仓桶基础K区间
+        exitBs: bs, exitBe: be,                        // 平仓桶基础K区间
         entryTime: pos.entryTime, exitTime: this.currentBar ? this.currentBar.t : null,
         gross: gross, fee: pos.fee + fee, pnl: pnl, reason: reason,
         bars: idx - pos.entryIdx
@@ -253,7 +267,8 @@
         id: this.seq++, orderId: pos.orderId, positionId: pos.id,
         idx: idx, time: this.currentBar ? this.currentBar.t : null,
         side: pos.side === 'buy' ? 'sell' : 'buy', qty: pos.qty,
-        price: price, type: 'close', action: 'close', fee: fee, reason: reason
+        price: price, type: 'close', action: 'close', fee: fee, reason: reason,
+        bs: bs, be: be
       });
       var k = this.positions.indexOf(pos);
       if (k >= 0) this.positions.splice(k, 1);

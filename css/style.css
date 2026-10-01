@@ -93,6 +93,28 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .brand-text .t1{font-size:12px;font-weight:600;line-height:1.2;color:var(--text);letter-spacing:.01em;white-space:nowrap;}
 .brand-text .t2{font-size:10px;color:var(--text-mute);line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap;}
 .actions{display:flex;gap:5px;align-items:center;}
+/* 座右铭（2026-09-22 立于顶栏右侧 → 2026-09-24 六次调整搬到回放条最左端，
+   即 ▶ 自动播放按钮腾出的空位；文案先追加「冷静，纪律，耐心，执着！」，
+   2026-09-25 再追加「不要欺骗自己！」，现共 36 字）。
+   字体（行楷栈，缺字体退楷体 / 衬线）与颜色（白色）沿用不变；
+   字号与字距按「整段必须在一行内完整显示」重新收紧 ——
+   全角字每字占 (1 + letter-spacing) em ≈ 1.03em ⇒ 整段宽 ≈ 37 × 字号；
+   回放条左侧可用宽 ≈ 视口宽 − 487px（右簇「随机起点 / 起始日期」≈ 254px + 两侧留白），
+   据此分两档定字号：
+     窄窗（< 1200px）1.15vw —— 900 / 1024 两档给出约 10.4 / 11.8px，
+       各留 30 / 96px 余量，不挤压右侧控件；
+     宽屏（≥ 1200px）可用宽富余，放回 1.45vw / 上限 20px —— 1360 档约 19.4px、
+       1380px 以上回到原来的 20px 观感（1200px 处仍有 68px 余量）。
+   末尾保留 nowrap + ellipsis 作为极限窄窗（< 880px）的兜底，正常窗口下不会触发。 */
+.motto{
+  flex:0 1 auto;min-width:0;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-family:"STXingkai","华文行楷","KaiTi","楷体","STKaiti",serif;
+  font-size:clamp(10px,1.15vw,18px);line-height:1;letter-spacing:.03em;
+  text-shadow:0 1px 3px rgba(0,0,0,.55);user-select:none;cursor:default;
+}
+@media (min-width:1200px){
+  .motto{font-size:clamp(16px,1.45vw,20px);}
+}
 .btn{
   border:1px solid var(--line);background:var(--panel-2);color:var(--text);
   padding:0 9px;height:24px;border-radius:var(--radius-sm);display:inline-flex;align-items:center;
@@ -169,15 +191,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   align-items:center;justify-content:center;font-size:14px;font-weight:600;pointer-events:none;
 }
 .drop-hint.on{display:flex;}
-.help-card{
-  position:absolute;right:14px;top:42px;width:440px;max-height:calc(100% - 56px);overflow:auto;
-  background:var(--panel-hi);border:1px solid var(--line-strong);border-radius:var(--radius);padding:12px 14px;
-  box-shadow:0 10px 30px rgba(0,0,0,.55);z-index:20;font-size:11.5px;line-height:1.7;color:var(--text-dim);
-}
-.help-card h4{margin:0 0 6px;font-size:12px;color:var(--text);}
-.help-card ol{margin:0;padding-left:18px;}
-.help-card b{color:var(--text);}
-.help-foot{margin-top:10px;text-align:right;}
+/* 帮助面板（.help-card / .help-foot）已于 2026-09-30 整体删除：
+   顶栏「帮助」按钮 2026-09-22 移除后面板即打不开（死 UI），现把 DOM / 绑定 / 样式一并清掉。 */
 .tag-amber{color:var(--warn);font-weight:600;}
 .tag-red{color:var(--sl);font-weight:600;}
 .tag-purple{color:var(--tp);font-weight:600;}
@@ -199,13 +214,37 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .cm-item.sell{color:var(--down);}
 .cm-item.danger{color:var(--sl);}
 .cm-sep{height:1px;background:var(--line);margin:3px 2px;}
+/* 右键菜单里的「归类到收藏夹 ▸」：箭头随展开状态旋转 90° */
+.cm-caret{float:right;color:var(--text-mute);font-size:9px;transition:transform .12s;}
+#hmFav.open .cm-caret{transform:rotate(90deg);}
+/* 收藏夹勾选面板（就地展开，不另开二级浮层）：数量多时内部滚动，不撑破菜单 */
+.cm-favs{
+  max-height:190px;overflow-y:auto;margin:1px 0 0;padding:2px 0;
+  border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);
+}
+.cm-favs::-webkit-scrollbar{width:6px;}
+.cm-favs::-webkit-scrollbar-thumb{background:#2a3040;border-radius:3px;}
+.cm-fav{
+  display:flex;align-items:center;gap:6px;width:100%;text-align:left;
+  border:0;background:transparent;color:var(--text-dim);
+  padding:4px 8px;border-radius:var(--radius-sm);font-size:11px;white-space:nowrap;
+}
+.cm-fav:hover{background:var(--panel-3);color:var(--text);}
+.cm-fav .cm-chk{flex:0 0 auto;width:11px;color:var(--accent);font-size:11px;}
+.cm-fav .cm-fname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.cm-fav.on{color:var(--text);}
+.cm-fav-n{flex:0 0 auto;color:var(--text-mute);font-size:10px;font-variant-numeric:tabular-nums;}
+.cm-fav-new{color:var(--accent);}
+/* .cm-empty（「还没有收藏夹」提示）已于 2026-09-20 随「收藏夹界面不放文字说明」一并移除 */
 
 /* ---- 回放控制条（图表上方） ---- */
 .replay-bar{
   height:var(--replaybar-h);flex:0 0 var(--replaybar-h);border-bottom:1px solid var(--line);background:var(--bg-2);
   display:flex;align-items:center;gap:6px;padding:0 10px;
 }
-.replay-bar .divider.v{width:1px;height:18px;background:var(--line);margin:0 2px;}
+/* 分隔条同时担任「把右侧一簇（随机起点 / 起始日期）推到最右」的角色 ——
+   2026-09-24 五次调整前这活是 .rp-info 的 margin-left:auto 干的，那个时间信息项已删。 */
+.replay-bar .divider.v{width:1px;height:18px;background:var(--line);margin:0 2px;margin-left:auto;}
 .rp{
   min-width:28px;height:24px;border:1px solid var(--line);background:var(--panel-2);border-radius:var(--radius-sm);
   color:var(--text-dim);display:flex;align-items:center;justify-content:center;font-size:10.5px;
@@ -213,33 +252,42 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 }
 .rp:hover{background:var(--panel-3);color:var(--text);border-color:var(--line-strong);}
 .rp:active{transform:translateY(.5px);}
-.rp.primary{
-  min-width:32px;background:linear-gradient(180deg,#5a97ff,#3d7ceb);border-color:#3d7ceb;color:#fff;font-size:12px;
-  box-shadow:0 1px 2px rgba(61,124,235,.4);
-}
-.rp.primary:hover{background:linear-gradient(180deg,#6ea8ff,#4f8cff);color:#fff;}
 .rp.wide{padding:0 8px;font-size:10.5px;}
-.speeds{display:flex;border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;flex-shrink:0;}
-.speeds button{border:0;background:var(--panel-2);padding:0 7px;height:24px;color:var(--text-dim);border-right:1px solid var(--line);font-size:10.5px;}
-.speeds button:last-child{border-right:0;}
-.speeds button.active{background:var(--accent);color:#fff;font-weight:600;}
-#progress{flex:1;min-width:60px;height:4px;accent-color:var(--accent);}
-.rp-info{
-  font-size:10.5px;color:var(--text-dim);font-variant-numeric:tabular-nums;
-  min-width:140px;text-align:right;flex-shrink:0;
-}
-.status{
-  font-size:10px;padding:2px 7px;border-radius:var(--radius-sm);background:var(--panel-2);color:var(--text-dim);
-  min-width:48px;text-align:center;border:1px solid var(--line);flex-shrink:0;letter-spacing:.02em;
-}
-.status.play{background:var(--down-soft);color:var(--down);border-color:rgba(38,194,129,.4);}
-.status.end{background:rgba(240,160,32,.14);color:var(--warn);border-color:rgba(240,160,32,.4);}
-.mini input[type="date"]{width:120px;height:22px;font-size:10.5px;color-scheme:dark;}
+/* 2026-09-24 六次调整：自动播放功能整体删除 —— ▶ 按钮（.rp.primary 两条规则）、
+   播放中的 .playing 光晕、10x 倍速全部移除，回放条上再没有任何「播放」类控件；
+   可点的按钮只剩右侧「🎲 随机起点」。五次调整删掉的是 ⏮ 回到起点 / ⏭ 下一根 /
+   .speeds 四个倍速档 / .rp-info 时间信息 / .status 播放状态文本。
+   右侧一簇「随机起点 / 起始日期」仍靠分隔条的 margin-left:auto 推到最右（见上），
+   回放条保持单行。 */
+/* ---- 起始日期：原生日期框 + 随日历浮出的「两日 / 全部」选项（2026-09-24 四次调整） ----
+   日期选择仍是浏览器原生控件（弹层自带「年 → 月 → 日」逐层逐级切换，不可扩展）；
+   两个选项改成紧贴日期框上方的浮条（原因见下）—— 点开日期控件（聚焦 = 系统日历弹出）时出现、
+   选完日期或失焦（日历关闭）时消失，相当于挂在日历弹层上，平时不占工具栏宽度。 */
+.date-box{position:relative;display:flex;align-items:center;gap:4px;flex-shrink:0;}
+.mini input[type="date"]{width:118px;height:22px;font-size:10.5px;color-scheme:dark;}
 /* 日历按钮图标：在 color-scheme:dark 下浏览器自动渲染为白色；
    强制 opacity:1 确保任何状态下都可见（含首次选择日期后） */
 .mini input[type="date"]::-webkit-calendar-picker-indicator{
   opacity:1;cursor:pointer;margin-left:2px;
 }
+/* 日期跳转的「可看范围」两档：两日 / 全部 —— 只作用于「下一次」日期跳转。
+   绝对定位：不参与工具栏排布，收起后工具栏仍是原来的单行。
+   ★ 放在日期框**上方**：系统日历弹层是浏览器原生顶层控件、会盖住日期框下方整块区域
+     （2026-09-24 真机实测：弹层上沿距日期框下沿仅 ~2px，浮条放下面就完全看不见），
+     而弹层只会向下展开，放上方才能保证与日历同时可见、点击也拿得到。 */
+.cal-scope{
+  display:none;position:absolute;right:0;bottom:calc(100% + 3px);z-index:60;
+  gap:2px;padding:3px 4px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);
+  background:var(--panel-2);box-shadow:0 8px 18px rgba(0,0,0,.5);
+}
+.cal-scope.show{display:flex;}
+.scope-opt{
+  height:20px;min-width:38px;border:1px solid var(--line);border-radius:var(--radius-sm);
+  background:var(--panel-2);color:var(--text-dim);font-size:10.5px;padding:0 6px;
+  transition:background .12s,color .12s,border-color .12s;
+}
+.scope-opt:hover{color:var(--text);border-color:var(--line-strong);}
+.scope-opt.active{background:var(--accent-soft);color:var(--accent-2);border-color:rgba(79,140,255,.4);font-weight:600;}
 
 /* ================= 右侧面板（固定窄栏，折叠功能已移除） ================= */
 .side{
@@ -283,19 +331,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .quick{display:flex;gap:4px;flex-wrap:wrap;}
 .quick .tool{border:1px solid var(--line);background:var(--panel-2);}
 
-/* 快捷键提示 */
-.kbd-hint{
-  margin-top:10px;border:1px solid var(--line-soft);border-radius:var(--radius);padding:7px 8px;
-  background:var(--panel-2);font-size:10.5px;color:var(--text-dim);line-height:1.85;
-}
-.kh-title{color:var(--text);font-weight:600;margin-bottom:2px;font-size:10.5px;letter-spacing:.02em;}
-.kh-row{display:flex;align-items:center;gap:5px;}
-kbd{
-  display:inline-block;min-width:16px;text-align:center;padding:1px 4px;border-radius:3px;
-  background:var(--panel-3);border:1px solid var(--line);color:var(--text);
-  font-family:inherit;font-size:9.5px;font-weight:600;
-}
-.kh-note{margin-top:3px;color:var(--text-mute);line-height:1.65;font-size:10px;}
+/* 快捷键提示（.kbd-hint / kbd / #kbdList）已于 2026-09-20 随「统计」页一并移除：
+   自定义快捷键仍由工具栏「快捷键」弹窗统一管理，不再在侧栏重复展示一份只读清单。 */
 
 /* ---- 列表 ---- */
 .sec-title{
@@ -333,15 +370,98 @@ kbd{
 /* 浮动盈亏百分比（跟随金额颜色，字号略小、非加粗，作为金额旁的补充） */
 .pnl-pct{font-style:normal;font-weight:600;font-size:10.5px;opacity:.85;margin-left:2px;}
 
-/* ---- 统计 ---- */
-.stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px;}
-.stats-block{margin-bottom:12px;}
-.stats-block .sec-title{display:flex;align-items:center;justify-content:space-between;gap:6px;}
-.stats-block-n{font-size:10px;color:var(--text-mute);opacity:.8;text-transform:none;letter-spacing:0;font-weight:500;}
-.stat{border:1px solid var(--line);border-radius:var(--radius);padding:6px 8px;background:var(--panel-2);}
-.stat .k{font-size:10px;color:var(--text-mute);letter-spacing:.02em;}
-.stat .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:1px;}
-#equityCanvas{width:100%;display:block;border:1px solid var(--line-soft);border-radius:var(--radius);background:var(--panel-2);}
+/* ---- 收藏夹（2026-09-20 取代原「统计」页） ----
+   原统计页的 .stats-grid / .stats-block / .stat / #equityCanvas 样式已随功能整体删除。 */
+.fav-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;}
+.fav-acts{display:flex;align-items:center;gap:4px;flex:0 0 auto;}
+/* .fav-tip（收藏夹顶部说明行）已于 2026-09-20 按用户要求删除 —— 收藏夹面板内不再有任何文字说明 */
+.fav-card{margin-bottom:6px;}
+/* 标题行：折叠箭头 + 名称（唯一可收缩项）+ 重命名/删除按钮。
+   名称与按钮分置两端，名称过长时省略号截断，绝不挤压右侧按钮、也不折行。 */
+.fav-title{
+  display:flex;align-items:center;gap:4px;cursor:pointer;
+  flex-wrap:nowrap;overflow:hidden;white-space:nowrap;
+  font-size:11px;color:var(--text);
+}
+.fav-caret{flex:0 0 auto;width:10px;color:var(--text-dim);font-size:9px;transition:transform .12s;}
+.fav-card.open .fav-caret{transform:rotate(90deg);}
+.fav-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
+.fav-acts2{flex:0 0 auto;display:flex;align-items:center;gap:2px;}
+.fav-btn{
+  flex:0 0 auto;width:18px;height:18px;line-height:16px;padding:0;border:0;border-radius:4px;
+  background:transparent;color:var(--text-mute);font-size:11px;cursor:pointer;text-align:center;
+}
+.fav-btn:hover{color:var(--text);background:var(--panel-3);}
+.fav-btn.del:hover{color:var(--sl);background:rgba(250,84,28,.14);}
+/* 标题副行：笔数 · 胜率（需求：每个收藏夹标题必须标注笔数与胜率）。
+   单独成行，10px 字号 —— 侧栏仅 199px 可用宽，与名称挤同一行必然折行/溢出。 */
+.fav-meta{
+  display:flex;align-items:center;gap:0;margin:2px 0 0 13px;
+  font-size:10px;color:var(--text-dim);font-variant-numeric:tabular-nums;
+  flex-wrap:nowrap;overflow:hidden;white-space:nowrap;
+}
+.fav-n{color:var(--text-mute);}
+.fav-rate{margin-left:5px;}
+.fav-rate.none{color:var(--text-mute);}
+.fav-member-list{margin-top:5px;border-top:1px solid var(--line-soft);padding-top:4px;}
+/* 成员条目 = 两段式：① 方向标签 + 盈亏百分比 + 备注画笔 + 移出按钮（单行不折）；② 备注（仅在已写备注时出现）。
+   2026-09-20 需求：历史交易的备注要在收藏夹里能看到、能展开收起、也能就地编辑，故备注独占一行。 */
+.fav-member{
+  display:flex;flex-direction:column;gap:1px;cursor:pointer;
+  padding:2px 3px;border-radius:var(--radius-sm);
+  font-size:10.5px;
+}
+.fav-member:hover{background:var(--panel-3);}
+.fav-member-row{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;white-space:nowrap;}
+.fav-member-row .tag{flex:0 0 auto;}
+.fav-member-row .fav-pnl{margin-left:auto;font-weight:600;font-size:10.5px;font-variant-numeric:tabular-nums;}
+/* 成员行的「✎」画笔：在收藏夹里就地编辑该笔备注（与「历史」里的画笔是同一份数据）。
+   有备注时高亮（.on），编辑中反白（.editing），与历史卡片的画笔语义完全一致。 */
+.fav-note-btn{
+  flex:0 0 auto;width:16px;height:16px;line-height:14px;padding:0;border:0;border-radius:3px;
+  background:transparent;color:var(--text-mute);font-size:10px;cursor:pointer;text-align:center;
+}
+.fav-note-btn:hover{color:var(--accent);background:var(--panel-3);}
+.fav-note-btn.on{color:var(--accent);}
+.fav-note-btn.editing{color:#fff;background:var(--accent);}
+.fav-note-btn.editing:hover{color:#fff;background:var(--accent);}
+/* （2026-09-22 交互改版）成员行的「⚑」归类按钮与 #favTagMenu 浮层已整体移除：
+   收藏夹里右键成员弹出与「历史」页签同一套 #histMenu，归类不再走旗子入口。 */
+/* 备注行（2026-09-22 交互改版）——缩进到方向标签右侧并以细竖线标示，**恒为 1 行收起显示**：
+   只有点击成员（备注文字也算点击成员）或点「✎」才打开编辑器，不再有只读展开 / 收起开关，
+   行尾箭头（.fav-note-caret）与 .clampable 实测逻辑已随之一并删除。
+   word-break:break-word 兜住超长英文/无空格串，绝不横向溢出 199px 的侧栏。 */
+.fav-member-note{
+  display:flex;align-items:flex-start;gap:2px;
+  margin:0 0 1px 22px;padding-left:5px;border-left:2px solid var(--line);
+  cursor:pointer;user-select:none;
+}
+.fav-member-note:hover{border-left-color:var(--text-mute);}
+.fav-member-note:hover .fav-note-txt{color:var(--text-dim);}
+.fav-note-txt{
+  flex:1 1 auto;min-width:0;
+  font-size:10px;line-height:1.45;color:var(--text-dim);
+  white-space:normal;word-break:break-word;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;
+}
+/* 收藏夹侧的备注编辑器：与历史侧 .note-editor 同款，只是嵌在成员条目的备注位置上 */
+.fav-note-editor{margin:1px 0 2px 22px;}
+.fav-note-editor textarea{min-height:48px;}
+/* .fav-empty（空收藏夹占位文案）已于 2026-09-20 按用户要求删除 */
+/* 弹窗内的名称输入行 */
+.fav-rm{
+  flex:0 0 auto;width:16px;height:16px;line-height:14px;padding:0;border:0;border-radius:3px;
+  background:transparent;color:var(--text-mute);font-size:10px;cursor:pointer;text-align:center;
+}
+.fav-rm:hover{color:var(--sl);background:rgba(250,84,28,.14);}
+/* 弹窗内的名称输入行 */
+.fav-field{display:flex;align-items:center;gap:8px;}
+.fav-field>span{flex:0 0 auto;font-size:11px;color:var(--text-dim);}
+.fav-field input{
+  flex:1;min-width:0;height:26px;border:1px solid var(--line);border-radius:var(--radius-sm);
+  padding:0 8px;background:var(--panel-2);color:var(--text);font-family:inherit;font-size:11.5px;
+}
+.fav-field input:focus{outline:none;border-color:var(--accent);}
 
 /* ---- toast ---- */
 .toast{
@@ -374,23 +494,44 @@ kbd{
 .hist-card:hover{border-color:var(--line-strong);background:var(--panel-3);}
 /* 按天分组 */
 .hist-group{margin-bottom:9px;}
+/* 按天分组头：左侧日期 + 右侧「N 笔 · 胜率 X%」，必须**始终单行**且不溢出 220px 侧栏。
+   不同系统的字体渲染宽度差异很大（系统「最小字号」设置、Segoe UI/微软雅黑等字体替换
+   会让同样文案宽出 1.5 倍以上），只靠固定字号并不保险，所以从结构上锁死：
+     · 行：flex-wrap:nowrap + overflow:hidden → 不可能换成两行、也不可能溢出到栏外；
+     · 右栏：「N 笔 · 胜率」flex:0 0 auto 原子化，绝不会被拆成「11 笔 · 胜率 / 63.6%」；
+     · 左栏：日期 flex:0 1 auto，是极端情况下唯一可收缩项（省略号 + title 兜底）。
+   再叠加 renderHistory() 里 fitHistDayHeads() 的逐档降字号，正常环境走不到省略号。 */
 .hist-day{
-  display:flex;align-items:center;justify-content:space-between;
-  font-size:10.5px;color:var(--text-mute);letter-spacing:.02em;
+  display:flex;align-items:center;gap:4px;
+  flex-wrap:nowrap;overflow:hidden;white-space:nowrap;
+  font-size:9.5px;color:var(--text-mute);letter-spacing:.01em;
   padding:2px 2px 3px;margin-bottom:4px;border-bottom:1px solid var(--line-soft);
+  cursor:pointer;user-select:none;   /* 2026-09-20：分组头 = 收起/展开当天的开关 */
 }
-.hist-day-n{font-size:10px;color:var(--text-mute);opacity:.8;}
-.hist-pnl{margin-left:auto;font-weight:600;font-size:11px;min-width:56px;text-align:right;}
-/* 盈亏百分比：固定宽度右对齐，与金额列共同构成定宽区，使画笔/星标两列水平对齐 */
-.hist-pnl-pct{font-size:9px;opacity:.9;min-width:50px;text-align:right;}
-/* 星标收藏：空心=未收藏、金色实心=已收藏；删除改走右键菜单 */
+.hist-day:hover{color:var(--text-dim);background:var(--panel-3);border-radius:3px;}
+/* 折叠箭头：展开时朝下 ▾、收起时旋转 -90° 朝右 ▸ */
+.hist-caret{flex:0 0 auto;width:8px;color:var(--text-dim);font-size:8px;transition:transform .12s;}
+.hist-group.collapsed .hist-caret{transform:rotate(-90deg);}
+.hist-group.collapsed .hist-day{border-bottom-style:dashed;}
+.hist-day-d{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+/* font-size:inherit —— 让 fitHistDayHeads() 在行上设的字号能带动整行一起缩放 */
+.hist-day-n{
+  flex:0 0 auto;margin-left:auto;font-size:inherit;color:var(--text-mute);opacity:.85;
+  white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+/* 当日胜率：与「N 笔」同栏同字号，仅用轻微亮色区分，保证分组头单行不折行 */
+.hist-day-rate{margin-left:4px;color:var(--text-dim);white-space:nowrap;}
+/* 盈亏**只显示百分比**（2026-09-20 需求）：原先「金额 + (百分比)」两栏合并为一栏 ——
+   历史卡片与收藏夹成员行共用同一个 pnlPctTxt() 口径，两处列表显示完全一致。
+   定宽右对齐，缺 entry/qty 的旧记录留空占位，保证「画笔 / 星标」两列仍水平对齐。 */
+.hist-pnl{margin-left:auto;font-weight:600;font-size:11px;min-width:54px;text-align:right;}
+/* 星标（2026-09-20 改造）：不再是可点的「收藏」按钮，而是**收藏夹归类的派生指示** ——
+   已归入任一收藏夹的记录显示金色实心★；未归类的记录**完全不渲染该元素**（既无空心☆、也不可点）。
+   归类 / 取消归类 / 删收藏夹 / 删记录 / 撤销删除后，由 renderHistory() 重算（见 syncHistStarFields）。 */
 .hist-star{
-  flex:0 0 auto;width:16px;height:16px;line-height:13px;padding:0;margin-left:2px;
-  border:0;border-radius:3px;background:transparent;
-  color:var(--text-mute);font-size:11px;cursor:pointer;text-align:center;
+  flex:0 0 auto;width:16px;height:16px;line-height:16px;padding:0;margin-left:2px;
+  font-size:11px;text-align:center;color:#f0b429;
 }
-.hist-star:hover{color:#f0b429;background:var(--panel-3);}
-.hist-star.on{color:#f0b429;}
 /* 历史记录右键菜单：fixed 定位，跟随鼠标且不受侧栏 overflow 裁剪 */
 #histMenu{position:fixed;z-index:60;}
 /* 卡片「✎」小画笔按钮：点击直接打开/收起备注；有备注高亮；编辑中（激活态）强提示。
@@ -479,15 +620,13 @@ kbd{
 }
 .km-key:hover{border-color:var(--accent);}
 .km-key.capturing{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);}
-#kbdList{display:grid;grid-template-columns:1fr 1fr;gap:1px 8px;}
-#kbdList .kh-row{font-size:10.5px;}
 
 @media (max-width:1100px){
   .side{width:220px;flex-basis:220px;}
-  .rp-info{min-width:100px;}
 }
 @media (max-width:980px){
-  .rp-info,.status{display:none;}
+  /* 2026-09-24 五次调整：窄屏不再需要隐藏「时间信息 / 播放状态」——
+     这两项已随回放条收敛（只留 ▶）一并删除。 */
   .replay-bar{padding:0 8px;gap:5px;}
 }
 

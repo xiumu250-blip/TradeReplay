@@ -14,6 +14,9 @@
   var FIBEXT_LEVELS = [0.618, 1, 1.618, 2, 2.618];
   var CFG_KEY = 'kline_replay_toolcfg_v1';
   var DEFAULT_COLOR = '#f0a020';
+  /* 画布底色（与 chart.js PALETTES.dark.bg 一致）—— 只用于给「盈亏比数值」描一圈光晕，
+   * 使其在无实心底色的前提下依然能压在 K 线 / 色带之上清晰可读 */
+  var BG = '#131722';
 
   function dist(ax, ay, bx, by) {
     var dx = ax - bx, dy = ay - by;
@@ -65,6 +68,12 @@
     this.color = DEFAULT_COLOR;
     this.dash = false;
     this.tool = 'segment';
+    /* 画线层可见性（2026-09-30 新增）：Tab 键切换。
+     * false = 正常显示；true = 「隐藏全部画线」——渲染阶段整层跳过、命中检测一律返回 null，
+     * 于是隐藏的线条既看不见、也点不中（避免盲操作到看不见的图形）。
+     * 只影响「显示与交互」，不删除任何数据：items 原样保留，再按一次 Tab 完整还原。
+     * 纯会话态，不写 localStorage（刷新回到显示态）。 */
+    this.hidden = false;
     this.toolCfg = this._loadCfg();
     this._applyCfg();
   }
@@ -142,6 +151,21 @@
       return true;
     },
     clear: function () { this.items = []; this.selectedId = null; },
+
+    /* ---------- 画线层可见性（Tab 切换，2026-09-30） ----------
+     * setVisible(on)：on=false 隐藏、true 显示；toggleVisible() 翻转并返回「切换后是否可见」。
+     * 隐藏时顺带清掉选中态与悬停态 —— 线条已经看不见，留着高亮只会让下一次显示时
+     * 莫名冒出一个「上次选中的」框。数据（items）一个字都不动。 */
+    setVisible: function (on) {
+      this.hidden = !on;
+      if (this.hidden) { this.selectedId = null; this.hoverId = null; }
+      return !this.hidden;
+    },
+    toggleVisible: function () {
+      return this.setVisible(this.hidden);
+    },
+    isHidden: function () { return !!this.hidden; },
+
     /* 删除全部测量标注（临时标注：点击其他位置自动消失），返回是否有删除 */
     removeMeasure: function () {
       var hit = false;
@@ -157,22 +181,47 @@
     },
 
     /* ---------- 命中测试 ----------
-     * 返回 {id, handle}  handle: 0/1/2 = 端点，-1 = 整体
-     */
+     * 返回 {id, handle}  handle: 0/1/2 = 端点，-1 = 整体；
+     * 矩形专属：-1~-4 四角缩放 / -5 左右拉伸 / -6 整体拖动
+     *
+     * 2026-09-27 重构（重叠图形命中优先级修复）：
+     *  旧版把矩形放在所有工具之前全局判定，线段与矩形重叠时拖线会被矩形截胡
+     *  （尤其矩形处于选中态时整块 -6 可命中，压住了实际位于上层的线段）。
+     *  新版统一按「绘制顺序自顶向下」判定——items 数组顺序即绘制顺序，
+     *  末尾元素渲染在最上层，命中检测也从最上层向下逐个尝试，谁在最上层且
+     *  被实际命中谁就获胜；每个图形内部仍保持 手柄 → 盈亏止盈/止损整线 → 本体
+     *  的优先级。矩形自身语义不变：未选中时中心穿透（视为点击图表）、
+     *  已选中时整块可拖。
+     *  另：当前选中项的端点手柄在全局最先判定——端点手柄是极小的编辑目标，
+     *  选中态下即使被上层图形的边缘带/本体覆盖也必须能抓到（与用户拖动意图
+     *  一致），其余情况一律以最上层实际命中为准。 */
     hitTest: function (chart, x, y) {
-      /* 矩形优先判定（无边框设计，命中规则与其他工具不同）：
-       *  未选中时仅在「边缘区」内可选中，点击中间填充区视为点击图表；
-       *  已选中的矩形则整块（含中心）都可整体拖动，避免无边框下抓不到边缘窄带。
-       *  返回 handle 语义：-1 左上 / -2 右上 / -3 右下 / -4 左下（四角缩放）、
-       *                 -5 左右拉伸（保持高度不变）、-6 整体拖动 */
-      for (var r = this.items.length - 1; r >= 0; r--) {
-        if (this.items[r].type !== 'rect') continue;
-        var hr = this._hitRect(chart, this.items[r], x, y, this.selectedId === this.items[r].id);
-        if (hr) return { id: this.items[r].id, handle: hr };
+      /* 隐藏态（Tab 切换）：画线上不可见即不可交互 —— 直接判定「没命中」，
+       * 否则用户会点中一条看不见的线、并在上面拖动而不自知。 */
+      if (this.hidden) return null;
+      /* 0) 选中项端点手柄全局优先（矩形无独立端点手柄，仍走统一 z 序判定） */
+      if (this.selectedId != null) {
+        var sel = this.getById(this.selectedId);
+        if (sel && sel.type !== 'rect' && sel.p1) {
+          var spts = this._points(chart, sel);
+          for (var si = 0; si < spts.length; si++) {
+            if ((sel.type === 'longpnl' || sel.type === 'shortpnl') && si === 0) continue;
+            if (dist(x, y, spts[si].x, spts[si].y) <= HANDLE_R + 3) {
+              return { id: sel.id, handle: si };
+            }
+          }
+        }
       }
-      for (var k = this.items.length - 1; k >= 0; k--) {
-        var d = this.items[k];
-        if (d.type === 'rect') continue;      // 矩形不走通用锚点/本体判定
+      /* 1) 自顶向下逐个判定（items 末尾 = 最上层） */
+      for (var i = this.items.length - 1; i >= 0; i--) {
+        var d = this.items[i];
+        if (!d || !d.p1) continue;
+        if (d.type === 'rect') {
+          /* 无边框矩形：未选中仅边缘区可命中，中心穿透；已选中整块可拖 */
+          var hr = this._hitRect(chart, d, x, y, this.selectedId === d.id);
+          if (hr != null) return { id: d.id, handle: hr };
+          continue;
+        }
         var pts = this._points(chart, d);
         for (var pi = 0; pi < pts.length; pi++) {
           /* 盈亏工具：开仓点固定，不提供单独手柄（点开仓线 = 整体拖动） */
@@ -181,21 +230,19 @@
             return { id: d.id, handle: pi };
           }
         }
-      }
-      /* 盈亏工具：命中整条「止盈线 / 止损线」（不限于端点）即可单独拖动调整 */
-      for (var m = this.items.length - 1; m >= 0; m--) {
-        var dd = this.items[m];
-        if (dd.type !== 'longpnl' && dd.type !== 'shortpnl') continue;
-        var pp = this._points(chart, dd);
-        if (!pp[0] || !pp[1]) continue;
-        var pxa = Math.min(pp[0].x, pp[1].x) - HIT, pxb = Math.max(pp[0].x, pp[1].x) + HIT;
-        if (x < pxa || x > pxb) continue;
-        if (pp[2] && Math.abs(y - pp[2].y) <= HIT) return { id: dd.id, handle: 2 };   // 止损线
-        if (Math.abs(y - pp[1].y) <= HIT) return { id: dd.id, handle: 1 };           // 止盈线
-        /* 开仓线/左边界：固定不动，不提供拖动（命中后落到矩形 body 仅选中） */
-      }
-      for (var j = this.items.length - 1; j >= 0; j--) {
-        if (this._hitBody(chart, this.items[j], x, y)) return { id: this.items[j].id, handle: -1 };
+        /* 盈亏工具：命中整条「止盈线 / 止损线」（不限于端点）即可单独拖动调整 */
+        if (d.type === 'longpnl' || d.type === 'shortpnl') {
+          var pp = pts;
+          if (pp[0] && pp[1]) {
+            var pxa = Math.min(pp[0].x, pp[1].x) - HIT, pxb = Math.max(pp[0].x, pp[1].x) + HIT;
+            if (x >= pxa && x <= pxb) {
+              if (pp[2] && Math.abs(y - pp[2].y) <= HIT) return { id: d.id, handle: 2 };   // 止损线
+              if (Math.abs(y - pp[1].y) <= HIT) return { id: d.id, handle: 1 };           // 止盈线
+              /* 开仓线/左边界：固定不动，不提供拖动（命中后落到矩形 body 仅选中） */
+            }
+          }
+        }
+        if (this._hitBody(chart, d, x, y)) return { id: d.id, handle: -1 };
       }
       return null;
     },
@@ -315,18 +362,14 @@
         return false;
       }
       if (d.type === 'text') {
-        var ctx = chart.ctx;
-        var fs = d.fontSize || 13, lh = fs + 4;
-        ctx.font = fs + 'px ' + FONT;
-        var lines = String(d.text || '').split('\n');
-        var w = 12;
-        for (var li = 0; li < lines.length; li++) w = Math.max(w, ctx.measureText(lines[li] || ' ').width + 10);
-        var bh = lines.length * lh + 8;
-        var yc = p[0].y - bh / 2;
-        return x >= p[0].x && x <= p[0].x + w && y >= yc && y <= yc + bh;
+        /* 命中盒与渲染共用 _textBox（同一套尺寸，含统一缩放系数 k），不会再漂移 */
+        var tb = this._textBox(chart.ctx, chart, d);
+        var yc = p[0].y - tb.bh / 2;
+        return x >= p[0].x && x <= p[0].x + tb.w && y >= yc && y <= yc + tb.bh;
       }
       if (d.type === 'arrowup' || d.type === 'arrowdown') {
-        var tol = Math.max(10, 13 * this._zoomK(chart));   // 命中盒随箭头大小等比放大
+        /* 命中盒随箭头一起缩放：下限 6px 保证极小箭头仍能被点中 */
+        var tol = Math.max(6, 13 * this._zoomK(chart));
         return Math.abs(x - p[0].x) <= tol && Math.abs(y - p[0].y) <= tol;
       }
       return false;
@@ -345,6 +388,9 @@
       ctx.beginPath();
       ctx.rect(pl.x, pl.y, pl.w, pl.h);
       ctx.clip();
+      /* 画线层被隐藏时（Tab 切换）整层跳过：连选中手柄、悬停高亮都不画。
+       * clip / restore 照常成对执行，保证调用方的画布状态栈不被破坏。 */
+      if (this.hidden) { ctx.restore(); return; }
       for (var i = 0; i < this.items.length; i++) {
         var d = this.items[i];
         if (!d || !d.p1) continue;
@@ -573,17 +619,26 @@
       ctx.restore();
     },
 
+    /* 「文字」画线的几何尺寸（**唯一口径**：渲染 / 命中共用，避免两处各算一套而漂移）。
+     * 只有「文字」工具随图表缩放：字号、行高、内边距、背景框一起乘 k。
+     * 其余画线工具（斐波那契回撤 / 斐波那契拓展 / 测量 / 盈亏）的标签一律固定小号，不乘 k。 */
+    _textBox: function (ctx, chart, d) {
+      var k = this._zoomK(chart);
+      var size = (d.fontSize || 13) * k;
+      var lh = size + 4 * k;
+      var lines = String(d.text || '').split('\n');
+      ctx.font = size + 'px ' + FONT;
+      var w = 12 * k;
+      for (var i = 0; i < lines.length; i++) w = Math.max(w, ctx.measureText(lines[i] || ' ').width + 10 * k);
+      return { k: k, size: size, lh: lh, lines: lines, w: w, bh: lines.length * lh + 8 * k };
+    },
+
     _text: function (ctx, chart, d) {
       var x = chart.x(d.p1.i), y = chart.y(d.p1.p);
-      var size = d.fontSize || 13;
-      var lines = String(d.text || '').split('\n');
-      var lh = size + 4;
-      ctx.save();
-      ctx.font = size + 'px ' + FONT;
-      var w = 12;
-      for (var k = 0; k < lines.length; k++) w = Math.max(w, ctx.measureText(lines[k] || ' ').width + 10);
-      var bh = lines.length * lh + 8;
+      var b = this._textBox(ctx, chart, d);
+      var lines = b.lines, lh = b.lh, w = b.w, bh = b.bh, k = b.k;
       var yTop = y - bh / 2;
+      ctx.save();
       ctx.fillStyle = 'rgba(19,23,34,.86)';
       ctx.fillRect(x, yTop, w, bh);
       ctx.strokeStyle = d.color;
@@ -592,17 +647,22 @@
       ctx.fillStyle = d.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      var yc = yTop + 4 + lh / 2;
-      for (var k = 0; k < lines.length; k++) ctx.fillText(lines[k], x + 5, yc + k * lh);
+      var yc = yTop + 4 * k + lh / 2;
+      for (var i = 0; i < lines.length; i++) ctx.fillText(lines[i], x + 5 * k, yc + i * lh);
       ctx.restore();
     },
 
-    /* 箭头等比缩放系数：以默认K线宽 9px 为基准，随图表横向缩放（cw）线性变化，
-     * 使箭头尺寸始终与K线/线段的宽度保持固定比例；限制在 [0.5, 3]，全程无突变 */
+    /* 缩放系数 k：以「默认 K 线宽 9px」为基准，随图表横向缩放（cw）线性变化，钳在 [0.3, 3]。
+     * 只有两个使用者 —— 「文字」工具（字号 / 行高 / 内边距 / 背景框）与「箭头」工具（整体几何）。
+     * 二者共用同一个 k，任何缩放层级下「文字 ↔ 箭头 ↔ K 线宽度」的比例都恒定
+     *（2026-09-24 修正：此前箭头用 cw/9 且下限钳在 0.5，文字则完全不缩放，于是缩小时
+     *  K 线变细、文字/箭头却停在原处「永远过大」）。
+     * 其他画线工具（斐波那契回撤 / 斐波那契拓展 / 测量 / 盈亏 + 右上角盈亏比数值）的标签固定小号，
+     * **不**乘 k（2026-09-24 二次调整，用户要求：字体缩放仅对「文字」工具生效）。 */
     _zoomK: function (chart) {
-      var cw = (chart && typeof chart.cw === 'number') ? chart.cw : 9;
+      var cw = (chart && typeof chart.cw === 'number' && chart.cw > 0) ? chart.cw : 9;
       var s = cw / 9;
-      return s < 0.5 ? 0.5 : s > 3 ? 3 : s;
+      return s < 0.3 ? 0.3 : s > 3 ? 3 : s;
     },
 
     /* 蘑菇状箭头：三角箭头头部 + 矩形箭身，单击即放置；arrowup=看涨，arrowdown=看跌
@@ -895,29 +955,40 @@
       ctx.moveTo(rx, yEntry); ctx.lineTo(rx + rw, yEntry);
       ctx.stroke();
       ctx.setLineDash([]);
-      /* 开仓线不带文字标注（价格/盈亏比移至右上角徽章） */
+      /* 开仓线不带文字标注（价格/盈亏比以纯文字数值标在区域右上角） */
 
-      /* ---- 4b. 盈亏比徽章：画线区域右上角（深色底 + 醒目字号，不与线上标签/K线重叠）----
-       * 纯数值形式直接显示：止盈距离 ÷ 止损距离，不再使用「1:xx」比例格式 */
+      /* ---- 4b. 盈亏比数值：区域右上角，纯文字 + 底色描边光晕 ----
+       * 只显示纯数值：止盈距离 ÷ 止损距离（不用「1:xx」比例格式）。
+       * 2026-09-24 起：先是随 k 缩放、后收紧为固定小号 10px，但**始终是一个「深色实心块 + 描边方框」**。
+       * 2026-09-25 四次调整：用户反馈「一旦缩放，徽章就会变得过大，而且实心背景会遮挡K线」——
+       *   ① 实心底色是唯一会**成块**遮挡 K 线的东西：矩形越缩越小、这块底色却尺寸固定，占比越来越夸张；
+       *   ② 方框（描边）同样把一条完整的矩形轮廓压在 K 线上。
+       *   ⇒ 改为「无底色、无边框」：先按画布底色把数字**描一圈粗边**（halo），再填数字色。
+       *      遮挡面积从「整块矩形」降到「数字笔画本身」，压在任何 K 线/色带上都依然清晰。
+       *   ③ 尺寸与图表缩放**完全无关**：font 固定 bold 10px，位置只由矩形上边缘与右边界的屏幕坐标决定，
+       *      不引用 _zoomK / cw，放大缩小图表都不会变大变小。
+       *   ④ 默认标在矩形**上边缘之外**（止盈/止损目标尚未触及的那一侧，通常为空档），
+       *      上方顶到画布边缘时才回落到矩形内侧 —— 优先「不压住矩形里的 K 线」。 */
       var rrTxt = rrRatio == null ? '—' : rrRatio.toFixed(2);
-      ctx.font = 'bold 13px ' + FONT;
-      var rrW = ctx.measureText(rrTxt).width + 14;
-      var rrH = 20;
+      ctx.font = 'bold 10px ' + FONT;
+      ctx.textAlign = 'right';                           // 右对齐到矩形右边界
+      ctx.textBaseline = 'bottom';
+      var rrW = ctx.measureText(rrTxt).width;
       var topY = Math.min(yTP_line, ySL_line, yEntry);   // 矩形上边缘（屏幕坐标最小 y）
-      var rrX = rx + rw - rrW - 6;
-      var rrY = topY + 6;
-      if (rrX < rx + 2) rrX = rx + 2;                    // 矩形过窄时贴左
-      if (rrY + rrH > pl.y + pl.h) rrY = pl.y + pl.h - rrH - 2;
-      if (rrY < pl.y + 2) rrY = pl.y + 2;
-      ctx.fillStyle = 'rgba(15,18,24,0.85)';
-      ctx.fillRect(rrX, rrY, rrW, rrH);
-      ctx.strokeStyle = hexA(C_ENTRY, 0.9);
+      var rrX = Math.min(rx + rw, pl.x + pl.w - 2);
+      if (rrX < pl.x + rrW + 2) rrX = pl.x + rrW + 2;    // 左边界兜底（整条数字留在绘图区内）
+      var rrY = topY - 4;                                // 默认贴在上边缘之外（不压矩形内的 K 线）
+      if (rrY - 11 < pl.y) rrY = topY + 15;              // 上方放不下 → 回落到矩形内侧上沿下方
+      if (rrY > pl.y + pl.h - 2) rrY = pl.y + pl.h - 2;  // 下边界兜底
+      if (rrY - 11 < pl.y) rrY = pl.y + 11;              // 极端窄视口兜底
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.lineWidth = 3;                                 // 光晕：底色描粗一圈
+      ctx.strokeStyle = BG;
+      ctx.strokeText(rrTxt, rrX, rrY);
       ctx.lineWidth = 1;
-      ctx.strokeRect(rrX + 0.5, rrY + 0.5, rrW - 1, rrH - 1);
       ctx.fillStyle = '#f5c542';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(rrTxt, rrX + 7, rrY + rrH / 2 + 0.5);
+      ctx.fillText(rrTxt, rrX, rrY);
 
       /* ---- 5. 端点拖动手柄（开仓在左边界，止盈/止损在右边界）---- */
       ctx.fillStyle = d.color;

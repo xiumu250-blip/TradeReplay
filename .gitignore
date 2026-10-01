@@ -10,3 +10,11 @@ node_modules/
 # 临时验证 / 截图工件（不参与发布）
 _*.png
 _*.js
+_*.py
+_*.html
+# 本次大手术（帮助面板删除等）前的工作区备份，仅作本机回退锚点，不参与发布
+_bak_*
+
+# Chrome headless 验证脚本的历史遗留 profile 目录
+# （新脚本已把 profile 放到系统临时目录，这里只是兜底旧残留）
+_chrome_*/
