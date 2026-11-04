@@ -28,10 +28,10 @@
       </button>
     </div>
     <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
-    <!-- 座右铭原在顶栏右侧（2026-09-22 设立、两侧 spacer 居中）；2026-09-24 六次调整
-         随「自动播放功能整体删除」一起搬到回放条左侧的空位上（见下方 .replay-bar）；
-         2026-09-25 再追加「不要欺骗自己！」，字体（行楷栈）与颜色（白色）不变。 -->
+    <!-- 座右铭：2026-10-27 定稿为现文案（24 字），字体 / 颜色 / 字号不再改动；位置在回放条左侧。 -->
     <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
+      <button class="btn" id="btnIndicator" title="指标设置：EMA 均线（周期 / 颜色 / 显示）与 RSI 副图（周期 / 上下轨 / 信号线 / 颜色）" data-page-node-id="btnIndicator0001">指标</button>
+      <button class="btn" id="btnAppearance" title="外观设置：图表背景 / K 线实体 / K 线边框 / 影线颜色与座右铭" data-page-node-id="btnTheme00000001">外观</button>
       <label class="btn" for="fileInput" data-page-node-id="l64G7b3Uz4pksq8nlSaC39">导入 CSV</label>
       <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden data-page-node-id="QLZSIcgwIojvqh33TWeNdg">
     </div>
@@ -49,8 +49,7 @@
           <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点；快捷键 Z 选中本工具" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
           <button class="tool" data-tool="ray" title="射线：点击设起点，再次点击确认方向" data-page-node-id="1xVhFRhyLsNyz6a21gKX7V">射线</button>
           <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
-          <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
-          <button class="tool" data-tool="measure" title="测量：点击设起点，再次点击确认终点，显示区间K线根数与波动百分比；快捷键：鼠标侧前键（拇指前方那颗，系统默认的「前进」键）单击选中本工具" data-page-node-id="6gbbOwm1bmiofGABHOkT3x">测量</button>
+          <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表；快捷键 A 选中本工具" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
           <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
           <button class="tool" data-tool="fibext" title="拓展（斐波那契拓展 AB=CD）：点击 A、B、C 三次；快捷键 Alt（单独按）选中本工具" data-page-node-id="IeM9xLGlRyCgLCNh4kBMio">拓展</button>
           <button class="tool" data-tool="text" title="文字标注：点击一下放置" data-page-node-id="TAkgueiAbPuWJxJPt4GT7a">文字</button>
@@ -70,47 +69,42 @@
           <button class="tool" id="btnClearDrawing" title="清空全部画线" data-page-node-id="do8CO89rF3ctJDmVCoJNGJ">清空</button>
         </div>
         <div class="spacer" data-page-node-id="IQj2WgJgWfr8zTlTkylQHG"></div>
-        <div class="tool-group" data-page-node-id="AyKf2QYprtvSMdjZLdZgHi">
-          <!-- EMA20 开关与调色已从工具栏移除（腾出空间）；功能保留为默认开启，颜色沿用已保存配置 -->
+        <!-- 右侧常驻分组（工具栏的最后一个分组，2026-10-10 起）。
+             原分组内容为「RSI + 快捷键」两个按钮，二者已随功能调整而删除：
+               · 「快捷键」（自定义快捷键弹窗）—— 功能整体移除；
+               · 「RSI」—— 指标设置统一收到顶栏右上角的「指标」按钮里
+                 （弹窗见页尾的 #indModal），工具栏与副图上都不再放设置入口。
+             腾出的位置改放「周期 + 全屏」—— 它们原本挂在 spacer 之前的独立分组里，
+             现在并到本组，工具栏从「左侧工具 + 空白 + 周期全屏 + RSI快捷键」四段
+             收敛为「左侧工具 + 空白 + 周期全屏」三段，配合流式压缩保证单行不溢出。 -->
+        <div class="tool-group" id="quickGroup" data-page-node-id="Zcq3AyaNC57to8lVRFSJKi">
           <div class="period-box toolbar-period" data-page-node-id="QjCQzUvIRpYFYHItYWWSzW">
             <span class="lbl" data-page-node-id="WrJmetVqHrrJIAq4J6mrs2">周期</span>
             <select id="selPeriod" title="切换图表周期" data-page-node-id="DEJaSWm5cal4Ci1msRNXL2"></select>
           </div>
           <button class="tool" id="btnFullscreen" title="图表全屏 / 退出" data-page-node-id="jCbfTpNfQwq7N5WNloQCe4">全屏</button>
         </div>
-        <div class="divider" data-page-node-id="WseudDoiLs3JnQAQEroisA"></div>
-        <div class="tool-group" id="quickGroup" data-page-node-id="Zcq3AyaNC57to8lVRFSJKi">
-          <button class="tool" id="btnKeys" title="自定义快捷键" data-page-node-id="Ep3V5SATsaDSSM57c5AuRs">快捷键</button>
-        </div>
       </div>
 
       <!-- 回放控制条（顶部） -->
       <div class="replay-bar" data-page-node-id="DA1eMwqAelyeJnqDS5GxnN">
-        <!-- 2026-09-24 六次调整（用户圈画后要求）：自动播放功能整体删除 ——
-             ▶ btnPlay 按钮、play / pause / togglePlay / setPlayVisual、10x 倍速、
-             帧循环里的自动推进分支、固定快捷键「=」、快捷键设置里的「播放 / 暂停」项，
-             全部移除；回放条上不再有任何「播放」类控件，回放只能逐根前进
-             （空格 = 下一根，长按 = 连续快速步进；定位靠 随机起点 / 起始日期 / 点历史记录）。
-             腾出的左侧位置改放座右铭（原在顶栏右侧，文案先后追加了「冷静，纪律，
-             耐心，执着！」与「不要欺骗自己！」两句，现共 36 字，仍压在一行内）。
-             更早的五次调整里删掉的：⏮ 回到起点、⏭ 下一根、1x~10x 倍速档、
-             「时间 + 播放状态」文本（原 #barInfo / #playStatus）、可拖动的进度滑块。
-             原先挂在时间信息里的「纵轴自由 / 纵轴×N / 周期未走完」状态提示，
-             已迁移到图表左上角的时间标签上（见 js/app.js 的 updateLegend）。 -->
-        <div class="motto" title="真正的大师，永远怀着一颗学徒的心！冷静，纪律，耐心，执着！不要欺骗自己！" data-page-node-id="motto0000000001">真正的大师，永远怀着一颗学徒的心！冷静，纪律，耐心，执着！不要欺骗自己！</div>
+        <!-- 自动播放已于 2026-09-24 整体删除（播放按钮 / 倍速档 / 帧循环自动推进 / 快捷键「=」全移除）：
+             回放只能逐根前进 —— 空格 = 下一根，长按 = 连续步进；定位靠 随机起点 / 起始日期 / 点历史记录。
+             进度滑块与「时间 + 播放状态」文本同批删除；纵轴状态提示已迁到图表左上角时间标签（见 updateLegend）。 -->
+        <div class="motto" id="motto" title="尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞" data-page-node-id="motto0000000001">尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞</div>
         <div class="divider v" data-page-node-id="CKEWt7G1DShaD9jZuN4fXt"></div>
-        <button class="rp wide" id="btnRandom" title="随机跳到一个起点重新开始" data-page-node-id="XtaalsSckJ3sl10xEhXgLu">&#127922; 随机起点</button>
+        <button class="rp wide" id="btnRandom" title="左键：随机的标的 + 随机的交易日重新开始；右键：选择参与随机的标的（可多选）" data-page-node-id="XtaalsSckJ3sl10xEhXgLu">&#127922; 随机起点</button>
         <!-- 起始日期：浏览器原生日期框（保留系统日历的「年 → 月 → 日」逐层逐级切换）。
-             「两日 / 全部」无法塞进系统日历弹层（原生控件不可扩展、无插槽），因此改为
+             「一日 / 全部」无法塞进系统日历弹层（原生控件不可扩展、无插槽），因此改为
              随日历一起出现：点开日期框（聚焦 = 系统日历弹出）时紧贴其下方浮出这条
              小条，选完日期 / 失焦（日历关闭）即自动收起 —— 平时不占工具栏宽度。
              两个选项只决定「下一次」选择日期跳转的可看范围：改它不会影响当前图表，
              也绝不会作用于「随机起点」（见 js/app.js 的 bindCalendar / setDayScopeNext）。 -->
         <div class="mini date-box" id="dateBox" data-page-node-id="dateBox00000001">
           <span data-page-node-id="dateLab00000001">起始日期</span>
-          <input type="date" id="inpDate" title="从指定日期开始播放（点开系统日历，点顶部标题可在「年 → 月 → 日」之间逐层切换；弹层下方紧跟着「两日 / 全部」范围选项）" data-page-node-id="inpDate0000001">
+          <input type="date" id="inpDate" title="从指定日期开始播放（点开系统日历，点顶部标题可在「年 → 月 → 日」之间逐层切换；弹层下方紧跟着「一日 / 全部」范围选项；会记住上次跳转的日期，下次点开日历直接定位到那一天）" data-page-node-id="inpDate0000001">
           <div class="cal-scope" id="calScope" data-page-node-id="calScope0000001" title="只决定下一次「选择日期」跳转的可看范围；改动不会影响当前图表，也不会作用于「随机起点」">
-            <button type="button" class="scope-opt" id="calScopePrev2" data-scope="prev2" data-page-node-id="calScopePrev201">两日</button>
+            <button type="button" class="scope-opt" id="calScopePrev1" data-scope="prev1" data-page-node-id="calScopePrev101">一日</button>
             <button type="button" class="scope-opt active" id="calScopeAll" data-scope="all" data-page-node-id="calScopeAll001">全部</button>
           </div>
         </div>
@@ -122,8 +116,18 @@
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
+        <!-- ===== RSI 副图分隔条（2026-10-10）=====
+             副图上边界那一条 9px 高的拖拽条：上下拖 = 压缩 / 拉伸副图高度，
+             双击 = 回到默认 25%。位置由 js/app.js 的 syncRsiSplit() 跟随副图矩形同步。
+             原「副图左上角悬停浮出的设置图标条」已按用户要求取消，
+             指标设置统一收到顶栏「指标」按钮里（见下方 #indModal）。 -->
+        <div class="rsi-split" id="rsiSplit" hidden title="上下拖动调整 RSI 副图高度（双击回到默认）" data-page-node-id="rsiSplit0000001"></div>
+
         <!-- 右键菜单（空白=「限价/突破」两项下单；命中挂单线=仅「撤销此挂单」） -->
         <div class="ctx-menu" id="ctxMenu" hidden data-page-node-id="bU8z6Bea5F1ZtewX2alIJJ">
+          <!-- 画线右键专属项（2026-11-01）：命中画线时菜单只显示这一项 ——
+               「锁定」/ 已锁定时为「解除锁定」；下单 / 撤单三项同时隐藏。 -->
+          <button class="cm-item" id="cmLock" hidden data-page-node-id="cMlockItem00000001"></button>
           <button class="cm-item sell" id="cmA" hidden data-page-node-id="XY0nTOZJMyjb9NLL4PHjI6"></button>
           <button class="cm-item buy" id="cmB" hidden data-page-node-id="c0lvXGbUZGW7jb3W1iwCUC"></button>
           <button class="cm-item danger" id="cmC" hidden data-page-node-id="vEwrcNbAdI7IzKafeR0Hmh"></button>
@@ -144,7 +148,7 @@
         <div class="panel active" data-panel="hist" data-page-node-id="1gOLdwmSQPXVIrx91tM2zh">
           <div class="hist-head" data-page-node-id="KmMgBBVXsGJP79jiwg3XEP">
 <span class="sec-title" style="margin:0" data-page-node-id="xd6jFnqYzGIefyTTKqlvRb">历史成交记录</span>
-<!-- 删除能力于 2026-09-17 由用户本人撤销禁删规则后开放：单条（右键菜单，直接执行）/ 一键删除（本按钮，先弹确认，自动跳过星标与备注记录），删除后可「撤销」恢复上一批 -->
+<!-- 删除能力于 2026-09-17 由用户本人撤销禁删规则后开放：单条（右键菜单，直接执行）/ 一键删除（本按钮，先弹确认，自动跳过星标与已复盘记录），删除后可「撤销」恢复上一批 -->
 <span class="hist-acts" data-page-node-id="rTzlIOc4PgQ9l3syQVyNhk">
 <button class="mini-btn" id="btnUndoHist" hidden title="撤销上一次删除" data-page-node-id="uNd0HiStUnDoBtn0001">撤销</button>
 <button class="mini-btn danger" id="btnClearHist" title="一键删除当前标的的全部历史记录" data-page-node-id="cLr0HiStClearBtn01">一键删除</button>
@@ -169,15 +173,12 @@
   </main>
 </div>
 
-<!-- ============ 历史记录右键菜单（归类到收藏夹 / 添加备注 / 删除该记录） ============ -->
+<!-- ============ 历史记录右键菜单（归类到收藏夹 / 删除该记录） ============ -->
+<!-- 2026-10-30 用户定：右键菜单只保留两项 —— 复盘入口不进菜单，唯一入口是卡片上的「✎」。 -->
 <div class="ctx-menu" id="histMenu" hidden data-page-node-id="7sFWys7NCibPzpMIBcyq5G">
 <button class="cm-item" id="hmFav" data-act="fav" title="把该笔记录归入指定收藏夹" data-page-node-id="hmFavItem000001">归类到收藏夹 <span class="cm-caret" data-page-node-id="hmFavCaret0001">&#9656;</span></button>
 <!-- 收藏夹勾选面板：默认收起，点「归类到收藏夹」后就地展开，避免二级浮层在小屏被裁切 -->
 <div class="cm-favs" id="hmFavList" hidden data-page-node-id="hmFavList000001"></div>
-<div class="cm-sep" id="hmSepNote" data-page-node-id="hIsTMenuSep0001"></div>
-<!-- 备注入口（2026-09-20 调整）：只保留「添加备注」。已有备注时整项连同上方分隔线一起隐藏 ——
-     该情形下这个入口只能做「查看」，而「查看备注」已按用户要求移除（备注改在卡片画笔 / 收藏夹里看）。 -->
-<button class="cm-item" id="hmNote" data-act="note" data-page-node-id="bisn8FKYX4JeRCCI2PM9Tr">添加备注</button>
 <div class="cm-sep" data-page-node-id="hIsTMenuSep0002"></div>
 <button class="cm-item danger" id="hmDel" data-act="del" title="删除该记录" data-page-node-id="2VUbM50a0IzQV5Neeq59vU">删除该记录</button>
 </div>
@@ -245,6 +246,7 @@
 </div>
 
 <!-- ============ 一键删除确认弹窗（2026-09-17：批量删除必须先确认；单笔删除不弹） ============ -->
+
 <div class="modal-overlay" id="histWipeModal" hidden data-page-node-id="hIsTWipeModal001">
   <div class="modal modal-sm" data-page-node-id="hIsTWipeBody0001">
     <div class="modal-head" data-page-node-id="hIsTWipeHead0001">
@@ -252,12 +254,12 @@
       <button class="modal-x" id="btnWipeClose" title="关闭" data-page-node-id="hIsTWipeClose001">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="hIsTWipeMain0001">
-      <div class="hint wipe-scope" id="wipeScope" style="margin:0 0 8px" data-page-node-id="hIsTWipeScope001">将删除当前标的的历史记录。已归入收藏夹（带星标）或已写备注的记录会自动跳过、原样保留。</div>
+      <div class="hint wipe-scope" id="wipeScope" style="margin:0 0 8px" data-page-node-id="hIsTWipeScope001">将删除当前标的的历史记录。已归入收藏夹（带星标）或已完成复盘的记录会自动跳过、原样保留。</div>
       <div class="wipe-stat" data-page-node-id="hIsTWipeStat0001">
         <div class="wipe-row" data-page-node-id="hIsTWipeRowDel01"><span data-page-node-id="hIsTWipeDelLbl1">将删除</span><b class="wipe-del" id="wipeDelN" data-page-node-id="hIsTWipeDelN0001">0 条</b></div>
-        <div class="wipe-row" data-page-node-id="hIsTWipeRowKep01"><span data-page-node-id="hIsTWipeKepLbl1">自动保留（收藏夹 / 备注）</span><b class="wipe-keep" id="wipeKeepN" data-page-node-id="hIsTWipeKeepN01">0 条</b></div>
+        <div class="wipe-row" data-page-node-id="hIsTWipeRowKep01"><span data-page-node-id="hIsTWipeKepLbl1">自动保留（收藏夹 / 已复盘）</span><b class="wipe-keep" id="wipeKeepN" data-page-node-id="hIsTWipeKeepN01">0 条</b></div>
       </div>
-      <div class="hint" id="wipeNone" hidden style="margin:8px 0 0" data-page-node-id="hIsTWipeNone0001">当前标的没有可删除的记录：剩余记录都已归入收藏夹或已写备注，已全部保留。</div>
+      <div class="hint" id="wipeNone" hidden style="margin:8px 0 0" data-page-node-id="hIsTWipeNone0001">当前标的没有可删除的记录：剩余记录都已归入收藏夹或已完成复盘，已全部保留。</div>
       <div class="hint" style="margin:8px 0 0" data-page-node-id="hIsTWipeWarn0001">删除会立即写入浏览器本地存储，本项目没有云端备份。删除后可在本次会话内点列表右上角「撤销」恢复。</div>
     </div>
     <div class="modal-foot" data-page-node-id="hIsTWipeFoot0001">
@@ -297,25 +299,207 @@
 
 
 
-<!-- ============ 快捷键设置弹窗 ============ -->
-<div class="modal-overlay" id="keyModal" hidden data-page-node-id="AGHgPDc7aFt36nGU8xZdb9">
-  <div class="modal" data-page-node-id="pVhYaf2jY3pV3n1EMcXvFD">
-    <div class="modal-head" data-page-node-id="ekzZZ7YHUqTkPBWhiRc8Yy">
-      <b data-page-node-id="p1flJp7ekShpwpP58zmggW">自定义快捷键</b>
-      <button class="modal-x" id="btnKeyClose" title="关闭" data-page-node-id="9BCyKuq2M8eNzdLElkQWXD">&#10005;</button>
+<!-- ============ 指标设置弹窗（EMA + RSI） ============
+     2026-10-10 定稿：指标设置的唯一入口是顶栏右上角的「指标」按钮。
+     早先曾把 RSI 设置做成贴在副图左上角、悬停才浮出的图标条（TradingView 式），
+     现已按用户要求取消 —— 副图左上角不再有任何交互层，副图里只剩曲线与轨道。
+     面板里的每一项都是「改完立即生效 + 立刻写进 localStorage」，下次打开自动恢复。
+     原「快捷键设置弹窗」#keyModal 随自定义快捷键功能整体删除（2026-10-10）。 -->
+<div class="modal-overlay" id="indModal" hidden data-page-node-id="indModal0000001">
+  <div class="modal modal-sm" data-page-node-id="indModalBody0001">
+    <div class="modal-head" data-page-node-id="indModalHead0001">
+      <b data-page-node-id="indModalTitle001">指标</b>
+      <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
     </div>
-    <div class="modal-body" data-page-node-id="HxYlSQWMiwtGmDfmtH0YJt">
-      <div class="hint" style="margin:0 0 8px" data-page-node-id="wKhcPtXShzql26DICYsUei">点击按键框，然后按下想绑定的键。Delete / Esc 为固定功能，B / S / C / Z / X / 空格 / Alt（拓展工具）/ Tab（隐藏画线）为固定快捷键，均不可绑定；测量工具用鼠标侧前键（拇指前方那颗）选中。</div>
-      <div id="keyRows" data-page-node-id="MXRQrO9DlNQupaRmd8WH4u"></div>
+    <div class="modal-body" data-page-node-id="indModalMain0001">
+      <div class="hint" style="margin:0 0 10px" data-page-node-id="indModalHint001">改完立即生效并自动记住，下次打开自动恢复。RSI 与 MACD 共用主图下方那块副图区（都开时上下排列）；拖副图区的上边界可调高度，双击回到默认。</div>
+
+      <div class="ind-sec" data-page-node-id="indSecEma00001">
+        <div class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</div>
+        <label class="chk rsi-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"> 在主图显示 EMA</label>
+        <div class="rsi-grid" data-page-node-id="indEmaGrid0001">
+          <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
+          <input type="number" id="inpEmaLen" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
+          <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
+          <input type="color" id="colEma" class="rsi-col" data-page-node-id="indEmaCol00001">
+        </div>
+      </div>
+
+      <div class="ind-sec" data-page-node-id="indSecRsi00001">
+        <div class="ind-sec-t" data-page-node-id="indSecRsiTit01">RSI 副图</div>
+        <label class="chk rsi-on" data-page-node-id="indRsiOn000001"><input type="checkbox" id="chkRsiOn" data-page-node-id="indRsiOnChk001"> 在副图显示 RSI</label>
+        <label class="chk rsi-on" data-page-node-id="indRsiSig00001"><input type="checkbox" id="chkRsiSig" data-page-node-id="indRsiSigChk01"> 显示信号线（RSI 的移动平均）</label>
+        <div class="rsi-grid" data-page-node-id="indRsiGrid00001">
+          <label for="inpRsiLen" data-page-node-id="indRsiLbLen001">周期</label>
+          <input type="number" id="inpRsiLen" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indRsiInLen001">
+          <label for="inpRsiUp" data-page-node-id="indRsiLbUp0001">上轨</label>
+          <input type="number" id="inpRsiUp" class="rsi-num" min="1" max="99" step="1" data-page-node-id="indRsiInUp0001">
+          <label for="inpRsiDn" data-page-node-id="indRsiLbDn0001">下轨</label>
+          <input type="number" id="inpRsiDn" class="rsi-num" min="1" max="99" step="1" data-page-node-id="indRsiInDn0001">
+          <label for="colRsiLine" data-page-node-id="indRsiLbC10001">RSI 线</label>
+          <input type="color" id="colRsiLine" class="rsi-col" data-page-node-id="indRsiColL0001">
+          <label for="colRsiUp" data-page-node-id="indRsiLbC20001">上轨</label>
+          <input type="color" id="colRsiUp" class="rsi-col" data-page-node-id="indRsiColU0001">
+          <label for="colRsiDn" data-page-node-id="indRsiLbC30001">下轨</label>
+          <input type="color" id="colRsiDn" class="rsi-col" data-page-node-id="indRsiColD0001">
+          <label for="inpRsiSigLen" data-page-node-id="indRsiLbSg0001">信号周期</label>
+          <input type="number" id="inpRsiSigLen" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indRsiInSg0001">
+          <label for="colRsiSig" data-page-node-id="indRsiLbC40001">信号线</label>
+          <input type="color" id="colRsiSig" class="rsi-col" data-page-node-id="indRsiColS0001">
+        </div>
+      </div>
+
+      <div class="ind-sec" data-page-node-id="indSecMacd00001">
+        <div class="ind-sec-t" data-page-node-id="indSecMacdTit01">MACD 副图</div>
+        <label class="chk rsi-on" data-page-node-id="indMacdOn000001"><input type="checkbox" id="chkMacdOn" data-page-node-id="indMacdOnChk001"> 在副图显示 MACD</label>
+        <div class="rsi-grid" data-page-node-id="indMacdGrid0001">
+          <label for="inpMacdFast" data-page-node-id="indMacdLbFa0001">快线</label>
+          <input type="number" id="inpMacdFast" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indMacdInFa0001">
+          <label for="inpMacdSlow" data-page-node-id="indMacdLbSl0001">慢线</label>
+          <input type="number" id="inpMacdSlow" class="rsi-num" min="3" max="400" step="1" data-page-node-id="indMacdInSl0001">
+          <label for="inpMacdSig" data-page-node-id="indMacdLbSg0001">信号</label>
+          <input type="number" id="inpMacdSig" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indMacdInSg0001">
+          <label for="colMacdDif" data-page-node-id="indMacdLbC10001">DIF</label>
+          <input type="color" id="colMacdDif" class="rsi-col" data-page-node-id="indMacdColD0001">
+          <label for="colMacdDea" data-page-node-id="indMacdLbC20001">DEA</label>
+          <input type="color" id="colMacdDea" class="rsi-col" data-page-node-id="indMacdColE0001">
+          <label for="colMacdUp" data-page-node-id="indMacdLbC30001">柱（正）</label>
+          <input type="color" id="colMacdUp" class="rsi-col" data-page-node-id="indMacdColU0001">
+          <label for="colMacdDn" data-page-node-id="indMacdLbC40001">柱（负）</label>
+          <input type="color" id="colMacdDn" class="rsi-col" data-page-node-id="indMacdColN0001">
+        </div>
+      </div>
     </div>
-    <div class="modal-foot" data-page-node-id="v6mPkBwLA3iRic74iaii7K">
-      <button class="btn" id="btnKeyReset" data-page-node-id="oAijvft9yQGST3VlkmSv2r">恢复默认</button>
-      <span class="spacer" data-page-node-id="kT1XFIUfrVwAO26DhRgFau"></span>
-      <button class="btn primary" id="btnKeySave" data-page-node-id="Me5S3NGFzxeDaa5qW957gb">保存</button>
+    <div class="modal-foot" data-page-node-id="indModalFoot0001">
+      <button class="btn" id="btnIndReset" data-page-node-id="indModalReset01">恢复默认</button>
+      <span class="spacer" data-page-node-id="indModalSpacer01"></span>
+      <button class="btn primary" id="btnIndOk" data-page-node-id="indModalOk00001">关闭</button>
     </div>
   </div>
 </div>
 
+<!-- ===== 外观设置（2026-10-19）=====
+     顶栏「外观」按钮 → 居中弹窗。四组可调：
+       · 图表背景；
+       · K 线实体（涨 / 跌）、K 线边框（涨 / 跌）、影线（涨 / 跌）；
+       · 座右铭文案。
+     口径与「指标」面板一致：改完立即生效 + 立刻写进 localStorage（键 kline_theme_v1），
+     下次打开自动恢复。背景偏亮时网格线 / 坐标刻度 / 十字光标会自动切到深色口径
+     （见 js/chart.js 的 NEUTRAL_LIGHT），所以把背景改成白色也不会出现「刻度看不见」。
+     座右铭留空 = 回到默认那句「尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞」。 -->
+<div class="modal-overlay" id="themeModal" hidden data-page-node-id="themeModal000001">
+  <div class="modal modal-sm" data-page-node-id="themeModalBody001">
+    <div class="modal-head" data-page-node-id="themeModalHead001">
+      <b data-page-node-id="themeModalTitle1">外观</b>
+      <button class="modal-x" id="btnThemeClose" title="关闭" data-page-node-id="themeModalClose1">&#10005;</button>
+    </div>
+    <div class="modal-body" data-page-node-id="themeModalMain01">
+      <div class="hint" style="margin:0 0 10px" data-page-node-id="themeModalHint01">改完立即生效并自动记住。背景偏亮时，网格线与坐标刻度会自动换成深色，保证刻度看得清。</div>
+
+      <div class="ind-sec" data-page-node-id="themeSecBg00001">
+        <div class="ind-sec-t" data-page-node-id="themeSecBgTit01">图表背景</div>
+        <div class="rsi-grid" data-page-node-id="themeGridBg0001">
+          <label for="colBg" data-page-node-id="themeLbBg000001">背景</label>
+          <input type="color" id="colBg" class="rsi-col" data-page-node-id="themeColBg00001">
+        </div>
+      </div>
+
+      <div class="ind-sec" data-page-node-id="themeSecCdl0001">
+        <div class="ind-sec-t" data-page-node-id="themeSecCdlTit1">K 线</div>
+        <div class="rsi-grid" data-page-node-id="themeGridCdl001">
+          <label for="colCandleUp" data-page-node-id="themeLbCu000001">涨 · 实体</label>
+          <input type="color" id="colCandleUp" class="rsi-col" data-page-node-id="themeColCu00001">
+          <label for="colCandleDn" data-page-node-id="themeLbCd000001">跌 · 实体</label>
+          <input type="color" id="colCandleDn" class="rsi-col" data-page-node-id="themeColCd00001">
+          <label for="colBorderUp" data-page-node-id="themeLbBu000001">涨 · 边框</label>
+          <input type="color" id="colBorderUp" class="rsi-col" data-page-node-id="themeColBu00001">
+          <label for="colBorderDn" data-page-node-id="themeLbBd000001">跌 · 边框</label>
+          <input type="color" id="colBorderDn" class="rsi-col" data-page-node-id="themeColBd00001">
+          <label for="colWickUp" data-page-node-id="themeLbWu000001">涨 · 影线</label>
+          <input type="color" id="colWickUp" class="rsi-col" data-page-node-id="themeColWu00001">
+          <label for="colWickDn" data-page-node-id="themeLbWd000001">跌 · 影线</label>
+          <input type="color" id="colWickDn" class="rsi-col" data-page-node-id="themeColWd00001">
+        </div>
+      </div>
+
+      <div class="ind-sec" data-page-node-id="themeSecMotto1">
+        <div class="ind-sec-t" data-page-node-id="themeSecMottoT1">座右铭</div>
+        <input type="text" id="inpMotto" class="motto-inp" maxlength="24" placeholder="尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞" data-page-node-id="themeInpMotto01">
+        <div class="hint" style="margin:6px 0 0" data-page-node-id="themeMottoHint1">显示在回放条最左端。留空即恢复默认那句，最多 24 个字。</div>
+      </div>
+    </div>
+    <div class="modal-foot" data-page-node-id="themeModalFoot001">
+      <button class="btn" id="btnThemeReset" data-page-node-id="themeModalReset1">恢复默认</button>
+      <span class="spacer" data-page-node-id="themeModalSpacer1"></span>
+      <button class="btn primary" id="btnThemeOk" data-page-node-id="themeModalOk0001">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 随机起点设置（2026-10-20）=====
+     入口 = 回放条上「🎲 随机起点」的右键（左键仍然是直接执行一次随机）。
+     面板给出四个内置标的的勾选项（可同时多选）：点一次随机起点时，先在勾选的标的里
+     随机挑一个（不是当前那个就直接切过去），再在该标的里随机挑一个交易日落到开盘那根上。
+     勾选结果立刻写进 localStorage（键 kline_random_pick_v1），下次打开自动恢复；
+     至少要留一个标的（取消最后一项会被拒绝）。当前数据若是导入的 CSV / 示例数据，
+     随机起点只在本数据内跳，不会把刚导入的数据顶掉。 -->
+<div class="modal-overlay" id="randModal" hidden data-page-node-id="randModal00000001">
+  <div class="modal modal-sm" data-page-node-id="randModalBody0001">
+    <div class="modal-head" data-page-node-id="randModalHead0001">
+      <b data-page-node-id="randModalTitle001">随机起点</b>
+      <button class="modal-x" id="btnRandClose" title="关闭" data-page-node-id="randModalClose001">&#10005;</button>
+    </div>
+    <div class="modal-body" data-page-node-id="randModalMain0001">
+      <div class="hint" style="margin:0 0 10px" data-page-node-id="randModalHint001">勾选参与随机的标的（可多选）。点一次「🎲 随机起点」时，先从勾选的标的里随机挑一个，再在该标的里随机挑一个交易日作为起点。勾选立即生效并自动记住。</div>
+
+      <div class="ind-sec" data-page-node-id="randSecSym000001">
+        <div class="ind-sec-t" data-page-node-id="randSecSymTit01">参与随机的标的</div>
+        <div class="rand-list" data-page-node-id="randSymList00001">
+          <label class="chk rand-row" data-page-node-id="randRowBtc000001"><input type="checkbox" id="randSymBTCUSDT" data-page-node-id="randSymBtc00001"><span class="rand-name">BTC</span><span class="rand-desc">比特币 · 7×24 连续交易，无日界跳空</span></label>
+          <label class="chk rand-row" data-page-node-id="randRowXau000001"><input type="checkbox" id="randSymXAU" data-page-node-id="randSymXau00001"><span class="rand-name">XAU</span><span class="rand-desc">黄金 · 每日跳空收在北京时间 06:00 / 06:05</span></label>
+          <label class="chk rand-row" data-page-node-id="randRowNq0000001"><input type="checkbox" id="randSymNQ100" data-page-node-id="randSymNq000001"><span class="rand-name">NQ100</span><span class="rand-desc">纳指100 · 每日跳空收在北京时间 06:00 / 06:05</span></label>
+        </div>
+        <div class="rand-pick-count" id="randPickCount" data-page-node-id="randPickCount0001"></div>
+      </div>
+    </div>
+    <div class="modal-foot" data-page-node-id="randModalFoot0001">
+      <button class="btn" id="btnRandReset" data-page-node-id="randModalReset01">恢复默认</button>
+      <span class="spacer" data-page-node-id="randModalSpacer01"></span>
+      <button class="btn primary" id="btnRandOk" data-page-node-id="randModalOk00001">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 调色板（2026-10-21）：页面上每个取色控件点开的都是这一块。
+     骨架写在这里、色块由 js/palette.js 生成 —— 基础色卡 8 列 x 6 行，常用色区按存档渲染。
+     点色块立即生效（可以连着点比较），角标 ☆ 用来加入 / 移出常用色，Esc 或点面板外关闭。 -->
+<div class="pal-pop" id="palPop" hidden data-page-node-id="palPop000000001">
+  <div class="pal-head" data-page-node-id="palHead00000001">
+    <span class="pal-title" data-page-node-id="palTitle0000001">选择颜色</span>
+    <span class="pal-cur" data-page-node-id="palCurBox0000001"><i class="pal-cur-dot" id="palCurDot" data-page-node-id="palCurDot0000001"></i><b id="palCurHex" data-page-node-id="palCurHex0000001">#f0a020</b></span>
+    <button class="pal-x" id="palClose" title="关闭（Esc）" data-page-node-id="palClose00000001">&#10005;</button>
+  </div>
+  <div class="pal-body" data-page-node-id="palBody00000001">
+    <div class="pal-sec" data-page-node-id="palSecFav00000001">
+      <div class="pal-sec-t" data-page-node-id="palSecFavTit00001"><span>常用色</span><button class="pal-mini" id="palClearFav" title="清空全部常用色" data-page-node-id="palClearFav000001">清空</button></div>
+      <div class="pal-grid" id="palFavGrid" data-page-node-id="palFavGrid0000001"></div>
+      <div class="pal-empty" id="palFavEmpty" data-page-node-id="palFavEmpty000001">还没有常用色。点任意色块右下角的 ☆ 收藏，或在下方自己调一个。</div>
+    </div>
+    <div class="pal-sec" data-page-node-id="palSecBase0000001">
+      <div class="pal-sec-t" data-page-node-id="palSecBaseTit0001"><span>基础色卡</span></div>
+      <div class="pal-grid" id="palBaseGrid" data-page-node-id="palBaseGrid0000001"></div>
+    </div>
+    <div class="pal-sec" data-page-node-id="palSecCust0000001">
+      <div class="pal-sec-t" data-page-node-id="palSecCustTit0001"><span>自定义</span></div>
+      <div class="pal-custom" data-page-node-id="palCustom00000001">
+        <input type="color" id="palNative" class="pal-native" value="#f0a020" title="打开系统取色器" data-page-node-id="palNative00000001">
+        <input type="text" id="palHex" class="pal-hex" maxlength="7" placeholder="#f0a020" spellcheck="false" title="手填色值，回车生效" data-page-node-id="palHex0000000001">
+        <button class="btn" id="palAdd" title="把这个颜色加入常用色" data-page-node-id="palAdd00000000001">加入常用</button>
+      </div>
+      <div class="pal-err" id="palErr" data-page-node-id="palErr00000000001"></div>
+    </div>
+  </div>
+</div>
 <!-- 默认数据的设置入口在顶栏「标的」控件旁的「设为默认」按钮（见 <header> 里的 #btnSetDefault）：
      启动时不再弹窗询问，直接载入已指定的默认数据。 -->
 <div id="toast" class="toast" data-page-node-id="s078AlMvTvEbjtkZucNOW3"></div>
@@ -327,6 +511,7 @@
 <script src="data/btcusdt.js"></script>
 <script src="data/xau.js"></script>
 <script src="data/nq100.js"></script>
+<script src="js/palette.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

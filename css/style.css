@@ -94,18 +94,17 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .brand-text .t2{font-size:10px;color:var(--text-mute);line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap;}
 .actions{display:flex;gap:5px;align-items:center;}
 /* 座右铭（2026-09-22 立于顶栏右侧 → 2026-09-24 六次调整搬到回放条最左端，
-   即 ▶ 自动播放按钮腾出的空位；文案先追加「冷静，纪律，耐心，执着！」，
-   2026-09-25 再追加「不要欺骗自己！」，现共 36 字）。
-   字体（行楷栈，缺字体退楷体 / 衬线）与颜色（白色）沿用不变；
-   字号与字距按「整段必须在一行内完整显示」重新收紧 ——
-   全角字每字占 (1 + letter-spacing) em ≈ 1.03em ⇒ 整段宽 ≈ 37 × 字号；
-   回放条左侧可用宽 ≈ 视口宽 − 487px（右簇「随机起点 / 起始日期」≈ 254px + 两侧留白），
-   据此分两档定字号：
-     窄窗（< 1200px）1.15vw —— 900 / 1024 两档给出约 10.4 / 11.8px，
-       各留 30 / 96px 余量，不挤压右侧控件；
-     宽屏（≥ 1200px）可用宽富余，放回 1.45vw / 上限 20px —— 1360 档约 19.4px、
-       1380px 以上回到原来的 20px 观感（1200px 处仍有 68px 余量）。
-   末尾保留 nowrap + ellipsis 作为极限窄窗（< 880px）的兜底，正常窗口下不会触发。 */
+   即 ▶ 自动播放按钮腾出的空位；文案曾追加「冷静，纪律，耐心，执着！」，
+   2026-09-25 再追加「不要欺骗自己！」；2026-10-05 按用户要求整句换成短句，
+   2026-10-27 再按用户要求改为现文案「尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞」共 24 字）。
+   字体（行楷栈，缺字体退楷体 / 衬线）与颜色（白色）沿用不变。
+   字号与字距仍沿用 36 字时代定下的那套（用户 2026-10-05 明确选择「不改字号」）——
+   全角字每字占 (1 + letter-spacing) em ≈ 1.03em ⇒ 整段宽 ≈ 25 × 字号（24 字）：
+     窄窗（< 1200px）1.15vw —— 900 / 1024 / 1360 两档约 10.4 / 11.8px，整段约 260~296px；
+     宽屏（≥ 1200px）1.45vw / 上限 20px —— 1360 档约 19.4px，整段约 485px。
+   回放条左侧可用宽 ≈ 视口宽 − 487px，因此左端会留出一片空白 —— 这是有意保留的观感
+   （短句低调、不抢右侧控件），不是排版溢出。
+   末尾保留 nowrap + ellipsis 作为极限窄窗的兜底，正常窗口下不会触发。 */
 .motto{
   flex:0 1 auto;min-width:0;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   font-family:"STXingkai","华文行楷","KaiTi","楷体","STKaiti",serif;
@@ -122,8 +121,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 }
 .btn:hover{border-color:var(--line-strong);background:var(--panel-3);box-shadow:var(--shadow-1);}
 .btn:active{transform:translateY(.5px);}
-.btn.ghost{color:var(--text-dim);background:transparent;}
-.btn.ghost:hover{color:var(--text);background:var(--panel-2);}
 /* 危险主按钮（一键删除确认弹窗的「确认删除」） */
 .btn.danger{color:#fff;background:var(--sl);border-color:var(--sl);}
 .btn.danger:hover{background:#ff6a33;border-color:#ff6a33;color:#fff;}
@@ -151,15 +148,34 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .chart-wrap{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--panel);position:relative;}
 .chart-wrap.fs{position:fixed;inset:0;z-index:60;}
 
-/* ---- 工具栏 ---- */
+/* ---- 工具栏 ----
+   2026-10-10（第二次改版）：需求由「放不下就折行」改为「**单行完整展示、不换行、不溢出**」。
+   两次改版的共同前提是同一个事故：旧写法 nowrap + overflow-x:auto + 滚动条高度 0
+   会把尾部控件**静默裁掉**（≤1180px 时 RSI 入口整块看不见，而左边的「全屏」还在）。
+   现在单行成立靠三件事，缺一不可：
+     1) **腾内容** —— 移除「测量」「快捷键」两个功能与「RSI」入口（RSI 设置改挂副图左上角），
+        工具栏内容自然宽度从约 1024px 降到约 740px；
+     2) **流式压缩** —— 按钮字号与内边距改用 clamp(%)，窗口越窄按钮越紧凑，
+        不是把文字挤出去（按钮仍 white-space:nowrap，不会被压变形）；
+     3) **兜底可见** —— 仍保留 overflow-x:auto，但滚动条**给的是可见的 3px 细条**
+        （不再是 height:0 的隐形滚动）。正常窗口下内容放得下、滚动条不出现；
+        极端窄窗下它会出现，用户一眼看得见「还有东西在右边」，而不是静默丢失。
+   flex-wrap 保持 nowrap：换行会让工具栏长高、画布变矮，与「不换行」的要求相反。 */
 .toolbar{
-  height:var(--toolbar-h);flex:0 0 var(--toolbar-h);display:flex;align-items:center;gap:6px;
-  padding:0 10px;border-bottom:1px solid var(--line);background:var(--bg-2);
-  overflow-x:auto;flex-wrap:nowrap;
+  height:var(--toolbar-h);flex:0 0 var(--toolbar-h);display:flex;align-items:center;
+  gap:5px;
+  padding:0 8px;border-bottom:1px solid var(--line);background:var(--bg-2);
+  overflow-x:auto;overflow-y:hidden;flex-wrap:nowrap;
 }
-.toolbar::-webkit-scrollbar{height:0;}
-.tool-group{display:flex;gap:3px;align-items:center;}
-/* 分隔线两侧留出充足空白，避免相邻分组的按钮/下拉框拥挤重叠 */
+/* 兜底滚动条：只有真的溢出时才出现，且必须看得见（3px + 强调色） */
+.toolbar::-webkit-scrollbar{height:3px;}
+.toolbar::-webkit-scrollbar-track{background:transparent;}
+.toolbar::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:2px;}
+.toolbar::-webkit-scrollbar-thumb:hover{background:var(--text-mute);}
+/* 右侧常驻分组（周期 + 全屏）靠右；内容溢出时 margin-left:auto 自动失效，不会顶出一段空白 */
+#quickGroup{margin-left:auto;}
+.tool-group{display:flex;gap:3px;align-items:center;min-width:0;flex:0 0 auto;}
+/* 分隔线两侧留出空白，避免相邻分组的按钮/下拉框拥挤重叠 */
 .divider{width:1px;height:14px;background:var(--line);margin:0 5px;flex:0 0 auto;}
 .tool{
   border:1px solid transparent;background:transparent;color:var(--text-dim);
@@ -169,6 +185,21 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .tool:hover{background:var(--panel-3);color:var(--text);}
 .tool:active{transform:translateY(.5px);}
 .tool.active{background:var(--accent-soft);color:var(--accent-2);border-color:rgba(79,140,255,.4);font-weight:600;}
+/* 工具栏内的流式压缩：字号 / 内边距随窗口宽度收缩，保证单行放得下。
+   1360px 视口下与原来完全一致（10px / 7px），只有窗口变窄才开始收紧。 */
+.toolbar .tool{font-size:clamp(9px,0.75vw,10px);padding:0 clamp(3px,0.42vw,7px);}
+.toolbar .tool-group{gap:2px;}
+.toolbar .divider{margin:0 2px;}
+.toolbar .color-pick{width:16px;height:16px;}
+.toolbar .period-box select{min-width:56px;}
+/* ≤1000px（侧栏 220px，工具栏可用宽约 760px 以下）再收紧一档 */
+@media (max-width:1000px){
+  .toolbar{gap:4px;padding:0 6px;}
+  .toolbar .tool{font-size:9px;padding:0 3px;}
+  .toolbar .period-box select{min-width:48px;}
+  .toolbar .period-box .lbl{font-size:8px;}
+  .toolbar .color-pick{width:14px;height:14px;}
+}
 .chk{display:inline-flex;align-items:center;gap:3px;font-size:10px;color:var(--text-dim);cursor:pointer;white-space:nowrap;transition:color .12s;}
 .chk:hover{color:var(--text);}
 .chk input{margin:0;accent-color:var(--accent);width:11px;height:11px;}
@@ -179,6 +210,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* ---- 画布 ---- */
 .canvas-host{flex:1;position:relative;min-height:0;overflow:hidden;background:var(--panel);}
 #chart{position:absolute;inset:0;display:block;cursor:crosshair;}
+
 .legend{
   position:absolute;left:10px;top:6px;font-size:10.5px;color:var(--text-dim);
   display:flex;gap:9px;pointer-events:none;flex-wrap:wrap;font-variant-numeric:tabular-nums;
@@ -193,9 +225,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .drop-hint.on{display:flex;}
 /* 帮助面板（.help-card / .help-foot）已于 2026-09-30 整体删除：
    顶栏「帮助」按钮 2026-09-22 移除后面板即打不开（死 UI），现把 DOM / 绑定 / 样式一并清掉。 */
-.tag-amber{color:var(--warn);font-weight:600;}
-.tag-red{color:var(--sl);font-weight:600;}
-.tag-purple{color:var(--tp);font-weight:600;}
 
 /* ---- 右键菜单 ---- */
 .ctx-menu{
@@ -203,8 +232,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   border:1px solid var(--line-strong);border-radius:var(--radius);padding:3px;
   box-shadow:0 8px 24px rgba(0,0,0,.55);font-size:11px;
 }
-.cm-head{padding:5px 8px 6px;color:var(--text-mute);font-size:10px;letter-spacing:.02em;}
-.cm-head b{color:var(--text);font-variant-numeric:tabular-nums;font-weight:600;}
 .cm-item{
   display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--text);
   padding:5px 8px;border-radius:var(--radius-sm);font-size:11px;
@@ -213,6 +240,9 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .cm-item.buy{color:var(--up);}
 .cm-item.sell{color:var(--down);}
 .cm-item.danger{color:var(--sl);}
+/* 画线右键「解除锁定」（2026-11-01）：灰一档的文字 —— 与「锁定」的常规白字区分开，
+   一眼就能看出这条画线当前是被锁着的（不需要先读完整句文案） */
+.cm-item.lock-on{color:var(--text-dim);}
 .cm-sep{height:1px;background:var(--line);margin:3px 2px;}
 /* 右键菜单里的「归类到收藏夹 ▸」：箭头随展开状态旋转 90° */
 .cm-caret{float:right;color:var(--text-mute);font-size:9px;transition:transform .12s;}
@@ -233,6 +263,9 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .cm-fav .cm-chk{flex:0 0 auto;width:11px;color:var(--accent);font-size:11px;}
 .cm-fav .cm-fname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .cm-fav.on{color:var(--text);}
+/* 「系统自动收录、我还没手动收藏」的半勾态（2026-10-20）：实心 ● 且不抢眼 ——
+   一眼能看出「这笔在夹子里，但不是我自己收的」，点一下才变成 ✓ 并点亮星标。 */
+.cm-fav.auto .cm-chk{color:var(--text-mute);font-size:10px;}
 .cm-fav-n{flex:0 0 auto;color:var(--text-mute);font-size:10px;font-variant-numeric:tabular-nums;}
 .cm-fav-new{color:var(--accent);}
 /* .cm-empty（「还没有收藏夹」提示）已于 2026-09-20 随「收藏夹界面不放文字说明」一并移除 */
@@ -259,7 +292,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    .speeds 四个倍速档 / .rp-info 时间信息 / .status 播放状态文本。
    右侧一簇「随机起点 / 起始日期」仍靠分隔条的 margin-left:auto 推到最右（见上），
    回放条保持单行。 */
-/* ---- 起始日期：原生日期框 + 随日历浮出的「两日 / 全部」选项（2026-09-24 四次调整） ----
+/* ---- 起始日期：原生日期框 + 随日历浮出的「一日 / 全部」选项（2026-09-24 四次调整） ----
    日期选择仍是浏览器原生控件（弹层自带「年 → 月 → 日」逐层逐级切换，不可扩展）；
    两个选项改成紧贴日期框上方的浮条（原因见下）—— 点开日期控件（聚焦 = 系统日历弹出）时出现、
    选完日期或失焦（日历关闭）时消失，相当于挂在日历弹层上，平时不占工具栏宽度。 */
@@ -270,7 +303,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .mini input[type="date"]::-webkit-calendar-picker-indicator{
   opacity:1;cursor:pointer;margin-left:2px;
 }
-/* 日期跳转的「可看范围」两档：两日 / 全部 —— 只作用于「下一次」日期跳转。
+/* 日期跳转的「可看范围」两档：一日 / 全部 —— 只作用于「下一次」日期跳转。
    绝对定位：不参与工具栏排布，收起后工具栏仍是原来的单行。
    ★ 放在日期框**上方**：系统日历弹层是浏览器原生顶层控件、会盖住日期框下方整块区域
      （2026-09-24 真机实测：弹层上沿距日期框下沿仅 ~2px，浮条放下面就完全看不见），
@@ -328,8 +361,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 }
 .mini-btn:hover{background:var(--panel-3);color:var(--text);}
 .hint{font-size:10.5px;color:var(--text-dim);background:var(--panel-2);border-radius:var(--radius-sm);padding:5px 7px;margin-bottom:7px;line-height:1.55;border:1px solid var(--line-soft);}
-.quick{display:flex;gap:4px;flex-wrap:wrap;}
-.quick .tool{border:1px solid var(--line);background:var(--panel-2);}
 
 /* 快捷键提示（.kbd-hint / kbd / #kbdList）已于 2026-09-20 随「统计」页一并移除：
    自定义快捷键仍由工具栏「快捷键」弹窗统一管理，不再在侧栏重复展示一份只读清单。 */
@@ -343,32 +374,13 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .empty{color:var(--text-mute);text-align:center;padding:22px 0;font-size:11px;}
 .card{border:1px solid var(--line);border-radius:var(--radius);padding:6px 8px;margin-bottom:5px;background:var(--panel-2);}
 .card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-soft);}
-.card-head{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-bottom:4px;}
 .tag{font-size:10px;font-weight:600;padding:1px 5px;border-radius:3px;letter-spacing:.02em;}
 .tag.buy{background:var(--up-soft);color:var(--up);}
 .tag.sell{background:var(--down-soft);color:var(--down);}
 .tag.pend{background:rgba(240,160,32,.14);color:var(--warn);}
 .mono{font-variant-numeric:tabular-nums;}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:1px 7px;font-size:10.5px;color:var(--text-dim);}
-.grid2 span{display:flex;justify-content:space-between;}
-.grid2 b{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums;}
-.row-edit{display:flex;gap:3px;margin-top:5px;}
-.row-edit input{
-  flex:1;min-width:0;height:22px;border:1px solid var(--line);border-radius:var(--radius-sm);padding:0 5px;font-size:10.5px;
-  background:var(--panel-3);
-}
-.row-edit input:focus{outline:none;border-color:var(--accent);}
-.acts{display:flex;gap:3px;margin-top:5px;}
-.acts button{
-  flex:1;height:22px;border:1px solid var(--line);background:var(--panel-3);border-radius:var(--radius-sm);color:var(--text-dim);font-size:10.5px;
-}
-.acts button:hover{background:#29303f;color:var(--text);}
-.acts button.danger:hover{background:var(--up-soft);color:var(--up);border-color:rgba(255,93,108,.45);}
-.acts button.ok:hover{background:var(--accent-soft);color:var(--accent);border-color:rgba(79,140,255,.45);}
 .pnl-up{color:var(--up) !important;font-weight:600;}
 .pnl-down{color:var(--down) !important;font-weight:600;}
-/* 浮动盈亏百分比（跟随金额颜色，字号略小、非加粗，作为金额旁的补充） */
-.pnl-pct{font-style:normal;font-weight:600;font-size:10.5px;opacity:.85;margin-left:2px;}
 
 /* ---- 收藏夹（2026-09-20 取代原「统计」页） ----
    原统计页的 .stats-grid / .stats-block / .stat / #equityCanvas 样式已随功能整体删除。 */
@@ -376,16 +388,29 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .fav-acts{display:flex;align-items:center;gap:4px;flex:0 0 auto;}
 /* .fav-tip（收藏夹顶部说明行）已于 2026-09-20 按用户要求删除 —— 收藏夹面板内不再有任何文字说明 */
 .fav-card{margin-bottom:6px;}
+/* ---- 收藏夹手动排序（2026-10-18）----
+   手势：按住标题行上下拖动，位移 < 4px 仍当点击（照旧展开 / 收起）。
+   侧栏可用宽仅 199px，不再加一个抓手图标（会挤掉名称）—— 光标换成 grab 作为唯一提示，
+   悬停 tooltip 里写明「按住上下拖动可调整顺序」。
+   落点用 inset 阴影画一条 2px 的插入线；.card 本身没有 box-shadow，不会互相覆盖。 */
+.fav-card.dragging{opacity:.55;user-select:none;}
+.fav-card.drop-before{box-shadow:inset 0 2px 0 var(--accent);}
+.fav-card.drop-after{box-shadow:inset 0 -2px 0 var(--accent);}
 /* 标题行：折叠箭头 + 名称（唯一可收缩项）+ 重命名/删除按钮。
-   名称与按钮分置两端，名称过长时省略号截断，绝不挤压右侧按钮、也不折行。 */
+   名称与按钮分置两端，名称过长时省略号截断，绝不挤压右侧按钮、也不折行。
+   cursor 用 grab（不是 pointer）：整条标题行同时是「点击展开」与「按住拖动排序」的手势入口。 */
 .fav-title{
-  display:flex;align-items:center;gap:4px;cursor:pointer;
+  display:flex;align-items:center;gap:4px;cursor:grab;
   flex-wrap:nowrap;overflow:hidden;white-space:nowrap;
   font-size:11px;color:var(--text);
 }
 .fav-caret{flex:0 0 auto;width:10px;color:var(--text-dim);font-size:9px;transition:transform .12s;}
 .fav-card.open .fav-caret{transform:rotate(90deg);}
 .fav-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
+/* 系统自动夹的「自动」徽章（2026-10-20 加的那一块）已于 2026-11-02 整块删除：
+ * 七个交易类型子项夹上线后，这 9px 小方块加上 4px 间距会把标题挤成「阻力形态…」，
+ * 而用户要求标题（≤6 字）必须完整显示。标识语义改由标题行的 title 悬停在承载，
+ * 名称独占整行宽度 —— 侧栏 199px 里不再有任何非必要的行内装饰。 */
 .fav-acts2{flex:0 0 auto;display:flex;align-items:center;gap:2px;}
 .fav-btn{
   flex:0 0 auto;width:18px;height:18px;line-height:16px;padding:0;border:0;border-radius:4px;
@@ -417,36 +442,40 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .fav-member-row .fav-pnl{margin-left:auto;font-weight:600;font-size:10.5px;font-variant-numeric:tabular-nums;}
 /* 成员行的「✎」画笔：在收藏夹里就地编辑该笔备注（与「历史」里的画笔是同一份数据）。
    有备注时高亮（.on），编辑中反白（.editing），与历史卡片的画笔语义完全一致。 */
-.fav-note-btn{
+.fav-rv-btn{
   flex:0 0 auto;width:16px;height:16px;line-height:14px;padding:0;border:0;border-radius:3px;
   background:transparent;color:var(--text-mute);font-size:10px;cursor:pointer;text-align:center;
 }
-.fav-note-btn:hover{color:var(--accent);background:var(--panel-3);}
-.fav-note-btn.on{color:var(--accent);}
-.fav-note-btn.editing{color:#fff;background:var(--accent);}
-.fav-note-btn.editing:hover{color:#fff;background:var(--accent);}
+.fav-rv-btn:hover{color:var(--accent);background:var(--panel-3);}
+.fav-rv-btn.on{color:var(--accent);}
+.fav-rv-btn.editing{color:#fff;background:var(--accent);}
+.fav-rv-btn.editing:hover{color:#fff;background:var(--accent);}
 /* （2026-09-22 交互改版）成员行的「⚑」归类按钮与 #favTagMenu 浮层已整体移除：
    收藏夹里右键成员弹出与「历史」页签同一套 #histMenu，归类不再走旗子入口。 */
 /* 备注行（2026-09-22 交互改版）——缩进到方向标签右侧并以细竖线标示，**恒为 1 行收起显示**：
    只有点击成员（备注文字也算点击成员）或点「✎」才打开编辑器，不再有只读展开 / 收起开关，
    行尾箭头（.fav-note-caret）与 .clampable 实测逻辑已随之一并删除。
    word-break:break-word 兜住超长英文/无空格串，绝不横向溢出 199px 的侧栏。 */
-.fav-member-note{
+.fav-member-rv{
   display:flex;align-items:flex-start;gap:2px;
   margin:0 0 1px 22px;padding-left:5px;border-left:2px solid var(--line);
   cursor:pointer;user-select:none;
 }
-.fav-member-note:hover{border-left-color:var(--text-mute);}
-.fav-member-note:hover .fav-note-txt{color:var(--text-dim);}
-.fav-note-txt{
+.fav-member-rv:hover{border-left-color:var(--text-mute);}
+.fav-member-rv:hover .fav-rv-txt{color:var(--text-dim);}
+.fav-rv-txt{
   flex:1 1 auto;min-width:0;
   font-size:10px;line-height:1.45;color:var(--text-dim);
   white-space:normal;word-break:break-word;overflow-wrap:anywhere;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;
 }
-/* 收藏夹侧的备注编辑器：与历史侧 .note-editor 同款，只是嵌在成员条目的备注位置上 */
-.fav-note-editor{margin:1px 0 2px 22px;}
-.fav-note-editor textarea{min-height:48px;}
+/* 收藏夹侧的复盘入口：与历史侧 .rv-box 同款，只是嵌在成员条目的备注位置上 */
+.fav-rv-box{margin:1px 0 2px 22px;}
+.fav-rv-box textarea{min-height:44px;}
+/* 收藏夹成员里再窄一档（比侧栏还少 22px 缩进）：锁定块内边距与字号各收一点，
+ * 六段才不会被挤成一条竖条（2026-10-27 与历史侧同步后新增） */
+.fav-rv-box .rv-lock{padding:5px 6px;margin-bottom:5px;}
+.fav-rv-box .rv-lock-row{font-size:10.5px;}
 /* .fav-empty（空收藏夹占位文案）已于 2026-09-20 按用户要求删除 */
 /* 弹窗内的名称输入行 */
 .fav-rm{
@@ -494,6 +523,22 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .hist-card:hover{border-color:var(--line-strong);background:var(--panel-3);}
 /* 按天分组 */
 .hist-group{margin-bottom:9px;}
+/* 同一天内的「训练场次」分隔（2026-10-30 需求）
+   -----------------------------------------------------------------
+   一天里上午 / 下午 / 晚上各练一轮时，用一条细虚线把当天的卡片切成几段，
+   复盘时一眼能分清「这几笔是同一场」。
+   刻意做得很轻，理由：
+     · 1px dashed + 弱色（--line-strong），远看仍是「一天的连续记录」，
+       层级必须低于按天分组头（那是实线 + 日期 + 笔数），不能抢主结构；
+     · 不加文字、不加背景、不加笔数 —— 用户明确要求「不要造成大的分隔、不影响整体性」；
+     · 上下留白 6 / 7px，比卡片间距（5px）略大一点点，靠间距差就能读成「分界」，
+       不必靠加重线条；左右缩进 2px 与卡片描边对齐。
+   注意：`.hist-card{margin-bottom:5px}` 与这里的 margin-top 会发生外边距折叠
+   （实际取 6px），这是预期的 —— 不要改成更大的值，否则一天十几笔会被切得很散。 */
+.hist-sess{
+  height:0;margin:6px 2px 7px;
+  border-top:1px dashed var(--line-strong);
+}
 /* 按天分组头：左侧日期 + 右侧「N 笔 · 胜率 X%」，必须**始终单行**且不溢出 220px 侧栏。
    不同系统的字体渲染宽度差异很大（系统「最小字号」设置、Segoe UI/微软雅黑等字体替换
    会让同样文案宽出 1.5 倍以上），只靠固定字号并不保险，所以从结构上锁死：
@@ -525,6 +570,10 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    历史卡片与收藏夹成员行共用同一个 pnlPctTxt() 口径，两处列表显示完全一致。
    定宽右对齐，缺 entry/qty 的旧记录留空占位，保证「画笔 / 星标」两列仍水平对齐。 */
 .hist-pnl{margin-left:auto;font-weight:600;font-size:11px;min-width:54px;text-align:right;}
+/* 【已移除】合并组角标 .hist-grp（2026-10-04 定稿）：
+   被一次性合并结算的那几笔在历史列表里不做任何特殊标注、不单独区分展示，
+   与普通交易的卡片完全一致 —— 只保留「方向 + 盈亏百分比 + 画笔 + 星标」四件套。
+   记录里的 groupId / groupIdx / groupQty 仅作关联留档，不参与渲染，故此处样式一并删除。 */
 /* 星标（2026-09-20 改造）：不再是可点的「收藏」按钮，而是**收藏夹归类的派生指示** ——
    已归入任一收藏夹的记录显示金色实心★；未归类的记录**完全不渲染该元素**（既无空心☆、也不可点）。
    归类 / 取消归类 / 删收藏夹 / 删记录 / 撤销删除后，由 renderHistory() 重算（见 syncHistStarFields）。 */
@@ -537,22 +586,22 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* 卡片「✎」小画笔按钮：点击直接打开/收起备注；有备注高亮；编辑中（激活态）强提示。
  * 点击识别范围放大到 26px（原 16px，约 2.6× 命中面积），显著降低误触；
  * 编辑激活态用「反白高亮 + 外环 + 图标切换 + 提示文字」多重标识，便于明确判断当前选中项。 */
-.hist-note-btn{
+.hist-rv-btn{
   flex:0 0 auto;width:26px;height:26px;line-height:26px;padding:0;margin-left:3px;
   border:0;border-radius:7px;background:transparent;
   color:var(--text-mute);font-size:15px;cursor:pointer;text-align:center;opacity:.7;
   box-sizing:border-box;position:relative;
   transition:background .12s,color .12s,box-shadow .12s,opacity .12s,transform .08s;
 }
-.hist-note-btn:hover{color:var(--accent);opacity:1;background:var(--panel-3);}
-.hist-note-btn:active{transform:scale(.92);}
-.hist-note-btn.on{color:var(--accent);opacity:1;}
+.hist-rv-btn:hover{color:var(--accent);opacity:1;background:var(--panel-3);}
+.hist-rv-btn:active{transform:scale(.92);}
+.hist-rv-btn.on{color:var(--accent);opacity:1;}
 /* 激活态：当前正在编辑该笔备注——反白高亮 + 蓝色外环，与「仅有备注」状态明显区分 */
-.hist-note-btn.editing{
+.hist-rv-btn.editing{
   color:#fff;background:var(--accent);opacity:1;
   box-shadow:0 0 0 3px rgba(79,140,255,.28);
 }
-.hist-note-btn.editing:hover{color:#fff;background:var(--accent);}
+.hist-rv-btn.editing:hover{color:#fff;background:var(--accent);}
 
 /* ---- 弹窗 ---- */
 .modal-overlay{
@@ -579,16 +628,40 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   border-radius:var(--radius-sm);padding:5px 7px;color:var(--text);font-family:inherit;font-size:11.5px;line-height:1.6;
 }
 .modal textarea:focus{outline:none;border-color:var(--accent);}
-/* 内联备注编辑器：展开在对应历史卡片正下方（右侧栏内，不弹独立窗口） */
-.note-editor{
+/* 复盘入口展开区：在对应历史卡片正下方（右侧栏内，不弹独立窗口） */
+.rv-box{
   margin:2px 0 4px;padding:7px 8px;border:1px solid var(--line);
   border-radius:8px;background:var(--panel-2);
 }
-.note-editor textarea{width:100%;min-height:64px;line-height:1.6;resize:none;overflow:hidden;}
-.note-editor .hint{font-size:10.5px;color:var(--text-mute);margin-top:4px;}
+.rv-box textarea{width:100%;min-height:64px;line-height:1.6;resize:none;overflow:hidden;}
+.rv-box .hint{font-size:10.5px;color:var(--text-mute);margin-top:4px;}
 
 /* ---- 斐波那契比例设置 ---- */
 .modal-sm{width:360px;}
+/* RSI 指标设置面板（2026-10-10）：左侧标签 + 右侧控件两列网格；
+   色块用原生 <input type=color>，与画线工具栏的颜色选择同一套外观。 */
+.rsi-on{display:flex;margin-bottom:9px;font-size:11px;}
+.rsi-grid{display:grid;grid-template-columns:auto 1fr;gap:7px 10px;align-items:center;}
+.rsi-grid>label{font-size:10.5px;color:var(--text-dim);}
+.rsi-num{
+  width:100%;height:24px;border:1px solid var(--line);border-radius:var(--radius-sm);
+  padding:0 7px;background:var(--panel-2);color:var(--text);font-size:11px;
+  font-variant-numeric:tabular-nums;transition:border-color .12s,box-shadow .12s;
+}
+.rsi-num:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(41,98,255,.16);outline:none;}
+.rsi-col{
+  width:100%;height:24px;padding:1px;border:1px solid var(--line);border-radius:var(--radius-sm);
+  background:var(--panel-2);cursor:pointer;
+}
+.rsi-col::-webkit-color-swatch-wrapper{padding:0;}
+.rsi-col::-webkit-color-swatch{border:none;border-radius:2px;}
+/* 外观面板里的座右铭输入框（2026-10-19）：与其它输入框同一尺寸，占满整行 */
+.motto-inp{
+  width:100%;height:24px;border:1px solid var(--line);border-radius:var(--radius-sm);
+  padding:0 7px;background:var(--panel-2);color:var(--text);font-size:11px;
+  transition:border-color .12s,box-shadow .12s;
+}
+.motto-inp:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(41,98,255,.16);outline:none;}
 .fib-row{
   display:flex;align-items:center;gap:5px;margin-bottom:4px;
 }
@@ -607,19 +680,27 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 }
 .fib-presets span{font-size:10px;color:var(--text-mute);}
 
-/* ---- 快捷键设置 ---- */
-.km-row{
-  display:flex;align-items:center;justify-content:space-between;
-  padding:4px 0;border-bottom:1px solid var(--line-soft);
+/* ---- 快捷键设置（.km-row / .km-name / .km-key）已于 2026-10-10 整体删除：
+        自定义快捷键功能连同工具栏「快捷键」按钮与设置弹窗一并移除，样式不再需要。 ---- */
+
+/* ---- RSI 副图分隔条（2026-10-10） ----
+   副图上边界那一条 9px 高的拖拽条：上下拖 = 压缩 / 拉伸副图高度，双击回到默认。
+   left/top/width 由 js/app.js 的 syncRsiSplit() 跟随副图矩形（chart.rsiPane）同步；
+    RSI 关闭或绘图区放不下副图时它自己 hidden。
+   ★ 副图区域没有任何「设置入口」了（原左上角悬停浮出的图标条已按用户要求取消），
+     指标设置统一走顶栏「指标」按钮 → #indModal。 */
+.rsi-split{
+  position:absolute;z-index:11;height:9px;cursor:ns-resize;background:transparent;
 }
-.km-row:last-child{border-bottom:0;}
-.km-name{font-size:11px;color:var(--text);}
-.km-key{
-  min-width:64px;height:24px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
-  color:var(--text);font-weight:600;font-size:10.5px;
+.rsi-split::before{
+  content:'';position:absolute;left:0;right:0;top:4px;height:1px;
+  background:var(--line-strong);opacity:0;transition:opacity .12s,background .12s;
 }
-.km-key:hover{border-color:var(--accent);}
-.km-key.capturing{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);}
+.rsi-split:hover::before,.rsi-split.dragging::before{opacity:1;background:var(--accent);}
+
+/* 指标设置弹窗里的分组（EMA 一段、RSI 一段） */
+.ind-sec + .ind-sec{margin-top:12px;padding-top:11px;border-top:1px solid var(--line);}
+.ind-sec-t{font-size:11px;color:var(--text);font-weight:600;letter-spacing:.04em;margin-bottom:8px;}
 
 @media (max-width:1100px){
   .side{width:220px;flex-basis:220px;}
@@ -649,3 +730,121 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .ds-def.on{color:var(--accent);border-color:var(--accent);background:var(--panel-3);}
 .ds-def.on .star{color:var(--accent);}
 .ds-def:disabled{color:var(--text-mute);opacity:.5;cursor:not-allowed;}
+
+/* ============ 随机起点设置弹窗（2026-10-20）============
+   入口 = 回放条「🎲 随机起点」的右键；左键仍是直接执行一次随机。
+   四个标的各一行勾选（可多选，至少留一项），勾选结果立即落盘（kline_random_pick_v1）。
+   口径与「指标」「外观」两个面板一致：改完立即生效、下次打开自动恢复。 */
+.rand-list{display:flex;flex-direction:column;gap:2px;}
+.rand-row{
+  display:flex;align-items:flex-start;gap:6px;margin:0;padding:4px 6px;
+  font-size:11px;color:var(--text);white-space:normal;line-height:1.5;
+  border-radius:var(--radius-sm);transition:background .12s;
+}
+.rand-row:hover{background:var(--panel-2);}
+.rand-row input{margin-top:2px;flex:0 0 auto;}
+.rand-row .rand-name{font-weight:600;flex:0 0 54px;}
+.rand-row .rand-desc{color:var(--text-dim);font-size:10px;}
+.rand-row input:disabled + .rand-name{color:var(--text-mute);}
+.rand-pick-count{font-size:10.5px;color:var(--text-dim);margin-top:8px;line-height:1.5;word-break:break-all;}
+
+/* ============ 调色板：方格色块（2026-10-21）============
+   页面上每个取色控件外面都包了一层 .pal-wrap：里面仍是原生 input[type=color]（当前颜色就靠它显示，
+   值一变色块自己跟着变，app 里的同步逻辑一行都不用改），上面盖一层透明 .pal-hit 接点击 ——
+   点开的是我们自己的方格色卡面板，不再是系统取色器。 */
+.pal-wrap{position:relative;display:inline-flex;line-height:0;flex:0 0 auto;vertical-align:middle;}
+.pal-wrap > input[type=color]{pointer-events:none;}
+.pal-hit{
+  position:absolute;left:0;top:0;right:0;bottom:0;cursor:pointer;
+  border-radius:var(--radius-sm);transition:box-shadow .12s;
+}
+.pal-hit:hover{box-shadow:0 0 0 2px rgba(41,98,255,.55);}
+/* 参数面板里色块本来就是整格宽，外层也要跟着撑满 */
+.rsi-grid .pal-wrap{width:100%;}
+/* .chk 里原来那 4px 左间距挪到外层，避免缩进翻倍 */
+.chk .pal-wrap{margin-left:4px;}
+.chk .pal-wrap .color-pick{margin-left:0;}
+
+/* ---- 弹层本体 ---- */
+.pal-pop{
+  position:fixed;z-index:130;width:272px;
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;
+  box-shadow:0 18px 44px rgba(0,0,0,.55);
+}
+.pal-pop[hidden]{display:none;}
+.pal-head{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);}
+.pal-title{font-size:11.5px;font-weight:600;color:var(--text);}
+.pal-cur{margin-left:auto;display:flex;align-items:center;gap:5px;}
+.pal-cur-dot{
+  width:14px;height:14px;border-radius:3px;border:1px solid var(--line);
+  background:#f0a020;display:inline-block;
+}
+.pal-cur b{font-size:10.5px;color:var(--text-dim);font-variant-numeric:tabular-nums;font-weight:500;}
+.pal-x{
+  width:18px;height:18px;padding:0;border:0;background:transparent;color:var(--text-dim);
+  cursor:pointer;font-size:11px;line-height:1;border-radius:3px;flex:0 0 auto;
+}
+.pal-x:hover{background:var(--panel-2);color:var(--text);}
+.pal-body{padding:8px 10px 9px;max-height:min(68vh,470px);overflow:auto;}
+.pal-sec + .pal-sec{margin-top:10px;}
+.pal-sec-t{
+  display:flex;align-items:center;justify-content:space-between;
+  font-size:10.5px;color:var(--text-dim);margin-bottom:6px;
+}
+.pal-mini{
+  height:18px;padding:0 7px;border:1px solid var(--line);background:var(--panel-2);
+  color:var(--text-dim);border-radius:3px;font-size:10px;cursor:pointer;
+}
+.pal-mini:hover:not(:disabled){color:var(--text);border-color:var(--accent);}
+.pal-mini:disabled{opacity:.4;cursor:default;}
+
+/* ---- 方格色块 ---- */
+.pal-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;}
+.pal-sw{
+  position:relative;width:100%;height:auto;aspect-ratio:1/1;min-height:22px;padding:0;
+  border:1px solid rgba(255,255,255,.12);border-radius:4px;cursor:pointer;
+  transition:transform .1s,box-shadow .1s;
+}
+.pal-sw:hover{transform:scale(1.12);box-shadow:0 0 0 2px rgba(41,98,255,.6);z-index:1;}
+.pal-sw.sel{box-shadow:0 0 0 2px var(--accent);}
+.pal-sw.on{border-color:var(--accent);}
+/* 角标：☆ 未收藏 / ★ 已收藏。带一个深色圆底 —— 白格 / 浅粉格上也能看清
+   （纯白星星压在白格上等于没有）。触屏没有 hover，所以默认就半亮显示。 */
+.pal-star{
+  position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;
+  display:flex;align-items:center;justify-content:center;
+  font-size:8px;line-height:1;color:#fff;
+  background:rgba(0,0,0,.55);border-radius:50%;opacity:.7;pointer-events:auto;
+}
+.pal-sw:hover .pal-star,.pal-sw.on .pal-star{opacity:1;}
+.pal-sw.on .pal-star{color:#fbbf24;background:rgba(0,0,0,.72);}
+.pal-empty{font-size:10px;color:var(--text-dim);line-height:1.6;padding:1px 0 0;}
+.pal-empty[hidden]{display:none;}
+
+/* ---- 自定义 ---- */
+.pal-custom{display:flex;align-items:center;gap:6px;}
+.pal-native{
+  width:24px;height:24px;padding:1px;border:1px solid var(--line);border-radius:var(--radius-sm);
+  background:var(--panel-2);cursor:pointer;flex:0 0 auto;
+}
+.pal-native::-webkit-color-swatch-wrapper{padding:0;}
+.pal-native::-webkit-color-swatch{border:0;border-radius:2px;}
+.pal-hex{
+  flex:1;min-width:0;height:24px;border:1px solid var(--line);border-radius:var(--radius-sm);
+  padding:0 7px;background:var(--panel-2);color:var(--text);font-size:11px;
+  font-variant-numeric:tabular-nums;text-transform:lowercase;
+}
+.pal-hex:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(41,98,255,.16);outline:none;}
+.pal-custom .btn{height:24px;padding:0 9px;font-size:11px;flex:0 0 auto;}
+.pal-err{min-height:12px;margin-top:4px;font-size:10px;line-height:1.4;color:var(--text-dim);}
+.pal-err.ok{color:#2ebd85;}
+.pal-err.bad{color:#e34d59;}
+
+/* 历史卡片 / 收藏夹的「复盘」编辑框（备注区里唯一可编辑的区域） */
+.rv-edit{margin-top:6px;}
+.rv-edit-hd{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--text-dim);margin:0 0 4px;}
+.rv-edit-hd b{font-weight:600;color:var(--text);}
+.rv-edit textarea{width:100%;min-height:52px;line-height:1.6;resize:none;overflow:hidden;
+  font-family:inherit;font-size:11.5px;padding:5px 7px;border-radius:var(--radius-sm);
+  border:1px solid var(--line);background:var(--panel-3);color:var(--text);}
+.rv-edit textarea:focus{outline:none;border-color:var(--accent);}

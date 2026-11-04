@@ -60,6 +60,25 @@
   var RECT_EDGE_W = 8;
   var RECT_CORNER_R = 5;
 
+  /* 画线锁定（2026-11-01）：
+   *  · 存在每条画线自己的 d.locked 上 —— 实例级、会话态，与画线数据同生命周期（不落盘）；
+   *  · 锁定后：拖不动、缩不了、双击不进编辑器、Delete / 单独 Ctrl / 工具栏删除统统无效；
+   *  · 仍然可以**左键选中**（否则「选中后右键菜单解除锁定」这条路就断了）；
+   *  · **外观零变化**（2026-11-01 同日第二轮，用户要求「不要再加任何边框或图标标识」）：
+   *    本体照常画，**不加外接框、不加四角角标、不加小锁徽标**，选中也不出手柄。
+   *    锁定的唯一可见差别是「选中了也没有手柄」；点击它等同点空白 —— 屏幕照常平移，
+   *    要解锁就走右键菜单（文案会变成「解除锁定」）。 */
+
+  /* 文字框手动缩放（2026-10-24）：
+   *  · 倍数存在**该条画线自己的** d.scale 上 —— 不进 toolCfg、不落 localStorage，
+   *    故新建文字永远是默认尺寸，改一个框不会牵连任何别的框（一次性、实例级）；
+   *  · 倍数与图表自身缩放 _zoomK 相乘 ⇒ 手动调过的框在图表放大缩小时仍按比例跟随；
+   *  · 字号 / 行高 / 内边距 / 背景框全部由同一个 k 推导 ⇒ 内容与框同步伸缩，
+   *    不会出现「框变大了字没变、里面一片空」或「字溢出框外」。 */
+  var TEXT_SCALE_MIN = 0.4;    // 最小 40%：再小连手柄都抓不住，字也糊成一团
+  var TEXT_SCALE_MAX = 6;      // 最大 600%：再大一块标注就吃掉整个绘图区
+  var TEXT_SCALE_HANDLE = -7;  // 命中编码：文字框右下角缩放柄（与矩形 -1~-6 不冲突）
+
   function Drawings() {
     this.items = [];
     this.seq = 1;
@@ -74,6 +93,10 @@
      * 只影响「显示与交互」，不删除任何数据：items 原样保留，再按一次 Tab 完整还原。
      * 纯会话态，不写 localStorage（刷新回到显示态）。 */
     this.hidden = false;
+    /* 文字框缩放的三件常量对外暴露：app 里判「是不是缩放柄」不必再硬编码 -7 */
+    this.TEXT_SCALE_MIN = TEXT_SCALE_MIN;
+    this.TEXT_SCALE_MAX = TEXT_SCALE_MAX;
+    this.TEXT_SCALE_HANDLE = TEXT_SCALE_HANDLE;
     this.toolCfg = this._loadCfg();
     this._applyCfg();
   }
@@ -134,6 +157,7 @@
       item.color = item.color || this.color;
       item.dash = (item.dash == null) ? this.dash : !!item.dash;
       item.width = item.width || 1.6;
+      item.locked = !!item.locked;     // 锁定标记（2026-11-01）：新建的画线默认不锁
       if ((item.type === 'fib' || item.type === 'fibext') && (!item.levels || !item.levels.length)) {
         item.levels = this.getDefaultLevels(item.type);
       }
@@ -147,10 +171,48 @@
     },
     removeSelected: function () {
       if (this.selectedId == null) return false;
+      /* 锁定的画线不可删（2026-11-01）：Delete / Backspace / 单独 Ctrl / 工具栏「删除」
+       * 全都经过这里 —— 一个闸门管住四条路。要删先解除锁定。 */
+      if (this.isLocked(this.selectedId)) return false;
       this.remove(this.selectedId);
       return true;
     },
     clear: function () { this.items = []; this.selectedId = null; },
+
+    /* ---------- 锁定（2026-11-01） ---------- */
+    isLocked: function (id) {
+      var d = this.getById(id);
+      return !!(d && d.locked);
+    },
+    /* 当前选中项是否锁定 —— app 用它决定要不要给「已锁定」的提示文案 */
+    lockedSelected: function () {
+      return this.isLocked(this.selectedId);
+    },
+    setLocked: function (id, on) {
+      var d = this.getById(id);
+      if (!d) return false;
+      d.locked = !!on;
+      return true;
+    },
+    toggleLock: function (id) {
+      var d = this.getById(id);
+      if (!d) return null;
+      d.locked = !d.locked;
+      return d.locked;
+    },
+    /* 「清除全部画线」用：锁定项一律保留（2026-11-01）。
+     * 锁定的本意就是防误删，若全清按钮能把锁定的线一起抹掉，锁就白上了。
+     * 返回被真正清掉的条数，调用方据此提示「另有 N 条已锁定未清除」。 */
+    clearUnlocked: function () {
+      var keep = [], n = 0;
+      for (var i = 0; i < this.items.length; i++) {
+        if (this.items[i] && this.items[i].locked) keep.push(this.items[i]);
+        else n++;
+      }
+      this.items = keep;
+      if (this.selectedId != null && !this.getById(this.selectedId)) this.selectedId = null;
+      return n;
+    },
 
     /* ---------- 画线层可见性（Tab 切换，2026-09-30） ----------
      * setVisible(on)：on=false 隐藏、true 显示；toggleVisible() 翻转并返回「切换后是否可见」。
@@ -170,7 +232,8 @@
     removeMeasure: function () {
       var hit = false;
       for (var i = this.items.length - 1; i >= 0; i--) {
-        if (this.items[i].type === 'measure') { this.items.splice(i, 1); hit = true; }
+        /* 锁定的测量标注同样不自动消失（2026-11-01）：锁定＝不再被任何隐式规则动到 */
+        if (this.items[i].type === 'measure' && !this.items[i].locked) { this.items.splice(i, 1); hit = true; }
       }
       if (hit && this.selectedId != null && !this.getById(this.selectedId)) this.selectedId = null;
       return hit;
@@ -183,6 +246,7 @@
     /* ---------- 命中测试 ----------
      * 返回 {id, handle}  handle: 0/1/2 = 端点，-1 = 整体；
      * 矩形专属：-1~-4 四角缩放 / -5 左右拉伸 / -6 整体拖动
+     * 文字专属：-7 右下角缩放（只改该条画线的 d.scale，不动锚点语义）
      *
      * 2026-09-27 重构（重叠图形命中优先级修复）：
      *  旧版把矩形放在所有工具之前全局判定，线段与矩形重叠时拖线会被矩形截胡
@@ -199,10 +263,23 @@
       /* 隐藏态（Tab 切换）：画线上不可见即不可交互 —— 直接判定「没命中」，
        * 否则用户会点中一条看不见的线、并在上面拖动而不自知。 */
       if (this.hidden) return null;
+      /* 0a) 「文字」右下角缩放柄：**全图最高优先级**。
+       *     只有选中的文字才有这枚柄，而它是画布上最小的编辑目标（方形 5px，
+       *     且紧贴自己的 body 命中盒），若不抢在上层图形之前判定、不被 body 吞掉，
+       *     用户几乎不可能拖到它。未选中的文字不参与 —— 先点选、再拖角。 */
+      if (this.selectedId != null) {
+        var stx = this.getById(this.selectedId);
+        if (stx && stx.type === 'text' && stx.p1 && !stx.locked) {
+          var scx = this._textCorner(chart, stx);
+          if (dist(x, y, scx.x, scx.y) <= HANDLE_R + 4) {
+            return { id: stx.id, handle: TEXT_SCALE_HANDLE };
+          }
+        }
+      }
       /* 0) 选中项端点手柄全局优先（矩形无独立端点手柄，仍走统一 z 序判定） */
       if (this.selectedId != null) {
         var sel = this.getById(this.selectedId);
-        if (sel && sel.type !== 'rect' && sel.p1) {
+        if (sel && sel.type !== 'rect' && sel.p1 && !sel.locked) {
           var spts = this._points(chart, sel);
           for (var si = 0; si < spts.length; si++) {
             if ((sel.type === 'longpnl' || sel.type === 'shortpnl') && si === 0) continue;
@@ -216,6 +293,20 @@
       for (var i = this.items.length - 1; i >= 0; i--) {
         var d = this.items[i];
         if (!d || !d.p1) continue;
+        /* 锁定项（2026-11-01）：只报「本体命中 handle = -1」，一个手柄都不吐。
+         * 理由：所有负编码（矩形角点 / 左右拉伸 / 文字缩放柄）与端点索引在 app 里
+         * 都会被翻译成「拖拽模式」，而锁定的第一原则是拖不动；本体命中足以让
+         * 左键选中它（解锁的前置条件），也足以让右键菜单认出点的是哪一条。 */
+        if (d.locked) {
+          if (d.type === 'rect') {
+            if (this._hitRect(chart, d, x, y, this.selectedId === d.id) != null) {
+              return { id: d.id, handle: -1 };
+            }
+          } else if (this._hitBody(chart, d, x, y)) {
+            return { id: d.id, handle: -1 };
+          }
+          continue;
+        }
         if (d.type === 'rect') {
           /* 无边框矩形：未选中仅边缘区可命中，中心穿透；已选中整块可拖 */
           var hr = this._hitRect(chart, d, x, y, this.selectedId === d.id);
@@ -420,7 +511,11 @@
         case 'longpnl': case 'shortpnl': this._pnl(ctx, chart, d); break;
       }
       ctx.setLineDash([]);
-      if (sel) this._handles(ctx, chart, d);
+      /* 锁定态（2026-11-01，同日第二轮）：**什么都不加画** ——
+       * 手柄（＝「可拖」的暗示）不给，外接框 / 角标 / 小锁徽标也一概不画（用户明确要求）。
+       * 于是锁定前后外观完全一致，只有「拖不动」这一点是实际的；点了它等于点空白，
+       * 屏幕照常平移（见 app 的 mousedown）。 */
+      if (sel && !d.locked) this._handles(ctx, chart, d);
       ctx.restore();
     },
 
@@ -433,44 +528,40 @@
       if (d.type === 'rect') {
         var x0 = Math.min(p[0].x, p[1].x), x1 = Math.max(p[0].x, p[1].x);
         var y0 = Math.min(p[0].y, p[1].y), y1 = Math.max(p[0].y, p[1].y);
-        /* 1) 四角圆点（缩放） */
         var corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         for (var ci = 0; ci < corners.length; ci++) {
-          ctx.beginPath();
-          ctx.arc(Math.round(corners[ci][0]) + 0.5, Math.round(corners[ci][1]) + 0.5, HANDLE_R, 0, Math.PI * 2);
-          ctx.fillStyle = '#131722';
-          ctx.fill();
-          ctx.lineWidth = 1.6;
-          ctx.strokeStyle = d.color;
-          ctx.stroke();
+          this._knob(ctx, corners[ci][0], corners[ci][1], false, d);
         }
-        /* 2) 左右边线中点的正方形（左右拉伸） */
+        /* 左右边线中点：仅左右拉伸（上下宽度恒定） */
         var midY = (y0 + y1) / 2;
-        function sideKnob(sx, sy) {
-          var s = HANDLE_R;
-          ctx.beginPath();
-          ctx.rect(Math.round(sx) - s + 0.5, Math.round(sy) - s + 0.5, s * 2, s * 2);
-          ctx.fillStyle = '#131722';
-          ctx.fill();
-          ctx.lineWidth = 1.6;
-          ctx.strokeStyle = d.color;
-          ctx.stroke();
-        }
-        sideKnob(x0, midY);
-        sideKnob(x1, midY);
+        this._knob(ctx, x0, midY, true, d);
+        this._knob(ctx, x1, midY, true, d);
         ctx.restore();
         return;
       }
       for (var i = 0; i < p.length; i++) {
-        ctx.beginPath();
-        ctx.arc(Math.round(p[i].x) + 0.5, Math.round(p[i].y) + 0.5, HANDLE_R, 0, Math.PI * 2);
-        ctx.fillStyle = '#131722';
-        ctx.fill();
-        ctx.lineWidth = 1.6;
-        ctx.strokeStyle = d.color;
-        ctx.stroke();
+        this._knob(ctx, p[i].x, p[i].y, false, d);
       }
+      /* 文字框的缩放柄**不画**（2026-10-24 用户要求：右下角那枚方块碍眼，去掉）。
+       * 只删渲染，不动能力：命中编码 / 斜向光标 / 拖拽缩放全都照旧，
+       * 右下角依然是「可拖大小的热区」，只是不再有那枚方形标记；
+       * 文字框自身的边框仍由 _text() 正常描出（方框显示保持原样）。 */
       ctx.restore();
+    },
+
+    /* 选中态手柄：**圆点**（端点 / 矩形四角）与**方头**（矩形左右拉伸）两种形状。
+     * 两者除了画圆形与方形，配色与描边完全一致 —— 原本在 _handles 里散着抄了三遍，
+     * 夹具（坐标取整到设备像素中心）也只在该函数里维护一处。 */
+    _knob: function (ctx, x, y, square, d) {
+      var r = HANDLE_R;
+      ctx.beginPath();
+      if (square) ctx.rect(Math.round(x) - r + 0.5, Math.round(y) - r + 0.5, r * 2, r * 2);
+      else ctx.arc(Math.round(x) + 0.5, Math.round(y) + 0.5, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#131722';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = d.color;
+      ctx.stroke();
     },
 
     /* 线段（trend=双向延伸，兼容旧数据） */
@@ -619,11 +710,41 @@
       ctx.restore();
     },
 
+    /* ---------- 文字框尺寸（实例级） ----------
+     * textScale(d)：取该条文字的手动倍数，缺省 / 非法值一律回到 1（= 默认尺寸）。
+     * setTextScale(d, s)：**唯一写入口**，只写 d.scale 一个字段，顺带钳进 [MIN, MAX]。
+     * 取值走同一函数 ⇒ 存档 / 旧数据里即使出现 0、负数、NaN 也不会把框缩没。 */
+    textScale: function (d) {
+      var s = (d && typeof d.scale === 'number' && isFinite(d.scale)) ? d.scale : 1;
+      return s < TEXT_SCALE_MIN ? TEXT_SCALE_MIN : s > TEXT_SCALE_MAX ? TEXT_SCALE_MAX : s;
+    },
+    setTextScale: function (d, s) {
+      if (!d || d.type !== 'text') return 1;
+      var v = this.textScale({ scale: s });
+      d.scale = v;
+      return v;
+    },
+    /* 文字框的屏幕外接盒（左上角 + 宽高）。锚点 p1 落在「左侧垂直中线」上，
+     * 所以左上角 = (x, y − 高/2)；拖右下角缩放时以这个左上角为定点。 */
+    _textRect: function (chart, d) {
+      var b = this._textBox(chart.ctx, chart, d);
+      var x = chart.x(d.p1.i), y = chart.y(d.p1.p);
+      return { x: x, y: y - b.bh / 2, w: b.w, h: b.bh, box: b };
+    },
+    /* 右下角屏幕坐标（命中 / 手柄绘制 / 拖拽起始几何，三处共用一套算法）。
+     * 传入已算好的 box 可直接复用，避免同一帧里重复 measureText。 */
+    _textCorner: function (chart, d, box) {
+      var b = box || this._textBox(chart.ctx, chart, d);
+      return { x: chart.x(d.p1.i) + b.w, y: chart.y(d.p1.p) + b.bh / 2 };
+    },
+
     /* 「文字」画线的几何尺寸（**唯一口径**：渲染 / 命中共用，避免两处各算一套而漂移）。
      * 只有「文字」工具随图表缩放：字号、行高、内边距、背景框一起乘 k。
      * 其余画线工具（斐波那契回撤 / 斐波那契拓展 / 测量 / 盈亏）的标签一律固定小号，不乘 k。 */
     _textBox: function (ctx, chart, d) {
-      var k = this._zoomK(chart);
+      /* k = 图表缩放 × 该框的手动倍数。两处缩放**相乘**：手动调过的框在图表
+       * 放大/缩小时仍按原来的比例跟着变，不会「一缩放就回到默认大小」。 */
+      var k = this._zoomK(chart) * this.textScale(d);
       var size = (d.fontSize || 13) * k;
       var lh = size + 4 * k;
       var lines = String(d.text || '').split('\n');
@@ -868,6 +989,14 @@
       var slAmt = Math.abs(slPrice - entryPrice);
       var tpPct = tpAmt / (entryPrice || 1) * 100;
       var slPct = slAmt / (entryPrice || 1) * 100;
+      /* 点数口径（2026-10-20 需求）：chart.pointUnit 由 app 在每次 setData 后写入 ——
+       * 欧美 1 点 = 0.0001（pip），其余标的 1 点 = 1 个价格单位。
+       * unit ≠ 1 时止盈 / 止损标签改标「+150点」，其余标的照旧标百分比（行为不变）。 */
+      var ptU = chart.pointUnit > 0 ? chart.pointUnit : 1;
+      var ptLabel = function (name, amt, pct, sign) {
+        if (ptU === 1) return name + ' ' + sign + pct.toFixed(2) + '%';
+        return name + ' ' + sign + String(Math.round(amt / ptU * 10) / 10) + '点';
+      };
       /* 盈亏比 = 止盈距离 ÷ 止损距离（纯数值），见 pnlRatio() */
       var rrRatio = this.pnlRatio(d);
 
@@ -898,7 +1027,7 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         var tpSign = long ? '+' : '-';
-        var tpTxt = '止盈 ' + tpSign + tpPct.toFixed(2) + '%';
+        var tpTxt = ptLabel('止盈', tpAmt, tpPct, tpSign);
         ctx.fillStyle = C_TP;
         ctx.fillText(tpTxt, cx, yTP_line);
       }
@@ -920,7 +1049,7 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         var slSign = long ? '-' : '+';
-        var slTxt = '止损 ' + slSign + slPct.toFixed(2) + '%';
+        var slTxt = ptLabel('止损', slAmt, slPct, slSign);
         ctx.fillStyle = C_SL;
         ctx.fillText(slTxt, cx, ySL_line);
       }
@@ -984,7 +1113,8 @@
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
       ctx.lineWidth = 3;                                 // 光晕：底色描粗一圈
-      ctx.strokeStyle = BG;
+      /* 光晕要跟着用户改过的图表底色走（2026-10-19），否则浅底下会浮出一圈深色描边 */
+      ctx.strokeStyle = (chart && chart.colors && chart.colors.bg) || BG;
       ctx.strokeText(rrTxt, rrX, rrY);
       ctx.lineWidth = 1;
       ctx.fillStyle = '#f5c542';
@@ -1004,4 +1134,5 @@
   global.FIB_LEVELS = FIB_LEVELS;
   global.FIBEXT_LEVELS = FIBEXT_LEVELS;
   global.DRAW_NEED = NEED;
+  global.DRAW_TEXT_SCALE = { MIN: TEXT_SCALE_MIN, MAX: TEXT_SCALE_MAX, HANDLE: TEXT_SCALE_HANDLE };
 })(window);

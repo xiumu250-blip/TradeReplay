@@ -30,16 +30,16 @@
     datasetId: null,              // 当前标的内置数据集 id（BTCUSDT / XAU）；CSV / 示例数据为 null
     tool: 'select',
     /* 日期跳转后的可看范围模式（2026-09-24）：
-     *   'prev2' = 与「随机起点」一致，只看回放起点所在交易日 + 前两个交易日；
+     *   'prev1' = 与「随机起点」一致，只看回放起点所在交易日 + 前一个交易日；
      *   'all'   = 不限制，该日期之前与之后的全部 K 线都可查看。
      * 只影响「显示范围」，不改动回放起点本身（进度条 / 撮合 / 盈亏照旧）。
      * ★ 「生效中」的值：只有「选择日期跳转」（dateStart）与复位路径会改写它 ——
      *   随机起点、切周期、换数据集都不会拿日历里的选项去改它。
-     * 初始 / 复位后恒为 'prev2'（受限）：页面刚打开、换数据集、点随机起点时都还没有
+     * 初始 / 复位后恒为 'prev1'（受限）：页面刚打开、换数据集、点随机起点时都还没有
      * 「日期跳转」这个动作，保持看不到未来行情更稳妥；只有用户真去选日期才按 dayScopeNext 落地。 */
-    dayScope: 'prev2',
-    /* 日历里选中的「下一次日期跳转用」的值（2026-09-24 二次改版；2026-09-25 默认值 prev2 → all）：
-     * 点「两日 / 全部」只改这个值 + 刷新按钮态，**不碰当前图表**；
+    dayScope: 'prev1',
+    /* 日历里选中的「下一次日期跳转用」的值（2026-09-24 二次改版；2026-09-25 默认值 prev1 → all）：
+     * 点「一日 / 全部」只改这个值 + 刷新按钮态，**不碰当前图表**；
      * 真正落地发生在下一次 dateStart 里（state.dayScope = state.dayScopeNext）。
      * ★ 默认 'all'（用户定稿：「选择日期进行跳转时」默认就是「全部」）——
      *   否则每次跳转前都要先在日历里手动点一下「全部」才不被限制。 */
@@ -60,7 +60,16 @@
    *   ② 超过 SNAP_MAX 就淘汰**最旧**的快照——回放只能往回退到还留着的最早快照，
    *      更早的位置退回「无快照 → 回到回放起点」这条既有分支，语义不变。 */
   var SNAP_MAX = 1200, snapKeys = [];
-  function resetSnapshots() { snapshots = {}; snapKeys = []; }
+  /* 清空快照表，并以「当前这根 K 线」为起点重新拍一张。
+     snapshots 与 snapKeys 必须成对重置，否则键序数组里会残留已失效的索引。
+     换数据集（loadCSV）与回到回放起点（resetReplay）两处原本各抄了一份，现统一走这里。 */
+  function reseedSnapshots() {
+    snapshots = {}; snapKeys = [];
+    if (state.data.length) {
+      engine.setBar(state.data[state.idx], state.idx);
+      snapshots[state.idx] = engine.snapshot(); snapKeys.push(state.idx);
+    }
+  }
   var needsRender = true, uiDirty = true, structureDirty = true, historyDirty = true;
   var drag = null, toastTimer = null;
   var hoverOverlay = null;   // 悬停中的挂单/持仓线（用于开仓线提示文案）
@@ -124,12 +133,12 @@
     var v = pctOf(pnl, entry, qty);
     return v == null ? '' : (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
   }
-  /* 历史记录版（列表 / 收藏夹 / 确认框共用同一个入参结构） */
-  function pnlPctTxt(rec) { return rec ? pctTxtOf(rec.pnl, rec.entry, rec.qty) : ''; }
-  function fmtTime(t) {
-    if (!t) return '--';
-    var x = new Date(t), p = function (n) { return n < 10 ? '0' + n : '' + n; };
-    return (x.getMonth() + 1) + '-' + p(x.getDate()) + ' ' + p(x.getHours()) + ':' + p(x.getMinutes());
+  /* 历史记录版（列表 / 收藏夹 / 确认框共用同一个入参结构）。
+   * 2026-11-04：唯一按点数显示的标的（EURUSD）已移除，所有记录统一回到**百分比**。
+   * （2026-10-20 ~ 2026-11-04 期间它曾按 pip 折成「+150点」显示。） */
+  function pnlPctTxt(rec) {
+    if (!rec) return '';
+    return pctTxtOf(rec.pnl, rec.entry, rec.qty);
   }
   function fmtFull(t) {
     if (!t) return '--';
@@ -156,6 +165,7 @@
 
   /* ================= 初始化 ================= */
   function init() {
+    purgeDroppedDatasets();   // 早于 histLoad / favLoad：先把已下线标的的本地档案清掉
     canvas = $('chart');
     host = $('canvasHost');
     chart = new KLineChart(canvas);
@@ -173,7 +183,6 @@
     chart.overlaysRender = drawOverlays;
 
     chart.resize();
-    keysLoad();
     bindTopbar();
     bindToolbar();
     bindReplay();
@@ -183,15 +192,23 @@
     bindHist();
     bindHistWipe();
     bindFibModal();
-    bindKeyModal();
+    bindIndicatorModal();    // 顶栏「指标」面板（EMA + RSI 的参数与显示）+ 副图高度拖拽 + 已保存配置的恢复
+    bindThemeModal();        // 顶栏「外观」面板（背景 / K 线实体 / 边框 / 影线 / 座右铭）+ 已保存配色的恢复
     bindKeys();
-    bindMouseSideButton();   // 鼠标侧前键 = 测量（2026-09-30 四次调整，替代收不到事件的 Fn）
+    bindMouseSideButton();   // 鼠标侧前键 = 测量（该工具没有工具栏按钮，侧键是唯一入口）
     bindFavPanel();          // 收藏夹：新建 / 重命名 / 删除（2026-09-20 取代「统计」页）
+    /* 调色板（2026-10-21）：把「指标」「外观」和画线工具栏里所有取色控件都包成方格色块入口，
+     * 点开是我们的色卡面板（基础色卡 + 常用色 + 自定义），不再是系统取色器。
+     * 必须在各面板完成绑定之后 —— 它只改 DOM 结构，不动任何监听器。 */
+    bindPalette();
 
     // 同步已保存的画线工具配置到 UI（颜色 / 线型）
     setTool('select');
 
-    window.addEventListener('resize', function () { chart.resize(); requestRender(); });
+    window.addEventListener('resize', function () {
+      chart.resize();
+      requestRender();
+    });
     document.addEventListener('fullscreenchange', afterLayoutChange);
     document.addEventListener('webkitfullscreenchange', afterLayoutChange);
 
@@ -233,14 +250,17 @@
       histDeletableCount: function () { return histDeletableItems().length; },
       get histWipeOpen() { var m = $('histWipeModal'); return !!(m && !m.hidden); },
       /* 星标已改为收藏夹的派生指示（2026-09-20），原来的 toggleHistFav 手动收藏句柄随之删除 */
-      openNoteEditor: function (uid) { return openNoteEditor(uid); },
-      closeNoteEditor: function () { return closeNoteEditor(); },
-      saveHistNote: function () { return saveHistNote(); },
-      setNoteDraft: function (t) { noteDraft = String(t == null ? '' : t); },
+      openRvBox: function (uid) { return openRvBox(uid); },
+      closeRvBox: function () { return closeRvBox(); },
+      saveRvBox: function () { return saveRvBox(); },
+      setRvDraft: function (t) { rvBoxDraft = String(t == null ? '' : t); },
       /* 收藏夹（2026-09-20 取代原「统计」页）：供控制台 / 自动化验证使用 */
       get fav() { return fav; },
       get favDirty() { return favDirty; },
       favLoad: function () { return favLoad(); },
+      /* 已下线标的的本地档案清理（2026-11-04）。启动时自动跑一次；这里再暴露出来，
+         好让回归能直接构造脏数据验证它到底删了什么。 */
+      purgeDroppedDatasets: function () { return purgeDroppedDatasets(); },
       favFolders: function () { return fav.folders; },
       favMembers: function (id) { return favMembers(favFind(id)); },
       favFoldersOf: function (uid) { return favFoldersOf(uid); },
@@ -250,6 +270,10 @@
       deleteFav: function (id) { return deleteFav(id); },
       toggleFavMember: function (fid, uid) { return toggleFavMember(fid, uid); },
       renderFavList: function () { return renderFavList(); },
+      /* 收藏夹手动排序（2026-10-18）：顺序就存在 fav.folders 的数组顺序里 */
+      favMoveFolder: function (from, to) { return favMoveFolder(from, to); },
+      favDropSlot: function (y, rects) { return favDropSlot(y, rects); },
+      get favDrag() { return favDrag; },
       openFavModal: function (mode, id, uid) { return openFavModal(mode, id, uid); },
       saveFavModal: function () { return saveFavModal(); },
       closeFavModal: function () { return closeFavModal(); },
@@ -263,18 +287,45 @@
       /* 星标（2026-09-20 改为收藏夹的派生指示，不再是可点收藏按钮） */
       isFavMember: function (uid) { return isFavMember(uid); },
       syncHistStarFields: function () { return syncHistStarFields(); },
+      /* 系统自动收藏夹（只剩「亏损」一个，2026-11-04 精简版）：
+       * 系统检测到亏损成交就自动收录，自动收录不点亮星标。 */
+      favLossSync: function () { return favLossSync(); },
+      autoSyncAll: function () { return autoSyncAll(); },
+      lossFolder: function () { return lossFolder(); },
+      isLossRecord: function (rec) { return isLossRecord(rec); },
+      get favLossState() { return { off: !!autoStateOf('loss').off, excl: Object.keys(autoStateOf('loss').excl) }; },
+      /* 自动收录的开关（true = 暂停）。等价于「删掉那个自动夹之后的状态」——
+       * 测试与排查用：关掉后对应的 sync 什么都不做，收藏夹列表回到纯手动的状态。 */
+      setFavLossOff: function (v) { return setFavLossOff(v); },
+      autoDefs: function () { return AUTO_DEFS; },
+      autoOrder: function () { return AUTO_ORDER.slice(); },
+      removeFavMember: function (fid, uid) { return removeFavMember(fid, uid); },
       /* 收藏夹里的备注：就地编辑（2026-09-22 起取消只读展开/收起，打开即编辑） */
-      openFavNoteEditor: function (uid) { return openFavNoteEditor(uid); },
-      closeFavNoteEditor: function () { return closeFavNoteEditor(); },
-      saveFavNote: function () { return flushFavNote(false); },
-      closeFavNoteEditorAndSave: function () { return flushFavNoteClose(); },
-      setFavNoteDraft: function (t) { favNoteDraft = String(t == null ? '' : t); },
-      get favNoteUid() { return favNoteUid; },
+      openFavRvBox: function (uid) { return openFavRvBox(uid); },
+      closeFavRvBox: function () { return closeFavRvBox(); },
+      saveFavRv: function () { return flushFavRvSave(false); },
+      closeFavRvBoxAndSave: function () { return flushFavRvClose(); },
+      setFavRvDraft: function (t) { favRvDraft = String(t == null ? '' : t); },
+      get favRvUid() { return favRvUid; },
       /* 点成员 = 定位 + 打开备注编辑器（2026-09-22 交互改版） */
       expandFavNoteOnJump: function (uid) { return expandFavNoteOnJump(uid); },
       /* 盈亏百分比（2026-09-20 统一口径：列出不再显示金额） */
       pnlPctOf: function (rec) { return rec ? pctOf(rec.pnl, rec.entry, rec.qty) : null; },
       pnlPctTxt: function (rec) { return pnlPctTxt(rec); },
+      /* 调色板（2026-10-21）：常用色 / 基础色卡 / 开关面板。色块是用户自己攒的那一组，
+       * 存档 kline_palette_v1，所有颜色控件共用同一份。 */
+      paletteFavs: function () { return window.Palette ? window.Palette.favs() : []; },
+      setPaletteFavs: function (arr) { return window.Palette ? window.Palette.setFavs(arr) : []; },
+      togglePaletteFav: function (h) { return window.Palette ? window.Palette.toggleFav(h) : false; },
+      clearPaletteFavs: function () { return window.Palette ? window.Palette.clearFavs() : 0; },
+      paletteSwatches: function () { return window.Palette ? window.Palette.baseSwatches() : []; },
+      paletteMaxFavs: function () { return window.Palette ? window.Palette.maxFavs : 0; },
+      openPalette: function (id) { return window.Palette ? window.Palette.open($(id), null) : false; },
+      closePalette: function () { return paletteClose(); },
+      paletteOpen: function () { return paletteOn(); },
+      applyPaletteHex: function (h) { return window.Palette ? window.Palette.applyHex(h) : false; },
+      /* 点数文本（统一口径 1 点 = 1 个价格单位；单位表已随 EURUSD 一起移除） */
+      ptsTxt: function (price, base) { return ptsTxt(price, base); },
       /* 日交易记录区域的收起 / 展开（2026-09-20；键 = 训练日期，如 '2026-09-20'） */
       toggleHistDay: function (key) { return toggleHistDay(key); },
       collapsedHistDays: function () {
@@ -307,7 +358,43 @@
         return { min: di ? (di.min || null) : null, max: di ? (di.max || null) : null };
       },
       calSetNext: function (v) { return setDayScopeNext(v); },
-      calPick: function (d) { return calPick(d); }
+      calPick: function (d) { return calPick(d); },
+      /* 外观（2026-10-19）：配色与座右铭。setTheme 是**局部更新**，只传要改的字段；
+       * theme 返回当前生效值；themeDefaults 是内置默认（测试与「恢复默认」共用同一份）。
+       * 随机起点（2026-10-19）：randomStart 走界面同一个入口，sessionOpens 给出
+       * 「当前周期里各交易日开盘那几根」的索引，供自动化核对落点。 */
+      setTheme: function (p) { return applyTheme(p); },
+      get theme() { return themeRead(); },
+      themeDefaults: THEME_DEFAULTS,
+      resetTheme: function () {
+        chart.resetColors(); setMotto(MOTTO_DEFAULT); themePersist(); requestRender();
+        return themeRead();
+      },
+      get motto() { return mottoText; },
+      setMotto: function (t) { applyTheme({ motto: t }); return mottoText; },
+      reloadTheme: function () { return themeLoad(); },
+      randomStart: function (opts) { return randomStart(opts); },
+      /* 全屏浮层换挂（2026-10-22）：调色板自己也会在 open 时点一次，
+       * 免得「全屏事件还没派发完就点色块」那种时序漏网 */
+      syncFullscreenOverlays: function () { return syncOverlaysForFullscreen(); },
+      isFullscreen: function () { return isFullscreen(); },
+      randomStartIndex: function () { return randomStartIndex(); },
+      sessionOpens: function () { return sessionOpenIndices(); },
+      /* 随机起点的标的勾选（2026-10-20）：randomPick 给出当前生效的候选 id 列表，
+       * setRandomPick / resetRandomPick 与面板勾选同一套逻辑（都落盘），
+       * randChoose 只做「按当前勾选随机挑一个标的」这一步，不碰界面。 */
+      get randomPick() { return randPickedIds(); },
+      randomPickDefaults: function () { return randPickDefaults(); },
+      setRandomPick: function (ids) { return randPickSet(ids); },
+      resetRandomPick: function () { return randPickReset(); },
+      reloadRandomPick: function () { return randPickLoad(); },
+      randChoose: function () { return randPickChoose(); },
+      /* 复盘（2026-11-04 精简版）：开仓 / 平仓面板已整体移除，复盘改为历史卡片 ✎ 上的
+       * 就地输入框（写 rec.review，自动保存）。这里保留同名出口，供自动化测试读写同一条记录。 */
+      reviewOf: function (uid) {
+        var r = rvRec(uid);
+        return r ? { review: r.review || '', reviewedAt: r.reviewedAt || 0 } : null;
+      },
     };
 
     /* 删除策略公示（控制台可见）：历史记录可自由删除 —— 用户本人于 2026-09-17 显式撤销了
@@ -348,11 +435,13 @@
     var k = Math.max(0, Math.min(Math.round(displayIdx || 0), fd.length - 1));
     return Math.min(state.rawData.length, fd[k]._e);
   }
-  /* 基础K序号 → 当前周期中所在桶的显示索引（二分） */
-  function bucketIndexOf(baseIdx) {
-    var fd = state.fullData, N = state.rawData.length;
+  /* 基础K序号 → 所在桶的显示索引（二分）。
+   * fd 与总根数走显式入参：不同周期的聚合缓存要按**同一套**二分口径定位桶，
+   * 各处抄一份必然漂移，所以抽出来共用（调用方按自己那份 fd 传入）。 */
+  function bucketIndexOfIn(fd, baseIdx, total) {
+    var N = total || (state.rawData ? state.rawData.length : 0);
     if (!fd || !fd.length) return 0;
-    var x = Math.max(0, Math.min(baseIdx | 0, N - 1));
+    var x = Math.max(0, Math.min(baseIdx | 0, Math.max(0, N - 1)));
     var lo = 0, hi = fd.length - 1, ans = 0;
     while (lo <= hi) {
       var mid = (lo + hi) >> 1;
@@ -360,6 +449,9 @@
       else lo = mid + 1;
     }
     return ans;
+  }
+  function bucketIndexOf(baseIdx) {
+    return bucketIndexOfIn(state.fullData, baseIdx, state.rawData.length);
   }
   /* 已播放基础根数 → 当前前沿显示索引（包含“最后已播放基础K”的周期桶） */
   function displayIndexFor(basePos) {
@@ -393,9 +485,9 @@
   function anchorBaseIndex(di) {
     return anchorBaseIndexIn(state.fullData, state.periodMul, di);
   }
-  /* 基础K索引 → 当前周期显示索引（anchorBaseIndexIn 的精确逆变换） */
-  function anchorDisplayIndex(bi) {
-    var fd = state.fullData, mul = state.periodMul;
+  /* 基础K索引 → 显示索引（anchorBaseIndexIn 的精确逆变换）。
+   * 抽成可传参版本，调用方按自己那份 fd / mul 换算。 */
+  function anchorDisplayIndexIn(fd, mul, bi) {
     if (!fd || !fd.length) return bi;
     if (!mul || mul <= 1) return bi;
     var N = state.rawData ? state.rawData.length : 0;
@@ -404,11 +496,14 @@
       var ls = (fd[fd.length - 1]._s != null) ? fd[fd.length - 1]._s : (fd.length - 1) * mul;
       return (fd.length - 1) + (bi - ls) / mul;
     }
-    var k = bucketIndexOf(bi);
+    var k = bucketIndexOfIn(fd, bi, N);
     var b = fd[k];
     var s = (b._s != null) ? b._s : k * mul;
     var w = (b._e != null && b._e > b._s) ? (b._e - b._s) : mul;
     return k + (bi - s) / w;                                // 恢复桶内相对偏移（低周期下精确落回原位）
+  }
+  function anchorDisplayIndex(bi) {
+    return anchorDisplayIndexIn(state.fullData, state.periodMul, bi);
   }
   /* 锚点位移后同步规范坐标：p.i 在当前周期空间变化 → 重算 bi */
   function syncAnchorBi(p) {
@@ -435,9 +530,10 @@
     chart.offset = anchorDisplayIndex(centerBase) - chart.visibleCount() / 2;
     chart.clampOffset();
   }
-  /* 用基础K实时合成“未走完”周期K线（覆盖 [_s, bp) 已播放部分，bp < _e） */
-  function buildPartialBar(k, bp) {
-    var fd = state.fullData, raw = state.rawData, base = fd[k];
+  /* 用基础K实时合成“未走完”周期K线（覆盖 [_s, bp) 已播放部分，bp < _e）。
+   * fd / raw 走入参，调用方按自己那份聚合缓存合成。 */
+  function partialBarOf(fd, raw, k, bp) {
+    var base = fd[k];
     var s = base._s, e = Math.min(bp, base._e);
     var o = raw[s].o, h = -Infinity, l = Infinity, c = 0, v = 0;
     for (var j = s; j < e; j++) {
@@ -452,6 +548,9 @@
      * 否则它恰好是交易日首根时，图表日期分割线 / 可查看范围下限会读不到 d 而退化成自然日口径。 */
     return { t: base.t, o: o, h: h, l: l, c: c, v: v, _s: s, _e: e, _bk: base._bk, _full: false, i: k,
       d: base.d, ds: base.ds };
+  }
+  function buildPartialBar(k, bp) {
+    return partialBarOf(state.fullData, state.rawData, k, bp);
   }
   /* 前沿封顶：idx 所在周期桶若“未走完”→ state.data[idx] 换成实时合成K线；
      已走完 → 还原成完整闭合K线（capPristine）。state.data 与 chart 共享同一数组。 */
@@ -520,13 +619,12 @@
     state.basePos = state.startBase;
     applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
     chart.setData(state.data);
+    chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.limitAnchor = state.startIdx;   // 可查看下限锚定回放起点（见 syncChart 注释）
     chart.resetPriceZoom();
     chart.resize();
     resetEngineKeepFee();
-    snapshots = {}; snapKeys = [];
-    engine.setBar(state.data[state.idx], state.idx);
-    snapshots[state.idx] = engine.snapshot(); snapKeys.push(state.idx);
+    reseedSnapshots();
     /* 2026-09-24：顶部回放进度滑块（#progress）已整根移除 —— 原来在这里写
        pg.min/max/value，现在回放位置只对外体现为图表前沿与左上角时间标签。 */
     chart.fitRange(140);
@@ -576,6 +674,7 @@
     applyCapAtCurrent();
     remapDrawings(oldFull, prevMul);
     chart.setData(state.data);
+    chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.cw = prevCw;                     // 保住用户的横向缩放（setData 会重置为 9）
     chart.resetPriceZoom();
     chart.resize();
@@ -651,34 +750,69 @@
    * 那根K线的 _s/_e）。换算时直接用 bs/be（而非旧显示索引反解）→ bucketIndexOf 落到新周期桶首，
    * 再在 [bs, be) 覆盖的当前周期K线内**按成交价二次定位**（refineEngineIdx，类比复盘路径的
    * refineIndexByPrice）。这样「5分→1时→5分」任意往返都能精确还原，且信息不随多次切换丢失。 */
-  function refineEngineIdx(idx, price, bs, be) {
+  /* ---- 跨周期定位的公共内核（2026-11-02） ----
+   * 在 [i0, i1] 这段「当前周期」K 线里，找出成交价对应的那一根。
+   *
+   * 【第二层根因】旧规则只有一句「第一根区间包含成交价的K线」，方向对小周期切大周期成立，
+   * 对**大周期切小周期**是系统性偏移：市价开仓 / 手动平仓的成交价恒等于当时那根K线的
+   * **收盘价**（引擎 _fill / _close 传的就是 this.price() = currentBar.c），而粗K的收盘价
+   * 又恒等于**桶内最后一根细K**的收盘价 —— 真值必然是桶尾。可桶内更早的细K，其高低区间
+   * 也常常覆盖同一个价格，按「第一根包含」命中就会一路偏向桶首：
+   *   实测 1时→5分 偏 9 根、1日→5分 偏 99 根（价格虽仍在区间内，但路径整体左移）。
+   * 新规则分两级，顺序不能反：
+   *   ① 先找**收盘价与成交价相等**的最后一根 —— 对市价单这是充要条件，精确锁死真值；
+   *   ② 再退回「第一根区间包含成交价」；仍没有就取最近的一根（原有兜底，行为不变）。
+   * 只有「点位成交」（限价 / Stop / 止损 / 止盈 —— 成交价是一个档位价而不是收盘价）
+   * 才跳过第 ① 步，直接按「第一次触及该点位」定位，见 priceIsLevel()。 */
+  function sameClose(a, b) {
+    if (a == null || b == null) return false;
+    return Math.abs(a - b) <= Math.abs(b) * 1e-9 + 1e-8;
+  }
+  function priceIsLevel(reason) {
+    return !!(reason && /止损|止盈|限价|Stop/.test(String(reason)));
+  }
+  function pickBarInRange(i0, i1, price, soft, fallback) {
+    if (price == null || !isFinite(price)) return fallback;
+    i0 = Math.max(0, i0);
+    i1 = Math.min(state.data.length - 1, i1);
+    if (i1 < i0) return fallback;
+    var i, b;
+    if (!soft) {
+      for (i = i1; i >= i0; i--) {
+        b = state.data[i];
+        if (b && sameClose(b.c, price)) return i;          // ① 收盘价精确匹配（取最后一根）
+      }
+    }
+    for (i = i0; i <= i1; i++) {
+      b = state.data[i];
+      if (b && price >= b.l && price <= b.h) return i;     // ② 第一次触及 / 第一个包含
+    }
+    var best = fallback, bestD = Infinity;
+    for (i = i0; i <= i1; i++) {
+      b = state.data[i];
+      if (!b) continue;
+      var d = price < b.l ? (b.l - price) : (price > b.h ? price - b.h : 0);
+      if (d < bestD) { bestD = d; best = i; }              // ③ 区间外 → 最近的一根
+    }
+    return best;
+  }
+  function refineEngineIdx(idx, price, bs, be, soft) {
     if (idx == null || !isFinite(idx)) return idx;
     if (bs == null || be == null) return idx;
     var i0 = bucketIndexOf(bs);
     var i1 = bucketIndexOf(Math.max(bs, be - 1));
-    i0 = Math.max(0, Math.min(i0, state.data.length - 1));
-    i1 = Math.max(0, Math.min(i1, state.data.length - 1));
     if (i1 < i0) i1 = i0;
-    if (price == null) return idx;
-    var best = idx, bestD = Infinity;
-    for (var i = i0; i <= i1; i++) {
-      var b = state.data[i];
-      if (!b) continue;
-      if (price >= b.l && price <= b.h) return i;          // 成交价恰好落在某根K线区间
-      var d = price < b.l ? (b.l - price) : (price - b.h);
-      if (d < bestD) { bestD = d; best = i; }              // 否则取最近的一根兜底
-    }
-    return best;
+    return pickBarInRange(i0, i1, price, soft, idx);
   }
   function remapEngineIndices(oldFull, prevMul) {
     if (!oldFull || !oldFull.length || !state.fullData || !state.fullData.length) return;
     /* conv：优先用成交时记录的周期无关桶区间 [bs, be) 做精确还原；
      * 没有记录的（旧订单/权益点）退回整数 bucketIndexOf 近似（桶首），不影响渲染定位。 */
-    function conv(di, price, bs, be) {
+    function conv(di, price, bs, be, soft) {
       if (di == null || !isFinite(di)) return di;
       var baseIdx = (bs != null && be != null) ? bs : anchorBaseIndexIn(oldFull, prevMul, di);
       var nd = bucketIndexOf(baseIdx);
-      if (price != null && bs != null && be != null) return refineEngineIdx(nd, price, bs, be);
+      if (price != null && bs != null && be != null) return refineEngineIdx(nd, price, bs, be, soft);
       return nd;
     }
     var i;
@@ -689,11 +823,14 @@
     for (i = 0; i < engine.positions.length; i++)
       engine.positions[i].entryIdx = conv(engine.positions[i].entryIdx, engine.positions[i].entry, engine.positions[i].entryBs, engine.positions[i].entryBe);
     for (i = 0; i < engine.fills.length; i++)
-      engine.fills[i].idx = conv(engine.fills[i].idx, engine.fills[i].price, engine.fills[i].bs, engine.fills[i].be);
+      engine.fills[i].idx = conv(engine.fills[i].idx, engine.fills[i].price, engine.fills[i].bs, engine.fills[i].be,
+        priceIsLevel(engine.fills[i].reason));
     for (i = 0; i < engine.trades.length; i++) {
       var t = engine.trades[i];
       t.entryIdx = conv(t.entryIdx, t.entry, t.entryBs, t.entryBe);
-      t.exitIdx = conv(t.exitIdx, t.exit, t.exitBs, t.exitBe);
+      /* 平仓那头按 reason 分：止盈 / 止损的成交价是一个**档位价**，取「首次触及」那一根；
+       * 手动平仓的成交价是当根收盘价，走收盘价精确匹配。 */
+      t.exitIdx = conv(t.exitIdx, t.exit, t.exitBs, t.exitBe, priceIsLevel(t.reason));
       if (t.entryIdx != null && t.exitIdx != null) t.bars = t.exitIdx - t.entryIdx;
     }
     for (i = 0; i < engine.equity.length; i++) engine.equity[i].idx = conv(engine.equity[i].idx, null, null, null);
@@ -742,11 +879,13 @@
       replayTrade.exitIdx = replayTrade.entryIdx;
   }
 
-  /* 周期下拉：初始周期 + 5分 / 1时 / 1天 / 1周（按基础周期换算，聚合后不足30根不显示） */
-  function buildPeriodOptions() {
-    var sel = $('selPeriod');
+  /* 周期下拉：初始周期 + 15分 / 1时 / 4时 / 1天 / 1周
+   * （按基础周期换算，聚合后不足 30 根不显示；2026-10-20 按用户要求加回 15 分与 4 时两档） */
+  /* 档位清单：周期下拉共用的唯一规则来源（2026-11-02 抽成可传参版本）。
+   * 各处各写一遍的话，日后加档位必有一处漏改 —— 这正是「跨周期路径偏移」那类 bug 的温床。 */
+  function periodOptionList() {
     var base = state.baseKInterval;
-    var targets = [300000, 3600000, 86400000, 604800000];
+    var targets = [900000, 3600000, 14400000, 86400000, 604800000];
     var opts = [{ mul: 1, label: '初始 · ' + DataUtil.periodText(base) }];
     for (var i = 0; i < targets.length; i++) {
       var m = targets[i] / base;
@@ -756,11 +895,19 @@
       if (opts.some(function (o) { return o.label === label; })) continue;
       opts.push({ mul: Math.round(m), label: label });
     }
+    return opts;
+  }
+  function fillPeriodSelect(sel) {
+    if (!sel) return;
+    var opts = periodOptionList();
     var html = '';
     for (var j = 0; j < opts.length; j++) {
       html += '<option value="' + opts[j].mul + '">' + opts[j].label + '</option>';
     }
     sel.innerHTML = html;
+  }
+  function buildPeriodOptions() {
+    fillPeriodSelect($('selPeriod'));
     syncPeriodInputs();
   }
 
@@ -808,9 +955,12 @@
    * 2026-09-20：SP500 与 ETH 已按用户要求彻底移除（data/sp500.js、data/eth.js 已删除，
    *   页面不再引入，打包工具里也没有它们的条目）。「移除」= 从可选列表里消失；用户此前存的
    *   SP500 / ETH 历史记录仍留在 localStorage 里没动（各自一个键），但已无法在界面里切回去查看。
-   * 2026-09-21：**加入 NQ100（纳指100）**，现有 3 套内置数据 = BTC / XAU / NQ100。
-   * 三套一律按「跳空分日」划分交易日（见 DataUtil.markSessions / detectSessions）；
-   * BTC 7×24 连续交易、无日界跳空 → detectSessions 找不到合格日界，自动退回自然日 00:00。
+   * 2026-09-21：**加入 NQ100（纳指100）**。
+   * 2026-10-20：**短暂加入过 EURUSD（欧元美元）**，2026-11-04 按用户要求彻底移除
+   *   （数据文件、注册表条目、随机标的行、点数口径、历史记录一并清掉，理由：不做了）。
+   * 现有 3 套内置数据 = BTC / XAU / NQ100，一律按「跳空分日」划分交易日
+   *   （见 DataUtil.markSessions / detectSessions）。
+   * BTC 是连续交易、无日界跳空 → detectSessions 找不到合格日界，自动退回自然日 00:00。
    *
    * 「默认数据」的入口 = 顶栏左上角「标的」控件（2026-09-19 由启动弹窗改过来）：
    *   · 「标的」下拉框   → 本次会话切到哪个标的，**不改变默认**；
@@ -825,12 +975,78 @@
     NQ100: { short: 'NQ100', desc: '纳指100 · 每日跳空收在北京时间 06:00 / 06:05（冬令时 07:00）' }
   };
   function dsShort(id) { return (DS_INFO[id] && DS_INFO[id].short) || id; }
-  function dsDesc(id) { return (DS_INFO[id] && DS_INFO[id].desc) || ''; }
   function rememberedDataset() {
     try { return localStorage.getItem(DS_KEY); } catch (e) { return null; }
   }
   function rememberDataset(id) {
     try { localStorage.setItem(DS_KEY, id); } catch (e) { }
+  }
+
+  /* ---- 已下线标的的一次性清理（2026-11-04：EURUSD）----
+   * 移除一个内置标的，不只是把 data/*.js 删掉、注册表抹一行 —— 浏览器里还留着一批
+   * 「按标的分档」的本地档案，键名/键值都带标的 id：
+   *   · kline_replay_history_v1  { "EURUSD": [成交记录…] }
+   *   · kline_replay_favs_v1     { "EURUSD": [收藏夹…] }
+   *   · 各自动夹旁路 key         { "EURUSD": {off, excl} }
+   *   · kline_replay_lastdate_v1 { "EURUSD": "YYYY-MM-DD" }
+   *   · kline_random_pick_v1     { ids: ["BTCUSDT", …, "EURUSD"] }
+   *   · kline_default_dataset_v1 "EURUSD"（纯字符串）
+   * 不清理的后果：记录白占存储、界面又永远切不回去看它（当年 SP500/ETH 就是这么
+   * 留下一堆僵尸档的）。所以这里做一次性清扫：**用户明确要求连历史记录一起清掉**。
+   * 幂等：处理过的标的写进 DS_PURGE_KEY，之后再启动直接跳过（不每次遍历 localStorage）。
+   * 只在启动早期调用，早于 histLoad / favLoad，所以内存镜像里也不会再出现它们。 */
+  var DS_DROPPED = ['EURUSD'];
+  var DS_PURGE_KEY = 'kline_ds_purge_v1';
+  function purgeDroppedDatasets() {
+    var done = [];
+    try {
+      /* 空串 split 出来是 ['']，不过滤掉会拼出「,EURUSD」这种脏标记 */
+      var raw = String(localStorage.getItem(DS_PURGE_KEY) || '').split(',');
+      for (var q = 0; q < raw.length; q++) if (raw[q]) done.push(raw[q]);
+    } catch (e) { return 0; }
+    var todo = [], i, d, t;
+    for (i = 0; i < DS_DROPPED.length; i++) if (done.indexOf(DS_DROPPED[i]) < 0) todo.push(DS_DROPPED[i]);
+    if (!todo.length) return 0;
+    var keys = [], removed = 0;
+    try { for (i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (e) { return 0; }
+    for (var k = 0; k < keys.length; k++) {
+      var key = keys[k];
+      if (!key || key === DS_PURGE_KEY) continue;
+      var val = null;
+      try { val = localStorage.getItem(key); } catch (e) { continue; }
+      if (val == null) continue;
+      /* 纯字符串值：默认标的 / 主题这类单值键 */
+      var isPlain = false;
+      for (d = 0; d < todo.length; d++) if (val === todo[d]) isPlain = true;
+      if (isPlain) {
+        try { localStorage.removeItem(key); removed++; } catch (e) { }
+        continue;
+      }
+      var head = val.charAt(0);
+      if (head !== '{' && head !== '[') continue;
+      var obj = null;
+      try { obj = JSON.parse(val); } catch (e) { continue; }
+      if (!obj || typeof obj !== 'object') continue;
+      var changed = false;
+      /* ① 对象键 = 标的 id；旧版键名可能带后缀（"EURUSD · 5分"），一并按前缀命中 */
+      var names = Object.keys(obj);
+      for (var n = 0; n < names.length; n++) {
+        for (t = 0; t < todo.length; t++) {
+          if (names[n] === todo[t] || names[n].indexOf(todo[t]) === 0) {
+            delete obj[names[n]]; changed = true; removed++; break;
+          }
+        }
+      }
+      /* ② 数组型值：随机起点的勾选清单 */
+      if (Array.isArray(obj.ids)) {
+        var keep = [];
+        for (i = 0; i < obj.ids.length; i++) if (todo.indexOf(obj.ids[i]) < 0) keep.push(obj.ids[i]);
+        if (keep.length !== obj.ids.length) { obj.ids = keep; changed = true; removed++; }
+      }
+      if (changed) { try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { } }
+    }
+    try { localStorage.setItem(DS_PURGE_KEY, done.concat(todo).join(',')); } catch (e) { }
+    return removed;
   }
 
   function loadDatasets() {
@@ -1053,31 +1269,85 @@
       if (sel) { sel.dash = drawings.dash; requestRender(); }
     };
     $('btnDelDrawing').onclick = function () {
+      if (drawings.selectedId == null) { toast('请先选中一条画线'); return; }
+      /* 锁定的画线不给删（2026-11-01）—— 提示要说清原因，别让按钮看起来是坏的 */
+      if (drawings.lockedSelected()) { toast('该画线已锁定，先右键「解除锁定」再删除'); return; }
       if (drawings.removeSelected()) { requestRender(); }
       else toast('请先选中一条画线');
     };
     $('btnClearDrawing').onclick = function () {
       if (!drawings.items.length) { toast('当前没有画线'); return; }
-      drawings.clear(); pending = null; drawArm = null; requestRender();
+      /* 「清除全部」保留锁定项（2026-11-01）：锁定的意义就是防误删，
+       * 全清能一起抹掉的话锁就白上了。清掉几条就报几条，另附未清的锁定数。 */
+      var lockedN = drawings.items.filter(function (d) { return !!d.locked; }).length;
+      var n = drawings.clearUnlocked();
+      pending = null; drawArm = null; requestRender();
+      if (n === 0) toast('剩下的 ' + lockedN + ' 条画线已锁定，需逐条解除锁定后才能清除');
+      else toast('已清除 ' + n + ' 条画线' + (lockedN ? '（' + lockedN + ' 条已锁定，保留）' : ''));
     };
-    /* EMA20：工具栏上的「EMA20」开关与调色入口已移除（为工具栏腾出空间），
-     * 但功能与参数完整保留为默认配置：默认开启（chart.showEMA 默认 true），
-     * 颜色沿用已保存的自定义色（无保存则用内置默认金），此处照常加载生效。 */
-    try {
-      var ec = localStorage.getItem('kline_ema_color_v1');
-      if (ec) chart.emaColor = ec;
-    } catch (e) { }
-    var emaColor = $('emaColor');       // 若界面恢复该入口，绑定逻辑仍然可用
-    if (emaColor) {
-      emaColor.value = chart.emaColor || 'gold';
-      emaColor.classList.add('ema-pick');
-      emaColor.addEventListener('input', function () {
-        chart.emaColor = this.value;
-        try { localStorage.setItem('kline_ema_color_v1', this.value); } catch (e) { }
-        requestRender();
-      });
-    }
+    /* EMA 的开关 / 周期 / 颜色已统一收进顶栏「指标」面板（见 bindIndicatorModal），
+     * 这里不再单独处理 —— 旧版那个只存颜色的键由 emaLoad() 负责迁移。 */
     $('btnFullscreen').onclick = toggleFullscreen;
+  }
+
+  /* ---- 全屏下的浮层换挂 ----
+   * ★ 原生全屏（requestFullscreen）**只渲染 fullscreen 元素及其子树**，body 下的其它
+   *   兄弟节点一律不画。而本项目所有浮层 —— 8 个 .modal-overlay（含双击斐波那契弹出的
+   *   #fibModal）、调色板 #palPop、轻提示 #toast、历史右键菜单 #histMenu —— 都挂在 body
+   *   顶层，于是进全屏后：点色块「没反应」（其实面板 hidden=false 了，只是浏览器不渲染），
+   *   双击斐波那契「无法触发」（弹窗同理），一退出全屏又双双冒出来。
+   * 做法：进全屏时把它们临时 appendChild 到 #chartWrap 里，退出时按「原父节点 + 原下标」
+   *   插回。浮层全是 position:fixed，搬进来不参与 .chart-wrap 的 flex 布局，定位仍以
+   *   视口为基准，坐标与尺寸都不用重算。（.chart-wrap 上没有 transform / filter，
+   *   不会把 fixed 变成相对祖先定位 —— 这一点别随手加，加了浮层就会跑位。） */
+  var FS_OVERLAY_IDS = [
+    'fibModal', 'indModal', 'themeModal', 'randModal',
+    'favModal', 'favDelModal', 'favRmModal', 'histWipeModal',
+    'palPop', 'histMenu', 'toast'
+  ];
+  /* 记录「原父节点 + 原下一个兄弟」。★ 别用下标：搬走第一个之后，后面元素的「实时
+   * 下标」全都前移了一位（记下来的是搬走时的位置，不是原始位置），按升序插回会互相
+   * 顶替 —— 实测顺序会错成 favRmModal / palPop 乱窜。用「原下一个兄弟」当锚点 +
+   * 逆序插回，锚点一定已经归位，顺序才能逐字复原。 */
+  var fsMoved = [];        // [{ el, parent, next }] —— 退出全屏时原样插回
+  function nextSiblingOf(node) {
+    var p = node && node.parentNode;
+    if (!p || !p.children) return null;
+    for (var i = 0; i < p.children.length; i++) {
+      if (p.children[i] === node) return p.children[i + 1] || null;
+    }
+    return null;
+  }
+  /* 幂等：每次调用都按「当前 fullscreenElement」重算，不在全屏态就把搬走的全部插回 */
+  function syncOverlaysForFullscreen() {
+    var wrap = $('chartWrap');
+    var root = document.fullscreenElement || document.webkitFullscreenElement || null;
+    var host = (wrap && root && root === wrap) ? wrap : null;
+    var i, el, rec, back, ref;
+    if (host) {
+      for (i = 0; i < FS_OVERLAY_IDS.length; i++) {
+        el = $(FS_OVERLAY_IDS[i]);
+        if (!el || !el.parentNode || el.parentNode === host) continue;
+        fsMoved.push({ el: el, parent: el.parentNode, next: nextSiblingOf(el) });
+        host.appendChild(el);
+      }
+      return;
+    }
+    if (!fsMoved.length) return;
+    /* 逆序插回：先放回靠后的，后面的锚点（原下一个兄弟）此时一定已经在位 */
+    back = fsMoved.slice().reverse();
+    fsMoved = [];
+    for (i = 0; i < back.length; i++) {
+      rec = back[i];
+      el = rec.el;
+      if (!el || !rec.parent) continue;
+      ref = rec.next;
+      /* 锚点已被拿走 / 换了父节点 ⇒ 退化成追加（宁可位置不完美，也不能把节点弄丢） */
+      if (ref && ref.parentNode !== rec.parent) ref = null;
+      if (ref === el) ref = null;
+      try { rec.parent.insertBefore(el, ref || null); }
+      catch (e) { rec.parent.appendChild(el); }
+    }
   }
 
   /* ---- 全屏 ---- */
@@ -1109,6 +1379,9 @@
     setTimeout(updateFsButton, 50);
   }
   function afterLayoutChange() {
+    /* ★ 先换挂浮层再量尺寸：全屏时浮层必须已经在 fullscreen 元素里，
+     *   否则「点色块 / 双击斐波那契」这一下的弹窗会被浏览器直接不渲染 */
+    syncOverlaysForFullscreen();
     chart.resize();
     requestRender();
     updateFsButton();
@@ -1121,7 +1394,8 @@
 
   /* ================= 回放控制 ================= */
   /* 回放控制条的绑定（2026-09-24 六次调整后只剩一件事）
-   *   · 🎲 btnRandom —— 随机起点
+   *   · 🎲 btnRandom —— 随机起点（2026-10-20 起右键打开「随机标的」设置面板，
+   *     左键执行：先在勾选的标的里随机挑一个，再在该标的里随机挑一个交易日）
    * 六次调整（用户圈画后要求）删掉的：▶ 自动播放按钮与整套播放逻辑 ——
    *   play / pause / togglePlay / setPlayVisual、10x 倍速、帧循环里的自动推进分支、
    *   固定快捷键「=」、快捷键设置里的「播放 / 暂停」项。
@@ -1131,14 +1405,25 @@
    * 定位靠 随机起点 / 起始日期 / 点历史记录；
    * 回到起点 → __KLINE_APP__.reset()（调试 / 自动化入口；界面入口按用户要求取消）。 */
   function bindReplay() {
-    $('btnRandom').onclick = randomStart;
+    var br = $('btnRandom');
+    if (br) {
+      /* ★ 显式包一层：直接把 randomStart 挂上去的话，点击事件对象会被当成 opts 传进去 */
+      br.onclick = function () { randomStart({ symbolHop: true }); };
+      br.oncontextmenu = function (e) {
+        if (e && e.preventDefault) e.preventDefault();
+        openRandModal();
+        return false;
+      };
+      br.title = '左键：随机的标的 + 随机的交易日重新开始；右键：选择参与随机的标的（可多选）';
+    }
+    bindRandModal();
     bindCalendar();
   }
 
   /* ---------------- 起始日期控件的事件绑定（2026-09-24 四次调整） ----------------
    * 日期选择 = 浏览器原生 <input type=date>（点开就是系统日历，点顶部标题可在
    * 「年 → 月 → 日」之间逐层逐级切换）；原生弹层不可扩展、没有插槽，所以
-   * 「两日 / 全部」做成**随日历一起出现**的浮条：
+   * 「一日 / 全部」做成**随日历一起出现**的浮条：
    *   聚焦（= 系统日历弹出）→ 浮出；选完日期 / 失焦（日历关闭）→ 收起。
    * 点浮条本身不让日期框失焦（mousedown 阻止默认行为），否则系统日历会当场关闭、
    * 按钮点不动 —— 这样它用起来就跟挂在日历弹层上一样。
@@ -1146,7 +1431,7 @@
   function bindCalendar() {
     var di = $('inpDate');
     var sc = $('calScope');
-    /* ★「两日 / 全部」：只改「下次跳转用」的值 + 刷新按钮态，**当前图表纹丝不动** ——
+    /* ★「一日 / 全部」：只改「下次跳转用」的值 + 刷新按钮态，**当前图表纹丝不动** ——
      *   这就是「跳转完成后改选项不再影响现有图表」的落点。 */
     if (sc) {
       sc.onclick = function (e) {
@@ -1172,20 +1457,20 @@
   }
 
   /* ================= 日期跳转的「可看范围」选项（2026-09-24 · 二次改版） =================
-   * 用户需求：在**日历弹层内部**给出两个选项 —— 「两日」/「全部」，并且：
-   *   ① 只在「通过选择日期触发跳转」时生效 —— 随机起点永远只看前两日，不受它影响；
+   * 用户需求：在**日历弹层内部**给出两个选项 —— 「一日」/「全部」，并且：
+   *   ① 只在「通过选择日期触发跳转」时生效 —— 随机起点永远只看前一日，不受它影响；
    *   ② 跳转完成后改它**不影响当前图表**，只决定下一次日期跳转；
    *   ③ （2026-09-25 追加）日期跳转的**默认档 = 「全部」** —— 不必每次跳转前手动点一下。
    * 因此拆成两个值（这是「只在日期跳转时生效」与「改它不动当前图表」的唯一实现点）：
    *   state.dayScope     —— **生效中**的范围模式；只有 dateStart（日期跳转）与复位路径改写它；
-   *   state.dayScopeNext —— 日历里选中的「下次跳转用」的值；点「两日 / 全部」只改它，不碰图表。
+   *   state.dayScopeNext —— 日历里选中的「下次跳转用」的值；点「一日 / 全部」只改它，不碰图表。
    * 两档语义：
-   *   'prev2' 与「随机起点」完全一致：只看回放起点所在交易日 + 前两个交易日
+   *   'prev1' 与「随机起点」完全一致：只看回放起点所在交易日 + 前一个交易日
    *           （日界按跳空时刻计），右侧照旧只画到回放点、未来 K 线不可见；
    *   'all'（★ 日期跳转的**默认档**，2026-09-25 起）：不再限制 —— 该日期**之前**的全部历史
    *           可自由向左翻阅，同时把右侧前沿放开到数据末尾，该日期**之后**的所有 K 线也一并显示。
    * 只作用于「显示范围」：回放起点、进度条、撮合与盈亏一概不受影响。
-   * 状态不写 localStorage —— 「全部」能看到未来行情，刷新后**生效态**回到受限的 prev2 更安全
+   * 状态不写 localStorage —— 「全部」能看到未来行情，刷新后**生效态**回到受限的 prev1 更安全
    * （待用值仍是默认的 all，下次选日期依旧按「全部」落地）。 */
   function applyDayScope() {
     var all = state.dayScope === 'all';
@@ -1202,10 +1487,10 @@
     var floor = chart.limitCenterFloor();
     if (floor != null && chart.offset < floor) chart.offset = floor;
   }
-  /* 日历里「两日 / 全部」两个选项的**唯一**入口：只改「下次跳转用」的值 + 刷新按钮态。
+  /* 日历里「一日 / 全部」两个选项的**唯一**入口：只改「下次跳转用」的值 + 刷新按钮态。
    * 绝不调用 applyDayScope —— 这正是「跳转完成后改选项不影响当前图表」的保证。 */
   function setDayScopeNext(v) {
-    state.dayScopeNext = (v === 'all') ? 'all' : 'prev2';
+    state.dayScopeNext = (v === 'all') ? 'all' : 'prev1';
     syncCalUI();
   }
   /* 复位：随机起点 / 换数据集时调用。
@@ -1215,17 +1500,20 @@
    * dayScopeNext → 回到**默认值 'all'**（2026-09-25 定稿）：日期跳转默认就是「全部」，
    *            复位只是把用户手动改过的值清回默认，语义上不再等于「强制收回受限」。 */
   function resetDayScope() {
-    state.dayScope = 'prev2';
+    state.dayScope = 'prev1';
     state.dayScopeNext = 'all';
-    state.calDate = null;
-    syncCalUI();
+    /* 日期框不再无条件清空（2026-10-01）：从「上次跳转日期」记忆里取回本数据集那一天，
+     * 于是重新打开页面 / 换回这个标的时，点开日历直接落在那一天。没有记忆、或该日期
+     * 已被换过的数据挤出可选区间时，才回到未选状态（校验与落地都在 calDateRestore 内，
+     * 末尾的 syncCalUI 顺带把两个范围选项的高亮刷回默认档）。 */
+    calDateRestore();
   }
 
   /* ---------------- 起始日期：原生日期框（2026-09-24 三次调整） ----------------
    * 用户要求恢复「年 → 月 → 日」逐层逐级的选择方式，故整套自绘弹层撤除：
    * 控件 = 浏览器原生 <input type=date id=inpDate>，可选区间（min/max）随数据集更新，
    * 点顶部标题即可在「年 → 月 → 日」之间逐层切换；选定即 change = 一次日期跳转。
-   * 右侧「两日 / 全部」两个选项只管「下一次」日期跳转的可看范围（见 setDayScopeNext）。 */
+   * 右侧「一日 / 全部」两个选项只管「下一次」日期跳转的可看范围（见 setDayScopeNext）。 */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
   function fmtD(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   /* 数据集时间范围 → 日期控件的可选区间（由 updateDataInfo 调用）。
@@ -1236,17 +1524,18 @@
     di.min = t0 != null ? fmtD(new Date(t0)) : '';
     di.max = t1 != null ? fmtD(new Date(t1)) : '';
   }
-  /* 同步日期框显示与「两日 / 全部」高亮（UI 唯一出口） */
+  /* 同步日期框显示与「一日 / 全部」高亮（UI 唯一出口） */
   function syncCalUI() {
     var di = $('inpDate');
     if (di) {
       var v = state.calDate || '';
       if (di.value !== v) di.value = v;
       di.title = '从指定日期开始播放（点开系统日历，点顶部标题可在「年 → 月 → 日」之间逐层切换）'
-        + '\n右侧「两日 / 全部」= 下一次日期跳转的可看范围（本次生效：'
-        + (state.dayScope === 'all' ? '全部' : '两日') + '）';
+        + '\n会记住上次跳转的日期：重新打开后点开日历直接定位到那一天'
+        + '\n右侧「一日 / 全部」= 下一次日期跳转的可看范围（本次生效：'
+        + (state.dayScope === 'all' ? '全部' : '一日') + '）';
     }
-    var p2 = $('calScopePrev2'), al = $('calScopeAll');
+    var p2 = $('calScopePrev1'), al = $('calScopeAll');
     if (p2) p2.classList.toggle('active', state.dayScopeNext !== 'all');
     if (al) al.classList.toggle('active', state.dayScopeNext === 'all');
   }
@@ -1258,20 +1547,253 @@
     dateStart(ds);
   }
 
-  /* 随机起点：清空画线并跳到随机位置重新开始 */
-  function randomStart() {
+  /* ---------------- 「上次跳转日期」记忆（2026-10-01 新增） ----------------
+   * 用户需求：在日历里选过日期并跳转之后**记住这一天**，下次点开日历直接定位到那一天，
+   * 不用重新翻找。原生 <input type=date> 没有「默认导航位置」这类属性 —— 弹层打开时停在
+   * 哪一年哪一月，完全由控件的 value 决定，所以要「定位」就必须把 value 填回去，
+   * 这也是本功能唯一的实现点（不自绘弹层、不加新控件）。
+   * 持久化：localStorage `kline_replay_lastdate_v1`，值形如 { "<标的>": "YYYY-MM-DD" }，
+   *   与历史记录 / 收藏夹同一口径 —— **按数据集分别存档**：不同标的的可用日期区间不同，
+   *   共用一份只会互相污染（在 XAU 上选的日期跑到 BTC 上会直接越界）。
+   *   日期是 ISO 格式，字符串比较即时间比较，故区间校验可以直接用 `<` / `>`。
+   * 生效范围：只决定**日期框显示的值**（= 日历弹层打开时的定位年月）；
+   *   不自动跳转回放、不动 dayScope / 起点 / 图表，也没有云端备份（清浏览器数据即丢）。
+   * 越界保护：数据换成更短的一段后，旧日期可能已不在 [min,max] 内 —— 丢弃不显示。 */
+  var LASTDATE_KEY = 'kline_replay_lastdate_v1';
+  function lastDateMap() {
+    try { return JSON.parse(localStorage.getItem(LASTDATE_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function lastDateFor(sym) {
+    var v = lastDateMap()[sym];
+    return (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) ? v : null;
+  }
+  /* 只在日期真的变了才写盘（重复选同一天 / 越界回退都不产生写入） */
+  function lastDateSave(v) {
+    if (!v) return;
+    var m = lastDateMap();
+    if (m[state.symbol] === v) return;
+    m[state.symbol] = v;
+    try { localStorage.setItem(LASTDATE_KEY, JSON.stringify(m)); } catch (e) { }
+  }
+  /* 取回本数据集记住的那一天并落到日期框上（重新打开页面 / 换数据集时调用）。
+   * 只有「日期框显示的那一天」会变：回放起点、图表、范围档一概不动（所以刷新后
+   * 日期框会显示上次跳转的日期，但回放仍停在默认起点，直到用户再选一次日期）。 */
+  function calDateRestore() {
+    var v = lastDateFor(state.symbol);
+    var di = $('inpDate');
+    if (v && di && ((di.min && v < di.min) || (di.max && v > di.max))) v = null;
+    state.calDate = v || null;
+    syncCalUI();
+  }
+
+  /* ================= 随机起点设置（2026-10-20）=================
+   * 需求：右键「🎲 随机起点」→ 弹出设置面板，面板里给出四个标的的勾选项（可同时多选）；
+   * 点一次随机起点时：**先从勾选的标的中随机挑一个标的**（当前就在别的内置标的 → 切过去），
+   * 再**在该标的里随机挑一个交易日**，把起点落到那一天的开盘那根上。
+   *
+   * 三条边界（都与既有口径对齐）：
+   *   1) **只作用于「🎲 随机起点」按钮**。启动载入默认数据、下拉切换标的、点历史记录这些
+   *      路径上的随机跳转一律留在当前标的 —— 否则「设为默认」会被随机跨标的一脚踏空。
+   *   2) **当前数据不是内置标的时（导入的 CSV / 示例数据）不跨标的**：面板里只有四个内置标的，
+   *      没有你的 CSV，跨过去等于把你刚导入的数据顶掉。
+   *   3) 选择结果**至少保留一项**；存档里出现已下线的标的 id 时自动剔除，全空则回落默认（四项全选）。
+   * 存档键 kline_random_pick_v1 = `{ ids: ['BTCUSDT', ...] }`（数组形式，便于手工查看）。 */
+  var RAND_KEY = 'kline_random_pick_v1';
+  var randPick = { ids: [] };            // 当前勾选（已按可用标的过滤）
+  /* 面板上的四项固定条目：id ↔ 复选框。顺序即界面顺序（与顶栏标的顺序一致）。 */
+  var RAND_ROWS = ['BTCUSDT', 'XAU', 'NQ100'];
+  function randRowId(id) { return 'randSym' + id; }
+  /* 默认 = 面板上这四项里当前可用的那些（与「四个标的都在候选里」这条需求一致） */
+  function randPickDefaults() {
+    var avail = datasetIds(), out = [];
+    for (var i = 0; i < RAND_ROWS.length; i++) {
+      if (avail.indexOf(RAND_ROWS[i]) >= 0) out.push(RAND_ROWS[i]);
+    }
+    return out;
+  }
+  /* 过滤成「当前真的可用」的一组 id（去重 + 保留勾选顺序）；空则回落默认 */
+  function randPickedIds() {
+    var avail = datasetIds(), out = [];
+    for (var i = 0; i < randPick.ids.length; i++) {
+      var id = randPick.ids[i];
+      if (avail.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    }
+    return out.length ? out : randPickDefaults();
+  }
+  function randPickPersist() {
+    try { localStorage.setItem(RAND_KEY, JSON.stringify({ ids: randPick.ids })); } catch (e) { }
+  }
+  function randPickLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(RAND_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    var ids = (o && Array.isArray(o.ids)) ? o.ids : null;
+    randPick.ids = [];
+    if (ids) {
+      for (var i = 0; i < ids.length; i++) {
+        var id = String(ids[i] || '');
+        if (id && randPick.ids.indexOf(id) < 0) randPick.ids.push(id);
+      }
+    }
+    /* 存档损坏 / 全空 / 全是已下线标的 → 回到「四项全选」。这里只把内存态归一，
+     * **不顺手回写**（读档保持只读，与 themeLoad 同一口径）。 */
+    randPick.ids = randPickedIds();
+    syncRandUI();
+  }
+  /* 勾选 / 取消勾选。取消最后一项会被拒绝（返回 false），保证「至少有一个候选」。 */
+  function randPickToggle(id, on) {
+    if (!id) return false;
+    var i = randPick.ids.indexOf(id);
+    if (on) {
+      if (i < 0) randPick.ids.push(id);
+    } else {
+      if (i < 0) return true;
+      if (randPick.ids.length <= 1) return false;      // 至少留一个
+      randPick.ids.splice(i, 1);
+    }
+    randPick.ids = randPickedIds();                    // 顺手剔除已下线的 id
+    randPickPersist();
+    syncRandUI();
+    return true;
+  }
+  function randPickSet(ids) {
+    randPick.ids = [];
+    (ids || []).forEach(function (id) {
+      if (id && randPick.ids.indexOf(id) < 0) randPick.ids.push(id);
+    });
+    if (!randPickedIds().length) randPick.ids = randPickDefaults();
+    randPickPersist();
+    syncRandUI();
+    return randPick.ids.slice();
+  }
+  function randPickReset() {
+    randPick.ids = randPickDefaults();
+    randPickPersist();
+    syncRandUI();
+    return randPick.ids.slice();
+  }
+  /* 从勾选的标的里随机挑一个（纯函数式，不碰界面 —— 供 randomStart 与自动化共用） */
+  function randPickChoose() {
+    var ids = randPickedIds();
+    if (!ids.length) return null;
+    return ids[Math.floor(Math.random() * ids.length)];
+  }
+  /* 把当前勾选写回面板控件（打开面板 / 勾选后 / 恢复默认时都调） */
+  function syncRandUI() {
+    if (!$('randModal')) return;
+    var ids = randPickedIds();
+    for (var i = 0; i < RAND_ROWS.length; i++) {
+      var id = RAND_ROWS[i], el = $(randRowId(id));
+      if (el) {
+        el.checked = ids.indexOf(id) >= 0;
+        el.disabled = datasetIds().indexOf(id) < 0;   // 该标的数据没注册 → 置灰
+      }
+    }
+    var n = $('randPickCount');
+    if (n) {
+      /* 分母 = 面板上真正可用的行数（不是注册表里的全部数据集 —— 导入的 CSV 不在面板里） */
+      var rows = 0, availAll = datasetIds();
+      for (var r = 0; r < RAND_ROWS.length; r++) if (availAll.indexOf(RAND_ROWS[r]) >= 0) rows++;
+      n.textContent = '已选 ' + ids.length + ' / ' + rows + '：' + ids.map(dsShort).join(' / ');
+    }
+  }
+  function openRandModal() {
+    syncRandUI();
+    var p = $('randModal');
+    if (p) p.hidden = false;
+  }
+  function closeRandModal() {
+    var p = $('randModal');
+    if (p) p.hidden = true;
+  }
+  function bindRandModal() {
+    randPickLoad();                                 // 先恢复已保存的勾选
+    var pop = $('randModal');
+    if ($('btnRandClose')) $('btnRandClose').onclick = closeRandModal;
+    if ($('btnRandOk')) $('btnRandOk').onclick = closeRandModal;
+    if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closeRandModal(); });
+    for (var i = 0; i < RAND_ROWS.length; i++) {
+      (function (id) {
+        var el = $(randRowId(id));
+        if (!el) return;
+        el.addEventListener('change', function () {
+          if (!randPickToggle(id, !!this.checked)) {
+            /* 拒绝取消最后一项：把控件拨回去，别让界面与内存状态分叉 */
+            this.checked = true;
+            toast('至少要保留一个标的', 'err');
+          }
+        });
+      })(RAND_ROWS[i]);
+    }
+    if ($('btnRandReset')) {
+      $('btnRandReset').onclick = function () {
+        randPickReset();
+        toast('随机起点已恢复默认（四个标的全部参与）', 'ok');
+      };
+    }
+  }
+
+  /* 随机起点：清空画线并跳到随机位置重新开始。
+   * 2026-10-19 需求：**每次随机都从一个交易日的开盘开始**，不再落在某一根随机的盘中K线上。
+   * 2026-10-20 需求：先在**勾选的标的**里随机挑一个标的（opts.symbolHop），再在该标的里
+   *   **随机挑一个交易日**落到它的开盘那根上。
+   *   「开盘那根」= 当前周期里所属交易日发生切换的第一根（数据每根都带 d / ds，
+   *   由 DataUtil.markSessions 打标：有跳空按跳空时刻分日，7×24 的标的退回自然日 00:00）。
+   *   起点下限沿用原来的 60 根，保证左侧留得下一段历史；某个周期下 60 根里凑不出一个日界
+   *   （例如 5 分钟线一天就有几百根）就放开下限重新找；完全没有分日信息的裸数据
+   *   才退回纯随机 —— 宁可随机，也不要「起点永远贴在某一根」的死板行为。 */
+  function sessionOpenIndices() {
+    var a = state.data, out = [];
+    for (var i = 1; i < a.length; i++) {
+      if (!a[i] || !a[i - 1]) continue;
+      if (a[i].d != null && a[i - 1].d != null && a[i].d !== a[i - 1].d) out.push(i);
+    }
+    return out;
+  }
+  /* 「随机挑一天」= 在交易日开盘下标集合里均匀抽一个（每个交易日至多一项，天然按天均分） */
+  function randomStartIndex() {
+    var n = state.data.length;
+    var hi = n - 2;                                  // 至少留 1 根可前进
+    if (hi < 1) return 0;
+    var lo = Math.min(60, hi);
+    var opens = sessionOpenIndices();
+    var pick = opens.filter(function (i) { return i >= lo && i <= hi; });
+    if (!pick.length) pick = opens.filter(function (i) { return i >= 1 && i <= hi; });
+    if (pick.length) return pick[Math.floor(Math.random() * pick.length)];
+    var base = Math.min(lo, hi);
+    return base + Math.floor(Math.random() * (hi - base + 1));
+  }
+  /* 跨标的：当前是内置标的、且抽到的不是自己 → 切过去。
+   * 周期按**K 线时长**保留（用户看的是 15 分的 K 线，换标的后还得是 15 分的 K 线）：
+   * loadData 的老口径会把周期复位成初始周期，这里按「倍数 × 基础周期」换算回去；
+   * 新标的基础周期不同、换算不出整数倍时保持初始周期（不强凑）。 */
+  function randHopTo(id) {
+    if (!id || id === state.datasetId) return false;
+    if (!state.datasetId) return false;              // 导入的 CSV / 示例数据：不跨标的
+    var keepMs = state.periodMul * state.baseKInterval;
+    if (loadDatasetById(id, { random: false }) === false) return false;
+    if (keepMs > 0 && state.baseKInterval > 0) {
+      var m = Math.round(keepMs / state.baseKInterval);
+      if (m > 1 && Math.abs(m * state.baseKInterval - keepMs) < 1) {
+        switchPeriod(m);                             // 聚合后根数不够时会自己回滚
+      }
+    }
+    return true;
+  }
+  function randomStart(opts) {
+    if (opts && opts.symbolHop) randHopTo(randPickChoose());
     var n = state.data.length;
     if (n < 10) { toast('数据不足', 'err'); return; }
-    var lo = Math.min(60, n - 2);
-    var idx = lo + Math.floor(Math.random() * (n - 1 - lo));
+    var idx = randomStartIndex();
     pending = null; drawArm = null;
     drawings.clear();
     replayTrade = null;          // 开启新起点复盘时清除旧交易标记
-    /* 「随机起点」按用户定稿始终只看前两日 —— 这里只把**生效**模式强制复位为受限态，
+    /* 「随机起点」按用户定稿始终只看前一日 —— 这里只把**生效**模式强制复位为受限态，
      * 避免上一个「全部」状态悄悄延续到新的随机起点上、让回放能偷看未来行情。
-     * ★ 刻意不碰 dayScopeNext（日历里「两日 / 全部」那个值）：它是「下次日期跳转用」
+     * ★ 刻意不碰 dayScopeNext（日历里「一日 / 全部」那个值）：它是「下次日期跳转用」
      *   的设置，随机起点不是日期跳转，无权改写它 —— 否则就等于让该选项对随机起点生效了。 */
-    state.dayScope = 'prev2';
+    state.dayScope = 'prev1';
     syncCalUI();
     setStart(idx);
     pullToLimit();
@@ -1291,7 +1813,7 @@
 
     /* ★ 可看范围只在**这一次日期跳转**上落地：把日历里选中的「下次跳转用」值提交为生效值。
      *   其它任何入口（随机起点 / 切周期 / 换数据集 / 点那两个选项）都不会改 state.dayScope，
-     *   所以跳转完成后再去改「两日 / 全部」，当前图表不会有任何变化 —— 只影响下次跳转。
+     *   所以跳转完成后再去改「一日 / 全部」，当前图表不会有任何变化 —— 只影响下次跳转。
      *   必须在 setStartBase 之前赋值：它内部的 resetReplay → applyDayScope 会读这个值。 */
     state.dayScope = state.dayScopeNext;
     state.calDate = v;
@@ -1313,6 +1835,10 @@
     }
     if (b < 0) b = 0;
     b = Math.min(b, raw.length - 2);           // 起点至少保留 1 根基础K可前进
+    /* 记住这一天（2026-10-01）：写进本数据集的「上次跳转日期」存档，下次打开日历直接定位。
+     * 放在这里而不是函数开头 —— 越界回退（上面那条 early return，如手输 2099 年）不算一次
+     * 有效跳转，不该覆盖记忆。 */
+    lastDateSave(v);
     setStartBase(b + 1);
     /* 受限模式下把视口从「已不可看」的更早位置拉回下限（软约束只拦向左、绝不往右推） */
     pullToLimit();
@@ -1359,11 +1885,7 @@
     state.basePos = state.startBase;                  // 回到回放起点（周期无关的基础K时钟）
     applyCapAtCurrent();                              // idx / startIdx 镜像 + 前沿封顶（起点可落在未走完桶）
     resetEngineKeepFee();
-    snapshots = {}; snapKeys = [];
-    if (state.data.length) {
-      engine.setBar(state.data[state.idx], state.idx);
-      snapshots[state.idx] = engine.snapshot(); snapKeys.push(state.idx);
-    }
+    reseedSnapshots();
     /* 2026-09-24：顶部进度滑块已移除（原来在此同步 pg.min/max/value） */
     syncChart();
     /* 无论当前是否跟随，都强制把视口定位到起点：
@@ -1480,7 +2002,7 @@
     updateLegend();          // 状态提示已从顶栏并入图表左上角时间标签
   }
 
-  /* 回放可视范围限制（2026-09-18 起；2026-09-21 放宽为「回放起点 + 前两个交易日」），
+  /* 回放可视范围限制（2026-09-18 起；口径 =「回放起点 + 前一个交易日」），
    * 拖动/缩放到「最早可看位置」时静默停住，不做文字提示
    * （用户 2026-09-18 要求：到边界极限不需要提示语）。
    * 边界由 chart.limitCenterFloor()/clampOffset(true) 在用户平移与缩放时拦住；
@@ -1774,6 +2296,16 @@
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
+  /* 副图区（RSI 与 MACD 共用主图下方那一块，含它与主图之间的留缝）——
+   * 这里不参与任何**主图**交互：落笔、拖画线/挂单、右键下单、滚轮缩放、双击复位全部跳过，
+   * 与 TradingView 把副图当独立窗格的口径一致。十字光标与指标读数不受影响（chart 自己画的）。
+   * ★ 判定基准取「副图区 paneZone」而不是「RSI 副图」：只开 MACD 时同样要挡住 ——
+   *   否则鼠标停在 MACD 副图里滚轮会去缩放主图、右键会弹出下单菜单。 */
+  function inRsiPane(p) {
+    var z = chart.paneZone;
+    return !!(z && p.y >= z.y - chart.RSI_PANE_GAP / 2);
+  }
+
   function bindChart() {
     canvas.addEventListener('mousedown', onDown);
     window.addEventListener('mousemove', onMove);
@@ -1785,6 +2317,7 @@
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
       var p = mousePos(e);
+      if (inRsiPane(p)) return;              // 副图区滚轮不缩放主图
       chart.zoomAt(p.x, e.deltaY < 0 ? 1.12 : 1 / 1.12);
       // 滚轮缩放后的回卷跟随：复用 followLatest 的判断——
       // 只有当最新K线已越过「固定位置」右侧时才回卷到该位置；
@@ -1794,6 +2327,7 @@
     }, { passive: false });
     canvas.addEventListener('dblclick', function (e) {
       var p = mousePos(e);
+      if (inRsiPane(p)) return;              // 副图区双击无操作（复位纵轴只针对价格轴）
       // 双击价格轴：纵轴复位（缩放与平移一起清零，并恢复「固定」= 区间交回自动计算）
       if (chart.hitAxisY(p.x)) {
         chart.resetPriceZoom();
@@ -1806,6 +2340,8 @@
       if (!hit) return;
       var it = drawings.getById(hit.id);
       if (!it) return;
+      /* 锁定的画线不响应双击（2026-11-01）：文字框不再进编辑器、斐波那契不再弹比例面板 */
+      if (it.locked) { toast('该画线已锁定，先右键「解除锁定」'); return; }
       if (it.type === 'text') {
         openTextEditor(chart.x(it.p1.i), chart.y(it.p1.p), it.p1.i, it.p1.p, it.text || '', it);
       } else if (it.type === 'fib' || it.type === 'fibext') {
@@ -1815,10 +2351,14 @@
     canvas.addEventListener('contextmenu', function (e) {
       e.preventDefault();
       var p = mousePos(e);
+      if (inRsiPane(p)) return;              // 副图区不出下单菜单（那里的 y 换算不出有意义的价格）
       // 命中挂单线 → 菜单仅「撤销此挂单」；命中空白图表 → 菜单仅「限价/突破」下单（均不显示价格）
       var hit = overlayHitTest(p.x, p.y);
       var orderId = (hit && hit.kind === 'order') ? hit.id : null;
-      openCtxMenu(p.x, p.y, chart.priceAt(p.y), orderId);
+      /* 命中画线 → 菜单变成「锁定 / 解除锁定」一项（2026-11-01）。
+       * 挂单线仍排在最前：它只有 6px 的命中带，被画线抢走的话「撤销此挂单」就没法用了。 */
+      var dh = (orderId == null) ? drawings.hitTest(chart, p.x, p.y) : null;
+      openCtxMenu(p.x, p.y, chart.priceAt(p.y), orderId, dh ? dh.id : null);
     });
     // 图表内文字输入框：回车仅换行（textarea 默认行为，不拦截）；Esc 取消；点击输入框外（失焦）提交确认
     var textInput = $('drawTextInput');
@@ -1835,12 +2375,32 @@
     }
   }
 
-  /* ================= 右键菜单（空白=两项下单 / 挂单线=仅撤销，均不显示价格） ================= */
-  function openCtxMenu(x, y, price, orderId) {
-    if (!state.data.length || price == null || !isFinite(price)) return;
+  /* ================= 右键菜单（空白=两项下单 / 挂单线=仅撤销 / 画线=锁定或解锁，均不显示价格） ================= */
+  function openCtxMenu(x, y, price, orderId, drawId) {
     var menu = $('ctxMenu');
-    var a = $('cmA'), b = $('cmB'), c = $('cmC');
+    var a = $('cmA'), b = $('cmB'), c = $('cmC'), lk = $('cmLock');
     ctxPrice = price;
+    var dHit = (drawId == null) ? null : drawings.getById(drawId);
+    if (dHit) {
+      /* 右键画线（2026-11-01）：先把这条选中 —— 「交互状态下右键才出锁定项」，
+       * 顺手选中可省掉「必须先左键点一下」的步骤；菜单只留锁定一项。 */
+      drawings.selectedId = dHit.id;
+      requestRender();
+      if (a) a.hidden = true;
+      if (b) b.hidden = true;
+      if (c) { c.hidden = true; c.dataset.a = ''; }
+      if (lk) {
+        lk.hidden = false;
+        lk.textContent = dHit.locked ? '解除锁定' : '锁定';
+        lk.title = dHit.locked ? '解除后恢复拖动 / 缩放 / 双击编辑' : '锁定后不可拖动、不可删除，右键可解除';
+        lk.dataset.a = (dHit.locked ? 'unlock-' : 'lock-') + dHit.id;
+        lk.className = 'cm-item' + (dHit.locked ? ' lock-on' : '');
+      }
+      placeCtxMenu(menu, x, y);
+      return;
+    }
+    if (!state.data.length || price == null || !isFinite(price)) return;
+    if (lk) { lk.hidden = true; lk.dataset.a = ''; }
     if (orderId != null) {
       // 命中挂单线：只显示「撤销此挂单」，隐藏两个下单入口
       if (a) a.hidden = true;
@@ -1872,6 +2432,10 @@
       }
       if (c) { c.hidden = true; c.dataset.a = ''; }
     }
+    placeCtxMenu(menu, x, y);
+  }
+  /* 菜单定位（贴光标右下，越界回夹到容器内）—— 三个分支共用，避免各抄一遍 */
+  function placeCtxMenu(menu, x, y) {
     menu.hidden = false;
     var mw = menu.offsetWidth || 180, mh = menu.offsetHeight || 60;
     var hw = host.clientWidth || 800, hh = host.clientHeight || 500;
@@ -1881,6 +2445,7 @@
   function closeCtxMenu() {
     var m = $('ctxMenu'); if (m) m.hidden = true;
     var c = $('cmC'); if (c) c.hidden = true;   // 复位撤销入口，避免残留显示
+    var lk = $('cmLock'); if (lk) { lk.hidden = true; lk.dataset.a = ''; }
   }
 
   function bindContextMenu() {
@@ -1902,8 +2467,22 @@
   function ctxAction(a) {
     closeCtxMenu();
     if (!a) return;
-    // 撤销单笔挂单：cancel-<id>
     var parts = String(a).split('-');
+    /* 锁定 / 解除锁定画线（2026-11-01）：lock-<id> / unlock-<id>。
+     * 加锁后保持选中 —— 用户能立刻看到「手柄消失、换成虚线框 + 小锁」这套视觉区别；
+     * 解锁后同样保持选中，手柄马上回来，一眼就能确认「又能拖了」。 */
+    if (parts[0] === 'lock' || parts[0] === 'unlock') {
+      var did = Number(parts.slice(1).join('-'));
+      var dit = drawings.getById(did);
+      if (!dit) return;
+      dit.locked = (parts[0] === 'lock');
+      drawings.selectedId = dit.id;
+      requestRender();
+      toast(dit.locked ? '已锁定：不可拖动、不可删除，右键可解除'
+                       : '已解除锁定：可以正常拖动与编辑');
+      return;
+    }
+    // 撤销单笔挂单：cancel-<id>
     if (parts[0] === 'cancel') {
       var id = Number(parts.slice(1).join('-'));
       if (!isFinite(id)) return;
@@ -1918,16 +2497,15 @@
   }
 
   function submitCtxOrder(type, side) {
+    /* 2026-11-04 精简版：不再过「开仓条件」面板，直接按右键点中的那一档提交。
+     * 单型沿用原判定（价位与现价的高低关系定 stop / limit），成交口径与精简前一致。 */
     if (ctxPrice == null || !state.data.length) return;
-    var r = engine.submit({
-      type: type, side: side,
-      qty: 1,
-      price: ctxPrice
-    });
+    var price = ctxPrice, otype = ctxOrderType(side, price);
+    var r = engine.submit({ type: otype, side: side, qty: 1, price: price });
     if (!r.ok) { toast(r.msg, 'err'); return; }
     afterMutation();
-    toast((type === 'limit' ? '限价' : 'Stop') + (side === 'buy' ? '买入' : '卖出') +
-      '挂单 #' + r.id + ' @' + fmt(ctxPrice), 'ok');
+    toast((otype === 'limit' ? '限价' : 'Stop') + (side === 'buy' ? '买入' : '卖出') +
+      '挂单 #' + r.id + ' @' + fmt(price), 'ok');
   }
 
   function onDown(e) {
@@ -1940,6 +2518,9 @@
 
     // 右侧价格轴：上下拖动缩放纵轴
     if (chart.hitAxisY(p.x)) { drag = { mode: 'axisY', lastY: p.y }; return; }
+
+    // RSI 副图区不落笔（画线 / 拖挂单 / 平移都在主图里进行）
+    if (inRsiPane(p)) return;
 
     // 画线模式：两段式点击交互（第一次点击开始 → 再次点击确认）
     if (state.tool !== 'select') {
@@ -1961,6 +2542,18 @@
       if (drawings.getById(hit.id).type !== 'measure' && drawings.removeMeasure()) requestRender();
       drawings.selectedId = hit.id;
       var it = drawings.getById(hit.id);
+      /* 锁定的画线（2026-11-01）：左键照样能选中（解锁要靠「选中 → 右键菜单」这条路），
+       * 但**不建立画线拖拽**。这一下反倒要落到「平移屏幕」上 —— 用户要求「点到锁定画线
+       * 时仍能正常拖动屏幕」：锁只禁编辑，不该把整个视图也钉住；命中锁定项在这一刻
+       * 与命中空白是同一件事（唯一的差别是 selectedId 留给了它，供右键解锁）。
+       * 注意 pan 分支不 save 选中态，也不动 follow 以外的任何状态。 */
+      if (it.locked) {
+        state.snap = null;
+        drag = { mode: 'pan', lastX: p.x, lastY: p.y };
+        state.follow = false;
+        requestRender();
+        return;
+      }
       /* 矩形（无边框）专属拖动模式（两套并存）：
        *   handle -1~-4 = 四角缩放（自由改变横纵尺寸，对角固定）
        *   handle -5    = 左右拉伸（仅横向伸缩，上下宽度恒定）
@@ -1970,15 +2563,28 @@
         rmode = (hit.handle <= -1 && hit.handle >= -4) ? 'rectCorner'
               : (hit.handle === -5) ? 'rectSide' : 'rectMove';
       }
+      /* 文字框右下角缩放（2026-10-24）：handle = -7，只有「已选中的文字」才会报出来。
+       * 与矩形同踩负值区但语义独立 —— 矩形 -1~-6 改的是锚点坐标，这里改的是
+       * 该条画线的**缩放倍数**（d.scale），锚点索引一根 K 线都不动。
+       * 起始几何在这里一次性量好（左上角定点 + 起始对角线）：拖动过程中图表本身
+       * 不会缩放/平移，用起始量算比例才不会有漂移；且**不读 state.snap**，
+       * 文字缩放是纯几何缩放，磁吸到 K 线价位只会让框抖。 */
+      var tmode = (it.type === 'text' && hit.handle === drawings.TEXT_SCALE_HANDLE) ? 'textScale' : null;
       /* 2026-09-20 晚：旧版在这里会顺手把历史遗留的小数索引取整回 K 线中心——
        * 那是「二次交互锁中心」机制的一部分。现在二次交互完全自由（小数索引合法），
        * 该规范化随之删除；历史数据里的小数索引原样保留、拖动如常。 */
       drag = {
-        mode: rmode || (hit.handle >= 0 ? 'handle' : 'body'),
+        mode: rmode || tmode || (hit.handle >= 0 ? 'handle' : 'body'),
         id: hit.id, handle: hit.handle,
         start: { x: p.x, y: p.y },
         orig: JSON.parse(JSON.stringify({ p1: it.p1, p2: it.p2, p3: it.p3 }))
       };
+      if (tmode) {
+        var tr0 = drawings._textRect(chart, it);
+        drag.scale0 = drawings.textScale(it);              // 本次拖拽的基准倍数（不累乘）
+        drag.anchor = { x: tr0.x, y: tr0.y };              // 定点：文字框左上角
+        drag.diag = { x: tr0.w, y: tr0.h };                // 起始对角线（右下角 − 左上角）
+      }
       requestRender();
       return;
     }
@@ -2019,7 +2625,7 @@
     // 光标价格轻微吸附到该 K 线 开/收/低/高 价（阈值内，不强制对齐）
     state.snap = null;
     var editDrag = drag && (drag.mode === 'handle' || drag.mode === 'body' || drag.mode === 'overlay');
-    if (inside && (state.tool !== 'select' || editDrag)) {
+    if (inside && !inRsiPane(p) && (state.tool !== 'select' || editDrag)) {
       var sn0 = snapPriceAt(p.x, p.y);
       if (sn0) {
         state.snap = sn0;
@@ -2038,19 +2644,33 @@
     }
 
     if (!drag) {
-      if (inside && state.tool === 'select') {
+      /* RSI 副图区不参与主图的 hover 命中（那里没有画线/挂单，光标也给默认箭头） */
+      if (inside && state.tool === 'select' && !inRsiPane(p)) {
         // 价格轴 / 挂单持仓线 / 画线 的光标反馈
         var onAxis = chart.hitAxisY(p.x);
         var oh = onAxis ? null : overlayHitTest(p.x, p.y);
         hoverOverlay = oh;
         var hh = oh ? null : drawings.hitTest(chart, p.x, p.y);
         drawings.hoverId = hh ? hh.id : null;
+        /* ⚠ 光标语义必须按「命中的是什么图形」分开（2026-10-24 修）：
+         * hitTest 里 body（整体）命中的编码同样是 -1，与矩形左上角 -1 撞车 ——
+         * 旧版直接拿 -1 当「矩形左上角」判，于是**任何**画线的本体悬停都显示
+         * nwse-resize（线段、文字、盈亏工具上到处是斜向箭头），反倒把真正能拖的
+         * 缩放手柄淹没了。现在矩形专属的三种箭头先查出图形类型再判，其余一律 move。 */
+        var hType = hh ? (drawings.getById(hh.id) || {}).type : null;
+        var isRectHit = hType === 'rect';
+        /* 锁定的画线不给「可拖」光标（2026-11-01）：形状类光标一律退回默认箭头，
+         * 鼠标扫过时一眼就知道这条动不了（但点得中 —— 能选中才有办法解锁）。 */
+        var hLocked = !!(hh && drawings.isLocked(hh.id));
         if (onAxis) canvas.style.cursor = 'ns-resize';
-        else if (hh && hh.handle === -5) canvas.style.cursor = 'ew-resize';   // 矩形左右拉伸区
+        else if (hLocked) canvas.style.cursor = 'default';
+        else if (hh && isRectHit && hh.handle === -5) canvas.style.cursor = 'ew-resize';   // 矩形左右拉伸区
         /* 矩形四角缩放：左上/右下 = 斜向光标，右上/左下 = 另一斜向（与左右拉伸区分） */
-        else if (hh && (hh.handle === -1 || hh.handle === -3)) canvas.style.cursor = 'nwse-resize';
-        else if (hh && (hh.handle === -2 || hh.handle === -4)) canvas.style.cursor = 'nesw-resize';
-        /* 其余命中（含已选中矩形的整块拖动区 -6）统一为 move */
+        else if (hh && isRectHit && (hh.handle === -1 || hh.handle === -3)) canvas.style.cursor = 'nwse-resize';
+        else if (hh && isRectHit && (hh.handle === -2 || hh.handle === -4)) canvas.style.cursor = 'nesw-resize';
+        /* 文字框右下角缩放柄：与矩形右下角同一个斜向光标（一眼知道「这是拖大小的」） */
+        else if (hh && hh.handle === drawings.TEXT_SCALE_HANDLE) canvas.style.cursor = 'nwse-resize';
+        /* 其余命中（含已选中矩形的整块拖动区 -6、所有图形的本体）统一为 move */
         else canvas.style.cursor = (oh || hh) ? (oh ? 'ns-resize' : 'move') : 'default';
       } else {
         hoverOverlay = null;
@@ -2114,6 +2734,27 @@
               pt.p = state.snap ? state.snap.p : chart.priceAt(p.y);
             }
           }
+        }
+      }
+    } else if (drag.mode === 'textScale') {
+      /* 文字框缩放：围绕**左上角定点**的等比缩放（拖右下角，左上角不动）。
+       *   ① 把光标位移投影到起始对角线方向 → t（新对角线 ÷ 原对角线）；
+       *   ② 倍数 = 按下时的倍数 × t —— 每次拖拽都从 drag.scale0 重算，绝不累乘，
+       *      所以来回拖多少次都不会漂；t 为负（拖过定点另一侧）时被钳到下限，不镜像；
+       *   ③ 左上角必须钉住：文字框以锚点「左侧垂直中线」定位，倍数写完框会以中线
+       *      为中心上下同时长，故按新高度反算锚点价格，把左上角摁回原处。
+       * 用「投影到对角线」而不是「只看水平 / 只看垂直」：斜着甩、只往一个方向拖，
+       * 都能得到连续单调的缩放，不会因为某一轴位移为 0 就把倍数算成 0。 */
+      var dts = drawings.getById(drag.id);
+      if (dts && dts.type === 'text') {
+        var vx = drag.diag.x, vy = drag.diag.y;
+        var dl2 = vx * vx + vy * vy;
+        if (dl2 > 0) {
+          var ux = p.x - drag.anchor.x, uy = p.y - drag.anchor.y;
+          var tt = (ux * vx + uy * vy) / dl2;
+          drawings.setTextScale(dts, drag.scale0 * tt);              // 内部钳进 [MIN, MAX]
+          var nr0 = drawings._textRect(chart, dts);                  // 换倍数后的新高度
+          dts.p1.p = chart.priceAt(drag.anchor.y + nr0.h / 2);       // 左上角钉回原处
         }
       }
     } else if (drag.mode === 'body') {
@@ -2235,14 +2876,15 @@
         }
       }
     } else if (drag.mode === 'overlay') {
-      // 磁吸：拖动挂单 / 止盈止损 / 开仓线时同样吸附到最近 OHLC
+      // 磁吸：拖动挂单 / 止盈止损 / 均价线时同样吸附到最近 OHLC
+      // 持仓三条线按**合并组**操作（2026-10-04）：改 SL / TP 作用于组内全部订单
       var price = state.snap ? state.snap.p : chart.priceAt(p.y);
       if (price > 0) {
         if (drag.hit.kind === 'order') engine.modifyOrder(drag.hit.id, { price: price });
         else if (drag.hit.part === 'sl') engine.modifyPosition(drag.hit.id, { sl: price });
         else if (drag.hit.part === 'tp') engine.modifyPosition(drag.hit.id, { tp: price });
         else if (drag.hit.part === 'entry') {
-          // 拖开仓线：不立即生效，先记录预览价；超过阈值才算有意拖动
+          // 拖均价线：不立即生效，先记录预览价；超过阈值才算有意拖动
           if (Math.abs(p.y - drag.startY) > 4) drag.moved = true;
           drag.price = price;
         }
@@ -2264,18 +2906,19 @@
     if (drawArm) { onToolUp(); }
     if (!drag) return;
     if (drag.mode === 'overlay') {
-      // 松手：若拖的是开仓线，按拖动方向决定设置止盈还是止损
+      // 松手：若拖的是均价线，按拖动方向决定设置止盈还是止损（**整组生效**，2026-10-04）
       if (drag.hit.kind === 'position' && drag.hit.part === 'entry' && drag.moved && drag.price > 0) {
+        var gs = engine.positionGroups();
         var pos = null;
-        for (var pi = 0; pi < engine.positions.length; pi++) {
-          if (engine.positions[pi].id === drag.hit.id) { pos = engine.positions[pi]; break; }
-        }
+        for (var pi = 0; pi < gs.length; pi++) { if (gs[pi].id === drag.hit.gid) { pos = gs[pi]; break; } }
         if (pos) {
-          var isTP = (pos.side === 'buy') === (drag.price > pos.entry);
+          var isTP = (pos.side === 'buy') === (drag.price > pos.avgEntry);
           var patch = {};
           patch[isTP ? 'tp' : 'sl'] = drag.price;
-          engine.modifyPosition(drag.hit.id, patch);
-          toast('已设置' + (isTP ? '止盈' : '止损') + ' ' + fmt(drag.price), 'ok');
+          engine.modifyPosition(pos.members[0].id, patch);
+          /* 提示语同样只报点数（与图上标签一个口径，2026-10-19） */
+          toast('已设置' + (isTP ? '止盈 ' : '止损 ') + ptsTxt(drag.price, pos.avgEntry) + '点' +
+            (pos.members.length > 1 ? '（合并 ' + pos.members.length + ' 笔）' : ''), 'ok');
         }
       }
       saveSnapshot(state.idx);
@@ -2288,7 +2931,9 @@
     requestRender();
   }
 
-  /* ---- 挂单 / 持仓线命中 ---- */
+  /* ---- 挂单 / 持仓线命中 ----
+   * 持仓部分按**合并组**判定（2026-10-04）：同方向多笔持仓只画一条均价线，
+   * 命中也只认组级的那三条（均价 / 止损 / 止盈），返回 gid 供整组操作。 */
   function overlayHitTest(x, y) {
     if (!engine || !state.data.length) return null;
     var pl = chart.plot;
@@ -2298,13 +2943,15 @@
     for (i = 0; i < pend.length; i++) {
       if (Math.abs(chart.y(pend[i].price) - y) <= tol) return { kind: 'order', id: pend[i].id, part: 'price' };
     }
-    var pos = engine.positions;
-    for (i = 0; i < pos.length; i++) {
-      var parts = [['entry', pos[i].entry], ['sl', pos[i].sl], ['tp', pos[i].tp]];
+    var gs = engine.positionGroups();
+    for (i = 0; i < gs.length; i++) {
+      var parts = [['entry', gs[i].avgEntry], ['sl', gs[i].sl], ['tp', gs[i].tp]];
       for (var k = 0; k < parts.length; k++) {
         var v = parts[k][1];
         if (v == null || !(v > 0)) continue;
-        if (Math.abs(chart.y(v) - y) <= tol) return { kind: 'position', id: pos[i].id, part: parts[k][0] };
+        if (Math.abs(chart.y(v) - y) <= tol) {
+          return { kind: 'position', gid: gs[i].id, id: gs[i].members[0].id, part: parts[k][0] };
+        }
       }
     }
     return null;
@@ -2340,36 +2987,44 @@
       ctx.fillText(label, pl.x + 9, y + 1);
     }
 
-    // 持仓
+    // 持仓 —— **按合并组绘制**（2026-10-04）：
+    // 同方向的多笔持仓只画一条**手数加权均价线** + 一条 SL + 一条 TP，
+    // 不再逐笔各画一套；组内每笔的成交位置仍用小箭头标在均价线下方，
+    // 便于回看「这一组是几笔加仓凑出来的」。
     var cur = engine.price();
-    engine.positions.forEach(function (p) {
-      var hot = drag && drag.mode === 'overlay' && drag.hit.kind === 'position' && drag.hit.id === p.id;
-      var dir = p.side === 'buy' ? 1 : -1;
-      var fl = (cur - p.entry) * p.qty * dir;
-      /* 浮动盈亏同样只显示百分比（2026-09-20 需求：盈亏信息统一用百分比，不显示金额），
-       * 与历史列表 / 收藏夹走同一个 pctTxtOf()，名义价值 = |开仓价| × |手数|。 */
-      var flTxt = pctTxtOf(fl, p.entry, p.qty);
-      var base = (p.side === 'buy' ? '多 ' : '空 ') + trimNum(p.qty) + ' @' + fmt(p.entry);
-      // 悬停开仓线时提示可拖动设置止盈止损
-      var hov = hoverOverlay && hoverOverlay.kind === 'position' && hoverOverlay.id === p.id && hoverOverlay.part === 'entry';
-      line(p.entry, '#4c8dff', false, base + (flTxt ? '  ' + flTxt : '') + (hov ? '  ↕拖动设止盈/止损' : ''), hot && drag.hit.part === 'entry');
-      if (p.sl > 0) line(p.sl, '#fa541c', true, '止损 ' + fmt(p.sl), hot && drag.hit.part === 'sl');
-      if (p.tp > 0) line(p.tp, '#a855f7', true, '止盈 ' + fmt(p.tp), hot && drag.hit.part === 'tp');
+    engine.positionGroups().forEach(function (g) {
+      var hot = drag && drag.mode === 'overlay' && drag.hit.kind === 'position' && drag.hit.gid === g.id;
+      var dir = g.side === 'buy' ? 1 : -1;
+      var fl = (cur - g.avgEntry) * g.qty * dir;
+      /* 浮动盈亏同样只显示百分比，与历史列表 / 收藏夹走同一个 pctTxtOf()，
+       * 名义价值按组合并后的均价 × 组合并后的手数计算。 */
+      var flTxt = pctTxtOf(fl, g.avgEntry, g.qty);
+      var nTxt = g.members.length > 1 ? '合并' + g.members.length + '笔 ' : '';
+      var base = (g.side === 'buy' ? '多 ' : '空 ') + nTxt + trimNum(g.qty) + ' @' + fmt(g.avgEntry) + '均价';
+      // 悬停均价线时提示可拖动设置止盈止损
+      var hov = hoverOverlay && hoverOverlay.kind === 'position' && hoverOverlay.gid === g.id && hoverOverlay.part === 'entry';
+      line(g.avgEntry, '#4c8dff', false, base + (flTxt ? '  ' + flTxt : '') + (hov ? '  ↕拖动设止盈/止损' : ''), hot && drag.hit.part === 'entry');
+      /* 止损 / 止盈只标「离均价多少点」，不标价格（2026-10-19 需求）。
+       * 拖动这两条线时 engine 会即时改写组级 sl / tp，所以点数逐帧跟着变。 */
+      if (g.sl > 0) line(g.sl, '#fa541c', true, '止损 ' + ptsTxt(g.sl, g.avgEntry) + '点', hot && drag.hit.part === 'sl');
+      if (g.tp > 0) line(g.tp, '#a855f7', true, '止盈 ' + ptsTxt(g.tp, g.avgEntry) + '点', hot && drag.hit.part === 'tp');
 
-      // 拖开仓线的实时预览：按拖到开仓价的哪一侧，显示将设置的止盈/止损
+      // 拖均价线的实时预览：按拖到均价线的哪一侧，显示将设置的止盈/止损（同样只给点数）
       if (hot && drag.hit.part === 'entry' && drag.moved && drag.price > 0) {
-        var isTP = (p.side === 'buy') === (drag.price > p.entry);
+        var isTP = (g.side === 'buy') === (drag.price > g.avgEntry);
         line(drag.price, isTP ? '#a855f7' : '#fa541c', true,
-          '松手设置' + (isTP ? '止盈 ' : '止损 ') + fmt(drag.price), true);
+          '松手设置' + (isTP ? '止盈 ' : '止损 ') + ptsTxt(drag.price, g.avgEntry) + '点', true);
       }
 
-      // 开仓标记
-      var mx = c.x(p.entryIdx), my = c.y(p.entry);
-      if (mx >= pl.x - 10 && mx <= pl.x + pl.w + 10) {
-        ctx.fillStyle = p.side === 'buy' ? '#4c8dff' : '#a855f7';
+      // 组内每笔的成交标记（小三角，叠在均价线上）
+      for (var mi = 0; mi < g.members.length; mi++) {
+        var mp = g.members[mi];
+        var mx = c.x(mp.entryIdx), my = c.y(mp.entry);
+        if (mx < pl.x - 10 || mx > pl.x + pl.w + 10) continue;
+        ctx.fillStyle = g.side === 'buy' ? 'rgba(76,141,255,.55)' : 'rgba(168,85,247,.55)';
         ctx.beginPath();
-        if (p.side === 'buy') { ctx.moveTo(mx, my + 3); ctx.lineTo(mx - 4, my + 11); ctx.lineTo(mx + 4, my + 11); }
-        else { ctx.moveTo(mx, my - 3); ctx.lineTo(mx - 4, my - 11); ctx.lineTo(mx + 4, my - 11); }
+        if (g.side === 'buy') { ctx.moveTo(mx, my + 3); ctx.lineTo(mx - 3.2, my + 9); ctx.lineTo(mx + 3.2, my + 9); }
+        else { ctx.moveTo(mx, my - 3); ctx.lineTo(mx - 3.2, my - 9); ctx.lineTo(mx + 3.2, my - 9); }
         ctx.closePath();
         ctx.fill();
       }
@@ -2426,6 +3081,30 @@
     ctx.restore();
   }
   function trimNum(n) { return String(Math.round(n * 10000) / 10000); }
+
+  /* ---- 止损 / 止盈的「点数」（2026-10-19 需求）----
+   * 口径：**1 点 = 1 个价格单位**（用户确认），所以点数就等于与开仓均价的价差本身：
+   * 均价 7195.24、止损 6695.24 → 「止损 500点」。
+   * 图上不再标止损 / 止盈的**价格** —— 价格右侧刻度本来就有，重复标一遍既占地方，
+   * 又要在拖动时逐帧重算；真正有用的是「这一档离均价多少点」。
+   * 基准恒为**合并组均价**：组级 SL/TP 只有一条，点数自然按均价算，组内各笔一致。
+   * 精度跟价格走（d()），再经 trimNum 去掉末尾多余的 0 —— 500.00 显示成「500」。 */
+  /* 点数口径（2026-11-04 收口）：**所有标的统一 1 点 = 1 个价格单位**，
+   * 即点数就等于与基准价的价差本身，精度跟价格走（d()）。
+   * 沿革：2026-10-20 曾为欧元美元（EURUSD）单独开过 pip 档（1 点 = 0.0001）；
+   * 2026-11-04 该标的按用户要求彻底移除，pip 分支与单位表一并删掉 ——
+   * 今后若再接外汇标的、需要 pip 显示，在这里重新引入单位表即可。 */
+  function ptVal(price, base) {
+    if (price == null || !(base > 0)) return null;
+    var v = Math.abs(price - base);
+    if (!isFinite(v)) return null;
+    var k = Math.pow(10, d());
+    return Math.round(v * k) / k;
+  }
+  function ptsTxt(price, base) {
+    var v = ptVal(price, base);
+    return v == null ? '--' : trimNum(v);
+  }
 
   /* ---- 历史成交标记 ---- */
   var MK = { buy: '#e34d59', sell: '#2ebd85', win: '#e34d59', loss: '#2ebd85' };
@@ -2656,8 +3335,22 @@
           slimmed++;
         }
       }
+      /* 备注机制下线（2026-10-27 G82）：存量记录的 note 统一并进第 6 段「复盘」。
+       * 用户的旧备注不会丢 —— 并进 review 之后仍可在复盘框里任意修改 / 删掉。
+       * 迁完把 note 清空（字段保留以免旧版本回读时报 undefined），之后不再读写它。 */
+      var noteMerged = 0;
+      for (var nmi = 0; nmi < arr.length; nmi++) {
+        var nmr = arr[nmi];
+        if (!nmr || typeof nmr.note !== 'string') continue;
+        var oldNote = nmr.note.trim();
+        if (!oldNote) continue;
+        var curRv = nmr.review == null ? '' : String(nmr.review).trim();
+        nmr.review = curRv ? (curRv + '\n' + oldNote) : oldNote;
+        nmr.note = '';
+        noteMerged++;
+      }
       hist.list = arr;
-      if (slimmed) migrated = true;
+      if (slimmed || noteMerged) migrated = true;
       if (migrated) {
         all[state.symbol] = arr;
         localStorage.setItem(HIST_KEY, JSON.stringify(all));
@@ -2697,19 +3390,28 @@
     return ans;
   }
   /* 记录里保存的周期文本（archiveTrade 写的 DataUtil.periodText(chart.interval)）
-   * → 当时的合并根数。认不出来返回 0（老记录没有 period 字段），调用方按「同周期」处理。 */
+   * → 当时的合并根数。认不出来返回 0（老记录没有 period 字段），调用方按「同周期」处理。
+   *
+   * 【2026-11-02 修复 · 「大周期记录切小周期，开平仓路径错位」的第一层根因】
+   * 旧实现是一张**硬编码白名单** [5分, 1时, 1日, 1周]。2026-10-20 顶栏周期下拉按要求
+   * 加回了「15分」「4时」两档，这张表却没跟着改 —— 这两档的记录在这里反解成 0，
+   * 调用方（refineIndexByPrice）把 0 当成「记录的周期不比当前细」，
+   * 于是**整段跳过桶内二次定位**，开平仓被死死钉在粗桶首那根细K上：
+   *   实测「4时做的单 → 切 5 分」开仓 / 平仓各偏 47 根（近 4 小时），
+   *   成交价完全落在落点那根K线的高低区间之外 —— 就是用户截图里「虚线端点悬空」。
+   * 改法：按 periodText 自己输出的格式（数值 + 单位）通用反解成毫秒再换算根数，
+   * 以后下拉再加档位也自动覆盖，不会再有「加了周期忘了改表」。 */
+  var PT_MS = { '秒': 1000, '分': 60000, '时': 3600000, '日': 86400000, '周': 604800000 };
   function periodMulOfText(txt) {
-    if (!txt) return 0;
-    var base = state.baseKInterval;
-    if (!base) return 0;
-    if (DataUtil.periodText(base) === txt) return 1;              // 基础周期（5 分）
-    var targets = [300000, 3600000, 86400000, 604800000];
-    for (var i = 0; i < targets.length; i++) {
-      var m = targets[i] / base;
-      if (m <= 1 || Math.abs(m - Math.round(m)) > 1e-9) continue;
-      if (DataUtil.periodText(base * Math.round(m)) === txt) return Math.round(m);
-    }
-    return 0;
+    if (!txt || !state.baseKInterval) return 0;
+    var m = /^(\d+(?:\.\d+)?)(秒|分|时|日|周)$/.exec(String(txt).trim());
+    if (!m) return 0;
+    var ms = parseFloat(m[1]) * PT_MS[m[2]];
+    if (!isFinite(ms) || ms <= 0) return 0;
+    var mul = Math.round(ms / state.baseKInterval);
+    if (mul < 1) return 0;
+    if (Math.abs(mul * state.baseKInterval - ms) > 1) return 0;   // 非整数倍 → 不是本数据集的下拉档位
+    return mul;
   }
 
   /* 【2026-09-23 第三次修复 · 复盘路径错位的真正来源】
@@ -2732,35 +3434,56 @@
    * 桶首那根恰好缺失时（数据空洞）也不会漏掉桶内其它根。
    * 同周期 / 记录更细时时间戳本身就是精确的，不动。
    */
-  function refineIndexByPrice(idx, price, t0, recMul) {
+  function refineIndexByPrice(idx, price, t0, recMul, soft) {
     var curMul = state.periodMul, base = state.baseKInterval;
     if (!recMul || !curMul || !base || price == null || recMul <= curMul) return idx;
     var recEnd = (t0 == null) ? null : t0 + base * recMul;              // 记录那一桶的时间终点
     var maxI = Math.min(state.data.length - 1, idx + Math.ceil(recMul / curMul));
-    var best = idx, bestD = Infinity;
-    for (var i = Math.max(0, idx); i <= maxI; i++) {
+    var i0 = Math.max(0, idx), i1 = i0;
+    for (var i = i0; i <= maxI; i++) {
       var b = state.data[i];
-      if (!b) continue;
+      if (!b) break;
       if (recEnd != null && b.t >= recEnd) break;                       // 已越过记录那一桶 → 停
-      if (price >= b.l && price <= b.h) return i;                       // 成交价就在这根里 → 就是它
-      var d = price < b.l ? (b.l - price) : (price > b.h ? price - b.h : 0);
-      if (d < bestD) { bestD = d; best = i; }
+      i1 = i;
     }
-    return best;
+    /* 桶内定位规则与引擎侧完全一致（见 pickBarInRange）：先收盘价精确匹配再退回包含/最近。 */
+    return pickBarInRange(i0, i1, price, soft, idx);
   }
 
   /* 把一条历史交易记录转换为「主图复盘标记」（定位到当前数据集的进场/平仓K线） */
+  /* 周期无关锚点（记录的 entryBs/entryBe/exitBs/exitBe）→ 当前周期的显示索引。
+   * 这是 2026-11-02 起的主路径：区间本身与周期无关，换到任何周期都能精确换算，
+   * 不需要再用「粗K时间戳 + 成交价」去猜桶内是哪一根。
+   * 返回 null 表示这条记录没有可用的锚点（老记录 / 换过数据集导致基础K索引越界）。 */
+  function baseRangeIndex(bs, be, price, soft) {
+    if (bs == null || be == null || !(be > bs)) return null;
+    var n = state.rawData ? state.rawData.length : 0;
+    if (!(bs >= 0) || bs >= n) return null;
+    if (!state.data.length || !state.fullData || !state.fullData.length) return null;
+    var i0 = Math.max(0, Math.min(bucketIndexOf(bs), state.data.length - 1));
+    return refineEngineIdx(i0, price, bs, be, soft);
+  }
+
   function replayMarkerFor(rec) {
     if (!rec) return null;
-    var eIdx = barIndexAtOrBefore(rec.entryTime);
-    var xIdx = barIndexAtOrBefore(rec.exitTime);
-    if (eIdx < 0 && xIdx < 0) return null;
-    if (eIdx < 0) eIdx = Math.max(0, xIdx);
-    if (xIdx < 0) xIdx = Math.min(state.data.length - 1, eIdx);
-    /* 跨周期复盘：时间戳精度只到记录当时那一根周期K，用成交价在桶内二次定位 */
-    var recMul = periodMulOfText(rec.period);
-    eIdx = refineIndexByPrice(eIdx, rec.entry, rec.entryTime, recMul);
-    xIdx = refineIndexByPrice(xIdx, rec.exit, rec.exitTime, recMul);
+    var soft = priceIsLevel(rec.reason);
+    /* ① 优先：记录里带了周期无关锚点（2026-11-02 起归档的记录）—— 精确、无歧义 */
+    var eIdx = baseRangeIndex(rec.entryBs, rec.entryBe, rec.entry, soft);
+    var xIdx = baseRangeIndex(rec.exitBs, rec.exitBe, rec.exit, soft);
+    if (eIdx == null || xIdx == null) {
+      /* ② 兜底：老记录（无 bs/be）仍按「时间戳定位 + 成交价桶内二次定位」推断。
+       *    时间戳精度只有记录当时那一根周期K，这一步天然是推断而不是还原；
+       *    但 pickBarInRange 的收盘价优先规则已经能把它拉回桶尾的真值位置。 */
+      var e0 = barIndexAtOrBefore(rec.entryTime);
+      var x0 = barIndexAtOrBefore(rec.exitTime);
+      if (e0 < 0 && x0 < 0) return null;
+      if (e0 < 0) e0 = Math.max(0, x0);
+      if (x0 < 0) x0 = Math.min(state.data.length - 1, e0);
+      var recMul = periodMulOfText(rec.period);
+      if (eIdx == null) eIdx = refineIndexByPrice(e0, rec.entry, rec.entryTime, recMul, soft);
+      if (xIdx == null) xIdx = refineIndexByPrice(x0, rec.exit, rec.exitTime, recMul, soft);
+    }
+    if (eIdx < 0 || xIdx < 0) return null;
     if (xIdx < eIdx) xIdx = eIdx;
     return { entryIdx: eIdx, exitIdx: xIdx, entry: rec.entry, exit: rec.exit, side: rec.side, pnl: rec.pnl };
   }
@@ -2791,8 +3514,29 @@
       side: t.side, qty: t.qty,
       entry: t.entry, exit: t.exit,
       entryTime: t.entryTime, exitTime: t.exitTime,
+      /* 周期无关锚点（2026-11-02 跨周期路径修复）：开 / 平仓那根桶在**基础K**坐标里的
+       * 区间 [bs, be)，引擎在 _fill / _close 时就记下了（与当时的显示周期无关）。
+       * 存进记录之后，切到任何周期都能精确换算回显示索引 —— 不再依赖「粗K时间戳 +
+       * 成交价反推」这种信息不足的推断。旧记录没有这两对字段，走 replayMarkerFor 的兜底。 */
+      entryBs: t.entryBs != null ? t.entryBs : null,
+      entryBe: t.entryBe != null ? t.entryBe : null,
+      exitBs: t.exitBs != null ? t.exitBs : null,
+      exitBe: t.exitBe != null ? t.exitBe : null,
       pnl: t.pnl, fee: t.fee || 0, reason: t.reason,
-      bars: t.bars, note: '',
+      bars: t.bars,
+      /* 止损 / 止盈：平仓瞬间的组级档位，null = 当时没设 */
+      sl: t.sl != null ? t.sl : null,
+      tp: t.tp != null ? t.tp : null,
+      /* 复盘（2026-11-04 精简版）：卡片 ✎ 里手写的文字，空串 = 尚未复盘 */
+      review: '', reviewedAt: 0,
+      /* 合并组三字段（2026-10-04）：组被一次性平掉时组内每笔各归档一条，
+       * 靠这三个字段标明「这几条同属一组」——**仅作关联留档，不参与展示**：
+       * 合并结算在列表里不做任何特殊标注，卡片与普通交易完全一致（2026-10-04 定稿）。
+       * 逐笔的 entry / exit / qty / pnl / fee 全部保留 —— 历史记录仍按每一笔分别展示。 */
+      groupId: t.groupId, groupIdx: t.groupIdx, groupQty: t.groupQty,
+      /* 平仓批次（2026-10-30）：同一次平仓动作出来的几条记录共用同一个号，
+       * 用于把「一次平掉的那几笔」关联在一起备查。0 = 老数据 / 未标注。 */
+      closeBatch: t.closeBatch || 0,
       savedAt: Date.now(),          // 训练发生时刻（真实时钟），历史记录按此日期分组
       period: DataUtil.periodText(chart.interval)
     };
@@ -2816,17 +3560,25 @@
     var tr = engine.trades;
     if (!state.data.length || !tr.length) { histCursor = tr ? tr.length : 0; return; }
     if (histCursor > tr.length) histCursor = 0;          // 回退/重置后长度变短 → 重新对齐
-    var added = false;
+    var added = false, lastRec = null;
     for (var i = histCursor; i < tr.length; i++) {
       var t = tr[i];
       var uid = tradeUid(t);
       if (hist.seen[uid]) continue;
       hist.seen[uid] = 1;
-      hist.list.push(archiveTrade(t));
+      var recNew = archiveTrade(t);
+      hist.list.push(recNew);
+      lastRec = recNew;
       added = true;
     }
     histCursor = tr.length;
-    if (added) { histPersist(); historyDirty = true; }
+    if (added) {
+      histPersist();
+      historyDirty = true;
+      /* 新平仓一归档就跑一遍自动收录（「亏损」夹）。
+       * 只在真的新增了记录时执行，不进 seek 的热路径；没有符合的记录 / 已收录 / 已关闭时直接空转。 */
+      autoSyncAll();
+    }
   }
 
   /* 训练发生日期：取真实训练时刻 savedAt 的本地日期（旧记录无此字段则归入「未知日期」） */
@@ -2865,9 +3617,10 @@
     /* --- 2026-09-17 追加的三条执行细则（用户本人提出） --- */
     confirmSingle: false,        // 单笔删除：直接执行，不弹二次确认
     confirmBatch: true,          // 一键批量删除：必须先弹确认，用户确认后才执行
-    protectFavNote: true,        // 一键删除自动跳过并保留：已加星标的 / 已写备注的记录
+    protectFavNote: true,        // 一键删除自动跳过并保留：已加星标的 / 已完成复盘的记录
     note: '历史成交记录可删除（单条 / 一键批量）。细则：单笔删除直接执行、无二次确认；' +
-          '一键批量删除必须先弹确认框、确认后才执行，且自动跳过并保留所有已加星标或已写备注的记录。' +
+          '一键批量删除必须先弹确认框、确认后才执行，且自动跳过并保留所有已加星标或已完成复盘的记录' +
+          '（备注机制已于 2026-10-27 下线，保护口径改为「写完复盘」）。' +
           '删除会立即写入浏览器本地存储，无云端备份；删除后可在本次会话内点「撤销」恢复。'
   });
 
@@ -2877,14 +3630,15 @@
   var histTrash = null;
   var histWipeUid = null;   // 确认弹窗打开时所属的标的，确认瞬间比对，防止确认期间被切走
 
-  /* 一键删除的保护判定：已归入收藏夹（即卡片带星标）或已写备注的记录一律跳过、保留。
+  /* 一键删除的保护判定：已归入收藏夹（即卡片带星标）或**已完成复盘**的记录一律跳过、保留。
    * ⚠ 这里用 isFavMember() 派生判定，不读 rec.fav —— rec.fav 只是星标的持久化镜像，
    *   「是否受保护」必须一收藏夹为准，避免镜像万一滞后时把已归类的记录删掉。
-   * 单笔删除不受此约束（用户明确：单笔直接执行）。 */
+   * 备注机制下线后（G82），保护口径由「写过备注」改为「写完复盘」——
+   * 仍然守住原意：用户亲手写过东西的记录不会被一键清空。单笔删除不受此约束。 */
   function histProtected(rec) {
     if (!rec) return false;
     if (isFavMember(rec.uid)) return true;
-    return typeof rec.note === 'string' && rec.note.trim() !== '';
+    return hasReview(rec);
   }
 
   /* 当前标的里「可被一键删除」的记录：带原索引与恢复锚点（受保护的记录不在其中） */
@@ -2909,7 +3663,7 @@
     var uids = {};
     for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].uid) uids[recs[i].uid] = 1;
     if (replayTrade && replayTrade.uid && uids[replayTrade.uid]) { replayTrade = null; requestRender(); }
-    if (noteEditingUid && uids[noteEditingUid]) closeNoteEditor();
+    if (rvBoxUid && uids[rvBoxUid]) closeRvBox();
   }
 
   /* 删除 / 撤销后的统一收尾：立即把变化反映到列表与统计面板。
@@ -2934,13 +3688,13 @@
      * 撤销删除时按 folders 原样还原（收藏夹在这期间被删掉的话放弃还原该条归属）。
      * wasFav 必须在 purge 之前取 —— purge 之后这笔已不属于任何收藏夹，星标也已消失。 */
     var wasFav = isFavMember(rec.uid);
-    var wasNote = !!(rec.note && String(rec.note).trim());
+    var wasRv = hasReview(rec);
     histTrash = { items: [{ i: i, rec: rec, anchor: anchor, folders: purgeFavUids([rec.uid]) }], at: Date.now() };
     hist.list.splice(i, 1);       // uid 仍留在 hist.seen：引擎里同一笔不会被重新归档
     histPersist();
     afterHistRemove([rec]);
     afterHistMutate();
-    toast('已删除 1 条记录' + ((wasFav || wasNote) ? '（含收藏夹归类 / 备注）' : '') + ' · 可点「撤销」恢复', 'ok');
+    toast('已删除 1 条记录' + ((wasFav || wasRv) ? '（含收藏夹归类 / 复盘）' : '') + ' · 可点「撤销」恢复', 'ok');
     return true;
   }
 
@@ -2951,7 +3705,7 @@
     var n = hist.list.length;
     if (!n) { toast('当前标的暂无历史记录', 'err'); return 0; }
     var items = histDeletableItems();
-    if (!items.length) { toast('没有可删除的记录：全部已归入收藏夹或已写备注', 'err'); return 0; }
+    if (!items.length) { toast('没有可删除的记录：全部已归入收藏夹或已完成复盘', 'err'); return 0; }
     var killIdx = {};
     for (var k = 0; k < items.length; k++) killIdx[items[k].i] = 1;
     /* 批量删除同样联动收藏夹：一次性摘掉这批 uid 的归类，并逐条记下原归属供「撤销」还原 */
@@ -2971,7 +3725,7 @@
     afterHistRemove(items.map(function (x) { return x.rec; }));
     afterHistMutate();
     var kept = hist.list.length;
-    toast('已删除 ' + items.length + ' 条记录' + (kept ? '，保留 ' + kept + ' 条（收藏夹 / 备注）' : '') +
+    toast('已删除 ' + items.length + ' 条记录' + (kept ? '，保留 ' + kept + ' 条（收藏夹 / 已复盘）' : '') +
       ' · 可点「撤销」恢复', 'ok');
     return items.length;
   }
@@ -3013,17 +3767,17 @@
     histWipeUid = state.symbol;
     var items = histDeletableItems();
     var keep = hist.list.length - items.length;
-    var favN = 0, noteN = 0;
+    var favN = 0, rvN = 0;
     for (var i = 0; i < hist.list.length; i++) {
       var r = hist.list[i];
       if (!r) continue;
       if (isFavMember(r.uid)) favN++;
-      if (typeof r.note === 'string' && r.note.trim() !== '') noteN++;
+      if (hasReview(r)) rvN++;
     }
     var scope = $('wipeScope');
     if (scope) {
       scope.innerHTML = '将删除当前标的 <b>' + esc(state.symbol || '') + '</b> 的历史记录。' +
-        '已归入收藏夹（带星标）或已写备注的记录会<b>自动跳过、原样保留</b>。';
+        '已归入收藏夹（带星标）或已完成复盘的记录会<b>自动跳过、原样保留</b>。';
     }
     var dn = $('wipeDelN');
     if (dn) {
@@ -3036,7 +3790,7 @@
     }
     var kn = $('wipeKeepN');
     if (kn) {
-      kn.textContent = keep + ' 条' + (keep ? '（收藏夹 ' + favN + '、备注 ' + noteN + '）' : '');
+      kn.textContent = keep + ' 条' + (keep ? '（收藏夹 ' + favN + '、已复盘 ' + rvN + '）' : '');
     }
     var none = $('wipeNone');
     if (none) {
@@ -3092,7 +3846,7 @@
       var delN = histDeletableItems().length;
       var keepN = hist.list.length - delN;
       c.title = '一键删除当前标的的历史记录（' + hist.list.length + ' 条中可删 ' + delN + ' 条' +
-        (keepN ? '；已加星标 / 已写备注的 ' + keepN + ' 条会自动保留' : '') +
+        (keepN ? '；已加星标 / 已写复盘的 ' + keepN + ' 条会自动保留' : '') +
         '）；点击后需再次确认，删除后可用「撤销」恢复';
     }
     var u = $('btnUndoHist');
@@ -3121,8 +3875,22 @@
    *   · 未归类时为 `false`；**从未归类过的记录压根没有这个字段**（`undefined`）——
    *     两种情况都表示「未归类」，所以判定一律走 isFavMember()，**不要**拿这个字段做
    *     `=== false` 之类的等值比较（那会把老记录误判）。
-   *   镜像的意义是让持久化数据里也能看出归类状态，并兼容历史版本读取该字段的代码。 */
-  function isFavMember(uid) { return favFoldersOf(uid).length > 0; }
+   *   镜像的意义是让持久化数据里也能看出归类状态，并兼容历史版本读取该字段的代码。
+   *
+   * 【2026-10-20 补充】星标口径收窄为「用户**手动**收藏过」：
+   *   系统自动收录的「亏损」夹成员带 auto 标记（见 favLossSync），它们**不点亮星标**；
+   *   用户一旦在右键勾选面板里手动点过（toggleFavMember 把 auto 标记去掉），才亮星。
+   *   因此 isFavMember() 的语义是「存在某个夹子**以手动方式**包含它」，而不是「存在于任一夹子」。 */
+  function isFavMember(uid) {
+    if (!uid) return false;
+    for (var i = 0; i < fav.folders.length; i++) {
+      var f = fav.folders[i];
+      if (f.uids.indexOf(uid) < 0) continue;
+      if (isAutoUid(f, uid)) continue;      // 系统自动收录的 → 不算「我收藏过」
+      return true;
+    }
+    return false;
+  }
   /* 归类关系变化后：把每条记录的 fav 镜像同步为「是否已归入任一收藏夹」，并重渲染历史列表 */
   function syncHistStarFields() {
     var changed = false;
@@ -3137,49 +3905,34 @@
     renderHistory();
   }
 
-  /* ================= 历史记录右键菜单（备注 / 删除） ================= */
+  /* ================= 历史记录右键菜单（归类到收藏夹 / 删除） ================= */
   var ctxHistUid = null;   // 右键菜单当前指向的历史记录 uid
-  /* 菜单来源（2026-09-22）：'hist' = 历史页签右键，'fav' = 收藏夹成员右键。
-   * 收藏夹里右键同一套菜单（归类方式与历史完全一致），但「添加备注」要把编辑器
-   * 开在收藏夹侧（当前页签可见的那一侧），开到历史侧会落在隐藏页签里看不见。 */
-  var histMenuFromFav = false;
+  /* 菜单来源（2026-09-22）：'hist' = 历史页签右键，'fav' = 收藏夹成员右键 ——
+   * 收藏夹里右键同一套菜单（归类方式与历史完全一致）。2026-10-30 起菜单只剩
+   * 归类 / 删除两项，不再有需要区分左右侧的复盘项，故 fromFav 仅保留在函数签名里
+   * 供调用方（含测试）沿用，菜单内部不再使用。 */
   function openHistMenu(x, y, uid, fromFav) {
+    void fromFav;   // 保留参数位：菜单已无左右侧差异（复盘项下线后不再需要）
     ctxHistUid = uid;
-    histMenuFromFav = !!fromFav;
     var m = $('histMenu');
     if (!m) return;
-    /* 菜单项按记录当前状态动态标注：已有备注显示「查看 / 编辑备注」 */
     var rec = null;
     for (var i = 0; i < hist.list.length; i++) {
       var r0 = hist.list[i];
       if (r0 && r0.uid === uid) { rec = r0; break; }
     }
-    /* 备注入口（2026-09-20 需求：移除「查看备注」）——
-     * 已有备注时，这个菜单项唯一能做的就是「查看」，故**整项连同上方分隔线一起隐藏**；
-     * 没有备注时固定显示「添加备注」（不再动态改写成「查看备注」）。
-     * 查看 / 编辑备注仍可从卡片的「✎」画笔进入，「收藏夹」里也会直接展示备注内容。 */
-    var hasNote = !!(rec && typeof rec.note === 'string' && rec.note.trim() !== '');
-    var nb = $('hmNote');
-    if (nb) {
-      nb.hidden = hasNote;
-      if (nb.style) nb.style.display = hasNote ? 'none' : '';
-      nb.textContent = '添加备注';
-      nb.title = '为该记录添加备注';
-    }
-    var sepN = $('hmSepNote');
-    if (sepN) {
-      sepN.hidden = hasNote;
-      if (sepN.style) sepN.style.display = hasNote ? 'none' : '';
-    }
+    /* 菜单内容固定两项（2026-10-30 用户定）：「归类到收藏夹」+「删除该记录」。
+     * 复盘入口**不进右键菜单** —— 唯一入口是卡片（收藏夹成员行）上的「✎」。
+     * rec 仅用于给删除项写提示，不再改写任何其它文案。 */
     /* 删除入口（2026-09-17 起开放）：菜单项可见可点 —— 由 deleteHist(uid) 执行。
-     * 已归入收藏夹（带星标）/ 有备注不构成保护条件，仅把提示写清楚。
+     * 已归入收藏夹（带星标）/ 已完成复盘都不构成保护条件，仅把提示写清楚。
      * 「是否带星标」用 isFavMember 派生判定，与卡片渲染同源。 */
     var dl = $('hmDel');
     if (dl) {
       dl.hidden = false;
       if (dl.style) dl.style.display = '';
-      dl.title = (rec && (isFavMember(rec.uid) || hasNote))
-        ? '删除该记录（该记录已归入收藏夹 / 有备注，删除后可用「撤销」恢复）'
+      dl.title = (rec && (isFavMember(rec.uid) || hasReview(rec)))
+        ? '删除该记录（该记录已归入收藏夹 / 已复盘，删除后可用「撤销」恢复）'
         : '删除该记录';
     }
     m.hidden = false;
@@ -3209,42 +3962,41 @@
     ctxHistUid = null;
   }
 
-  /* 备注：内联编辑器 —— 不弹独立窗口。点击卡片「✎」小画笔（或右键菜单「查看 / 添加备注」），
-   * 在右侧栏该记录卡片正下方展开备注编辑区，可边看图边备注。再次点击同一画笔 = 手动收起（折叠）；
-   * 点开任意一条交易记录时默认自动展开并保持展开，仅切换到另一条不同记录或手动收起才折叠。
-   * 回车 = 换行（textarea 默认行为，绝不拦截也不作为提交），需鼠标点「保存」确认；
-   * Esc / 取消 = 收起不改动；清空内容保存 = 删除备注；与原备注相同则不重复落账。
-   * note 随 histPersist 持久化。 */
-  var noteEditingUid = null;   // 当前展开备注编辑器的记录 uid（null = 全部收起）
-  var noteDraft = '';          // 编辑器当前草稿（textarea input 事件实时同步）
-  var noteSaveTimer = null;    // 自动保存防抖定时器
-  function openNoteEditor(uid) {
-    if (noteEditingUid === uid) return;   // 已展开：保持展开状态（不自动收起，符合「保持展开」规则）
-    if (noteEditingUid) flushNoteEditor(true);   // 切换到其他记录前，自动保存上一笔的草稿（静默）
-    /* 与收藏夹侧的备注编辑器互斥（2026-09-20）：同一份备注不能同时有两份草稿在改，
+  /* 复盘入口（2026-10-27 G82）：卡片「✎」展开的内联区，不弹独立窗口。
+   * 内容是「1~5 段只读锁定块 + 第 6 段复盘框」，**只有复盘框可写**（rec.review）。
+   * 再次点击同一画笔 = 手动收起；点开任意一条记录时默认自动展开并保持展开。
+   * 回车 = 换行（textarea 默认行为，不拦截也不提交），无需点保存（输入停顿自动落账）；
+   * Esc / 收起 = 先保存再收；清空复盘保存 = 恢复「未复盘」状态；内容未变则不重复落账。 */
+  var rvBoxUid = null;      // 当前展开复盘框的记录 uid（null = 全部收起）
+  var rvBoxDraft = '';      // 复盘框当前草稿（textarea input 事件实时同步）
+  var rvBoxTimer = null;    // 自动保存防抖定时器
+  function openRvBox(uid) {
+    if (rvBoxUid === uid) return;   // 已展开：保持展开状态（不自动收起，符合「保持展开」规则）
+    if (rvBoxUid) flushRvSave(true);   // 切换到其他记录前，自动保存上一笔的草稿（静默）
+    /* 与收藏夹侧的复盘框互斥：同一份复盘不能同时有两份草稿在改，
      * 否则先收起的那一边会把旧草稿写回去、覆盖掉新内容。 */
-    if (favNoteUid) flushFavNoteClose();
+    if (favRvUid) flushFavRvClose();
     var rec = null;
     for (var i = 0; i < hist.list.length; i++) {
       var r = hist.list[i];
       if (r && r.uid === uid) { rec = r; break; }
     }
     if (!rec) return;
-    noteEditingUid = uid;
-    noteDraft = rec.note || '';
+    rvBoxUid = uid;
+    rvBoxDraft = rec.review || '';
     renderHistory();
-    focusNoteInput();
+    focusRvBox();
   }
-  function closeNoteEditor() {
-    if (noteSaveTimer) { clearTimeout(noteSaveTimer); noteSaveTimer = null; }
-    noteEditingUid = null;
-    noteDraft = '';
+  function closeRvBox() {
+    if (rvBoxTimer) { clearTimeout(rvBoxTimer); rvBoxTimer = null; }
+    rvBoxUid = null;
+    rvBoxDraft = '';
   }
-  /* 自动保存：把当前草稿落账到对应记录（不关闭编辑器、不重渲染，避免打断输入）。
+  /* 自动保存：把当前草稿落账到 rec.review（不关闭、不重渲染，避免打断输入）。
    * 返回是否实际保存。silent=true 时不弹提示（打字过程中的防抖自动保存）。 */
-  function flushNoteEditor(silent) {
-    if (noteSaveTimer) { clearTimeout(noteSaveTimer); noteSaveTimer = null; }
-    var uid = noteEditingUid;
+  function flushRvSave(silent) {
+    if (rvBoxTimer) { clearTimeout(rvBoxTimer); rvBoxTimer = null; }
+    var uid = rvBoxUid;
     if (!uid) return false;
     var rec = null;
     for (var i = 0; i < hist.list.length; i++) {
@@ -3252,41 +4004,43 @@
       if (r && r.uid === uid) { rec = r; break; }
     }
     if (!rec) return false;
-    var txt = String(noteDraft || '').trim();
-    if (txt === (rec.note || '').trim()) return false;   // 未变化：不落账、不提示
-    rec.note = txt;
+    var txt = String(rvBoxDraft || '').trim();
+    if (txt === String(rec.review || '').trim()) return false;   // 未变化：不落账、不提示
+    rec.review = txt;
+    if (txt) rec.reviewedAt = Date.now();
     histPersist(); historyDirty = true;
     /* 只更新该卡片的画笔高亮，不整表重渲染（保持输入焦点）。
-     * 必须保留 editing 激活态（当前正编辑该笔），仅切换「是否有备注」的 on 状态 */
+     * 高亮 = 已复盘（review 非空）；editing 激活态单独保留。 */
     var box = $('histList');
     if (box && box.querySelector) {
-      var btn = box.querySelector('[data-note="' + uid + '"]');
+      var btn = box.querySelector('[data-rv-open="' + uid + '"]');
       if (btn) {
-        var isEditing = (noteEditingUid === uid);
-        btn.className = 'hist-note-btn' + (txt ? ' on' : '') + (isEditing ? ' editing' : '');
-        btn.title = isEditing ? '备注编辑中 · 点击画笔收起' : (txt ? '查看 / 编辑备注' : '添加备注');
+        var isEditing = (rvBoxUid === uid);
+        var has = hasReview(rec);
+        btn.className = 'hist-rv-btn' + (has ? ' on' : '') + (isEditing ? ' editing' : '');
+        btn.title = isEditing ? '复盘展开中 · 点击收起' : (has ? '查看 / 修改复盘' : '填写复盘');
       }
     }
-    if (!silent) toast(txt ? '备注已自动保存' : '备注已清除', 'ok');
-    /* 备注同步到收藏夹（2026-09-20 需求）：收藏夹成员条目会展示该笔的备注，
-     * 备注一变就重渲染收藏夹面板，保证两处永远显示同一份内容。
-     * （收藏夹只存 uid，不必复制备注，所以这里只需触发重渲染。） */
+    if (!silent) toast(txt ? '复盘已保存' : '复盘已清空', 'ok');
+    /* 复盘同步到收藏夹：成员条目会展示该笔复盘摘要，
+     * 一变就重渲染收藏夹面板，保证两处永远显示同一份内容（收藏夹只存 uid，不复制内容）。 */
     favDirty = true;
     renderFavList();
-    /* 反向保险：万一收藏夹侧正开着同一笔的编辑器（正常流程下已被互斥挡住），
-     * 把它的草稿一并更新，避免它收起时用旧内容覆盖这里刚保存的备注。 */
-    if (favNoteUid === uid) favNoteDraft = txt;
+    /* 反向保险：万一收藏夹侧正开着同一笔的复盘框（正常流程下已被互斥挡住），
+     * 把它的草稿一并更新，避免它收起时用旧内容覆盖刚保存的复盘。 */
+    if (favRvUid === uid) favRvDraft = txt;
+    /* 复盘只有卡片 ✎ / 收藏夹 ✎ 两处入口，写的是同一条 rec.review，天然同步。 */
     return true;
   }
   /* 自动保存并收起编辑器：点击其他记录 / 空白区域 / Esc 时触发，防止内容丢失 */
-  function flushNoteClose() {
-    var changed = flushNoteEditor(false);
-    if (noteEditingUid || changed) { closeNoteEditor(); renderHistory(); }
+  function flushRvClose() {
+    var changed = flushRvSave(false);
+    if (rvBoxUid || changed) { closeRvBox(); renderHistory(); }
   }
-  function focusNoteInput() {
+  function focusRvBox() {
     var box = $('histList');
     if (box && box.querySelector) {
-      var ta = box.querySelector('[data-note-input]');
+      var ta = box.querySelector('[data-rv-inline]');
       if (ta && ta.focus) {
         /* preventScroll：聚焦不得引发列表滚动。真实浏览器中 focus() 会把编辑器滚入可视区，
          * 列表内容整体上移后编辑器恰好滑到画笔原位置——用户再次点击画笔时实际点在
@@ -3296,7 +4050,7 @@
       }
     }
   }
-  function saveHistNote() { flushNoteEditor(false); }   // 显式落账（编辑器保持打开），供调试/兼容
+  function saveRvBox() { flushRvSave(false); }   // 显式落账（编辑器保持打开），供调试/兼容
 
   /* 视口定位：把一整笔交易（进场→平仓）带进可见区域。
    * seek() 只在 state.follow 时才滚动，且 followLatest 仅处理「最新K线越过固定位置」的情形，
@@ -3389,8 +4143,41 @@
    *           所以首次进入、切换标的、切换数据源都是展开态（不会残留上次的折叠）。
    * 存储：仅会话内的界面态，**不持久化**（刷新页面回到全部展开）。
    * 与备注的联动：正在编辑的那条记录若被折叠进收起的分组，会先自动保存再收起，
-   *           避免出现「编辑器被藏起来但 noteEditingUid 还挂着」的假编辑态。 */
+   *           避免出现「编辑器被藏起来但 rvBoxUid 还挂着」的假编辑态。 */
   var histDayCollapsed = {};   // histDayKey -> true（仅收起态才登记）
+
+  /* 同一天内的「训练场次」切分阈值（2026-10-30 需求）。
+   * ---------------------------------------------------------
+   * 一天里常常是上午练一轮、下午一轮、晚上再来一轮，历史列表按天分组后
+   * 十几笔平铺在一起，看不出「哪几笔属于同一场」。相邻两笔的**训练时刻**
+   * （savedAt，真实时钟）相隔超过这个值，就在两者之间插一条分隔线。
+   * 取 90 分钟的理由：
+   *   · 午饭 / 晚饭离开通常都在 1.5 小时以上 —— 用户举的「上午 / 下午 / 晚上」
+   *     三种间隔（≥2 小时）都能切开；
+   *   · 又不会把「连续做单时中途歇一会儿再看盘」误切 —— 真停了一个半小时，
+   *     多半就是换了一场，而不是同一场里在思考。
+   * 判据用**时间差**而不是「几点钟」：14:00 才开练的人一样能被正确切段，
+   * 不受「上午 / 下午 / 晚上」这种人为时段定义的约束。 */
+  var HIST_SESSION_GAP_MS = 90 * 60 * 1000;
+
+  /* 历史记录的组内排序（2026-10-04 需求）：按**训练发生时刻**由新到旧。
+   * ---------------------------------------------------------
+   * 主键 = savedAt：这笔交易被记进历史的时刻（真实时钟 Date.now()），
+   * 也就是「我这次训练提交它的时刻」——最近做的排最上，越往下越早。
+   * 不用 entryTime（当时那根K线的时间戳）当主键：那是**行情时间**，不是训练时间。
+   * 两者的先后在「跳转日期接着练」时正好相反 ——
+   *   10:00 在 2023-08-10 做一笔（K线时间晚）、10:05 跳回 2023-05-01 再做一笔（K线时间早），
+   * 按 K 线时间排会把后做的那笔压到下面，与「训练由新到旧」相反。
+   * 第二键 = entryTime：一次合并平仓拆出的多笔 savedAt **同毫秒**（同一次 Date.now()），
+   * 此时按开仓时间倒序 —— **同组内后开仓的排在上面**（后加的仓离平仓最近）。
+   * 末键 = uid 倒序，只为让任何数据下顺序都确定可复现（不随引擎状态漂移）。 */
+  function histOrderCmp(a, b) {
+    var d = (b.savedAt || 0) - (a.savedAt || 0);
+    if (d) return d;
+    d = (b.entryTime || 0) - (a.entryTime || 0);
+    if (d) return d;
+    return a.uid < b.uid ? 1 : (a.uid > b.uid ? -1 : 0);
+  }
 
   function renderHistory() {
     var box = $('histList');
@@ -3420,7 +4207,7 @@
     var html = '';
     for (var gi = 0; gi < groups.length; gi++) {
       var gg = groups[gi];
-      var arr = gg.items.slice().sort(function (a, b) { return (b.savedAt || 0) - (a.savedAt || 0); });
+      var arr = gg.items.slice().sort(histOrderCmp);
       /* 当天胜率（2026-09-20 需求）：日期分组头在「N 笔」后补一个**当日**胜率。
        *   · 口径与右侧「统计」页完全一致 —— 直接复用 briefStats（pnl > 0 记胜、< 0 记亏、
        *     = 0 只计入总笔数不计胜负），避免两处算法漂移出现「同一天两个胜率」；
@@ -3444,38 +4231,62 @@
          * 归类关系一变化就由 syncHistStarFields() 全量重算并重渲染，所以星标永远与收藏夹一致。 */
         var starred = isFavMember(r2.uid);
         /* 精简：只显示开单方向、盈亏百分比与收藏星标（隐藏价格、时间、备注等冗余信息）
-         * 备注文本不直接展示在卡片上：点击卡片上的「✎」小画笔即可展开备注编辑区查看/修改
-         * （有备注时画笔高亮；备注内容在「收藏夹」成员条目里也会同步展示） */
+         * 复盘不直接展示在卡片上：点卡片上的「✎」即展开该笔的复盘入口（1~5 段只读 + 第 6 段
+         * 复盘框）；**已完成复盘的画笔点亮**，没写复盘的保持灰色（2026-10-27 用户定）。 */
         /* 盈亏**只显示百分比**（2026-09-20 需求）：原先「金额 + (百分比)」两栏合并为一栏，
          * 与收藏夹成员行 / 移出确认框共用 pnlPctTxt()，两处列表口径完全一致。
          * 旧记录缺 entry/qty 时留空占位，保持「画笔 / 星标」两列水平对齐。 */
         var hpct = pnlPctTxt(r2);
-        /* 画笔按钮：editing=当前正在编辑（激活态，强提示）；note=该笔已有备注（高亮）；
-         * 二者独立——「有备注」不等于「正在编辑」，避免用户混淆当前选中项 */
-        var nbEditing = (noteEditingUid === r2.uid);
-        var nbCls = 'hist-note-btn' + (r2.note ? ' on' : '') + (nbEditing ? ' editing' : '');
-        var nbTitle = nbEditing ? '备注编辑中 · 点击画笔收起' : (r2.note ? '查看 / 编辑备注' : '添加备注');
+        /* 画笔按钮 = 「复盘」入口（2026-10-27 G82：备注机制取消，这个位子改承载第 6 段复盘）：
+         * · on      = **已完成复盘**（rec.review 非空）——只填了 1~5 段、还没写复盘的**不点亮**；
+         * · editing = 该笔的复盘框正展开（激活态，强提示），与「已复盘」相互独立。 */
+        var nbEditing = (rvBoxUid === r2.uid);
+        var nbHas = hasReview(r2);
+        var nbCls = 'hist-rv-btn' + (nbHas ? ' on' : '') + (nbEditing ? ' editing' : '');
+        var nbTitle = nbEditing ? '复盘展开中 · 点击收起'
+          : (nbHas ? '查看 / 修改复盘' : '填写复盘');
         var nbGlyph = nbEditing ? '&#9999;' : '&#9998;';   // 激活态切换为更醒目的铅笔图标
+        /* 合并结算不做任何标注（2026-10-04 定稿）：被一次性平掉的那几笔各自仍按普通交易渲染 ——
+         * 一样的「方向 + 盈亏百分比 + 画笔 + 星标」四件套，没有角标、没有分组框、没有特殊图标。
+         * 记录里的 groupId / groupIdx / groupQty 只为关联留档，不参与展示。 */
+        /* 平仓复盘（G77）：不再在卡片上放入口 —— 历史记录样式保持原样。
+         * 复盘面板只在平仓归档那一刻自动弹出，「稍后」即本次不记录。 */
         html += '<div class="card hist-card' + (starred ? ' fav' : '') + '" data-uid="' + esc(r2.uid) + '">' +
           '<span class="tag ' + (r2.side === 'buy' ? 'buy' : 'sell') + '">' + (r2.side === 'buy' ? '多' : '空') + '</span>' +
           '<span class="mono ' + pnlCls(r2.pnl) + ' hist-pnl">' + hpct + '</span>' +
-          '<button class="' + nbCls + '" data-note="' + esc(r2.uid) + '" title="' + nbTitle + '">' + nbGlyph + '</button>' +
+          '<button class="' + nbCls + '" data-rv-open="' + esc(r2.uid) + '" title="' + nbTitle + '">' + nbGlyph + '</button>' +
           (starred ? '<span class="hist-star" title="已归入收藏夹">&#9733;</span>' : '') +
           '</div>';
-        /* 内联备注编辑器：展开在该卡片正下方（右侧栏内，不弹独立窗口），可边看图边备注。
-         * 自动保存：输入停顿后自动落账；切换到其他记录 / 再次点击画笔 / Esc 收起时也会先自动保存，
-         * 因此无需「保存」按钮，忘点保存也不会丢内容。点击图表或列表空白处不会收起（保持展开）。 */
-        if (noteEditingUid === r2.uid) {
-          html += '<div class="note-editor" data-note-editor="' + esc(r2.uid) + '">' +
-            '<textarea id="noteInput" data-note-input="' + esc(r2.uid) + '" rows="3" placeholder="输入备注，自动保存…">' + esc(noteDraft || '') + '</textarea>' +
+        /* 复盘入口展开区：卡片正下方（右侧栏内，不弹独立窗口），可边看图边写复盘。
+         * 结构 = 1~5 段只读锁定块 + 第 6 段复盘框（唯一可编辑处，见 rvBoxHtml）。
+         * 自动保存：输入停顿后自动落账；切换记录 / 再次点画笔 / Esc 收起时也会先保存，
+         * 因此没有「保存」按钮。点击图表或列表空白处不会收起（保持展开）。 */
+        if (rvBoxUid === r2.uid) {
+          html += '<div class="rv-box" data-rv-box="' + esc(r2.uid) + '">' +
+            rvBoxHtml(r2, 'hist') +
             '</div>';
+        }
+        /* 同一天内的训练场次分隔（2026-10-30 需求）：组内是**由新到旧**排的，
+         * 所以「这一笔」与「下一条 arr[k+1]」的间隔就是相邻两场之间的空档。
+         *   · 间隔 > 阈值才插，恰好等于阈值不插（边界稳定，同数据不会时有时无）；
+         *   · 用 Math.abs —— 「相邻两笔相隔多久」这个语义与排序方向无关，
+         *     将来若组内改成正序，这里也不会跟着错；
+         *   · 旧记录没有 savedAt（=0）时差值为 0，不会误切；
+         *   · 只插一条虚线，不加标题不加笔数：这是「一天的连续记录里的轻分隔」，
+         *     不能盖过按天分组的主结构（用户明确要求不影响整体性）；
+         *   · 放在 rv-box **之后**：展开的复盘属于上面那一笔，分隔线才是分界。 */
+        if (k + 1 < arr.length) {
+          var gapMs = Math.abs((r2.savedAt || 0) - (arr[k + 1].savedAt || 0));
+          if (gapMs > HIST_SESSION_GAP_MS) {
+            html += '<div class="hist-sess" role="separator" aria-label="不同训练场次"></div>';
+          }
         }
       }
       html += '</div>';
     }
     box.innerHTML = html;
     fitHistDayHeads(box);   // 分组头「日期 + N 笔 · 胜率」必须单行且不溢出侧栏
-    fitNoteInput();
+    fitRvBox();
     syncHistActions();      // 同步「一键删除 / 撤销」按钮的可用状态
     historyDirty = false;
   }
@@ -3496,7 +4307,7 @@
     if (histDayCollapsed[key]) {
       delete histDayCollapsed[key];           // 展开
     } else {
-      if (noteEditingUid && histDayKeyOfUid(noteEditingUid) === key) flushNoteClose();
+      if (rvBoxUid && histDayKeyOfUid(rvBoxUid) === key) flushRvClose();
       histDayCollapsed[key] = true;           // 收起
     }
     historyDirty = true;
@@ -3505,8 +4316,8 @@
   }
 
   /* 备注输入框自动高度：按内容撑开，保证文字全部展示（不出现内部滚动条） */
-  function fitNoteInput() {
-    var ta = $('noteInput');
+  function fitRvBox() {
+    var ta = $('rvInline');
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = Math.max(ta.scrollHeight, 0) + 'px';
@@ -3514,22 +4325,22 @@
 
   function bindHist() {
     $('histList').addEventListener('click', function (e) {
-      /* 备注编辑器内部点击（textarea 聚焦/定位光标等）：直接放行输入，
-       * 不触发收起、不触发「定位交易」。注意 .note-editor 是卡片的兄弟节点
-       * 而非其内部子节点——若不排除，点击输入框会被误判为「点击空白处」而收起编辑器。 */
-      if (e.target.closest && e.target.closest('[data-note-editor]')) {
+      /* 复盘入口内部点击（textarea 聚焦/定位光标等）：直接放行输入，
+       * 不触发收起、不触发「定位交易」。注意 .rv-box 是卡片的兄弟节点
+       * 而非其内部子节点——若不排除，点击输入框会被误判为「点击空白处」而收起。 */
+      if (e.target.closest && e.target.closest('[data-rv-box]')) {
         e.stopPropagation();
         return;
       }
-      /* 小画笔：仅负责展开 / 收起对应的备注栏，绝不触发视图定位（与点击卡片严格区分）。
-       * 再次点击同一画笔 = 手动收起备注（显式手动折叠）；
-       * 点击其他记录的画笔 = 仅切换备注（旧备注先自动保存、新备注展开），不跳转图表。 */
-      var nb = e.target.closest('[data-note]');
+      /* 小画笔 = 复盘入口：只负责展开 / 收起复盘框，绝不触发视图定位（与点击卡片严格区分）。
+       * 再次点击同一画笔 = 手动收起（显式手动折叠）；
+       * 点击其他记录的画笔 = 切换（旧的先自动保存、新的展开），不跳转图表。 */
+      var nb = e.target.closest('[data-rv-open]');
       if (nb) {
         e.stopPropagation();
-        var penUid = nb.dataset.note;
-        if (noteEditingUid === penUid) { flushNoteClose(); return; }   // 手动收起（当前已展开）
-        openNoteEditor(penUid);   // 仅展开/收起备注，不触发任何定位操作
+        var penUid = nb.dataset.rvOpen;
+        if (rvBoxUid === penUid) { flushRvClose(); return; }   // 手动收起（当前已展开）
+        openRvBox(penUid);   // 仅展开/收起备注，不触发任何定位操作
         return;
       }
       /* 日期分组头（「日交易记录区域」）：点击 = 收起 / 展开当天的记录。
@@ -3543,28 +4354,28 @@
       if (!card) { return; }
       /* 点击卡片 = 定位该笔交易 + 自动展开备注编辑器；已展开则保持展开（仅重新定位，不收起） */
       var uid = card.dataset.uid;
-      if (noteEditingUid === uid) { jumpToTradeByUid(uid); return; }   // 同一条记录：保持展开
+      if (rvBoxUid === uid) { jumpToTradeByUid(uid); return; }   // 同一条记录：保持展开
       jumpToTradeByUid(uid);
-      openNoteEditor(uid);
+      openRvBox(uid);
     });
     /* 备注输入实时同步草稿并自动撑高；输入停顿 ~0.8s 后自动保存（无需点保存按钮） */
     $('histList').addEventListener('input', function (e) {
-      var ta = e.target && e.target.closest && e.target.closest('[data-note-input]');
+      var ta = e.target && e.target.closest && e.target.closest('[data-rv-inline]');
       if (!ta) return;
-      noteDraft = ta.value || '';
-      fitNoteInput();
-      if (noteSaveTimer) clearTimeout(noteSaveTimer);
-      noteSaveTimer = setTimeout(function () { noteSaveTimer = null; flushNoteEditor(true); }, 800);
+      rvBoxDraft = ta.value || '';
+      fitRvBox();
+      if (rvBoxTimer) clearTimeout(rvBoxTimer);
+      rvBoxTimer = setTimeout(function () { rvBoxTimer = null; flushRvSave(true); }, 800);
     });
     /* 编辑区内 Esc = 自动保存并收起（不再丢弃内容），不冒泡给全局快捷键 */
     $('histList').addEventListener('keydown', function (e) {
-      var ta = e.target && e.target.closest && e.target.closest('[data-note-input]');
+      var ta = e.target && e.target.closest && e.target.closest('[data-rv-inline]');
       if (!ta) return;
       var kk = (e.key || '').toLowerCase();
       if (kk === 'escape' || kk === 'esc') {
         if (e.preventDefault) e.preventDefault();
         if (e.stopPropagation) e.stopPropagation();
-        flushNoteClose();
+        flushRvClose();
       }
       /* 回车不拦截：textarea 默认换行，不作为提交 */
     });
@@ -3609,11 +4420,9 @@
         if (!b) return;
         var uid = ctxHistUid;
         closeHistMenu();
-        if (b.dataset.act === 'note' && uid) {
-          /* 从收藏夹右键进来的：编辑器开在收藏夹侧（当前页签）；历史侧照旧 */
-          if (histMenuFromFav) openFavNoteEditor(uid); else openNoteEditor(uid);
-        }
-        else if (b.dataset.act === 'del' && uid) deleteHist(uid);   // 删除该记录（2026-09-17 起开放）
+        /* 菜单只剩两项（2026-10-30）：归类在分支 ② 就地展开，这里只剩「删除该记录」。
+         * 复盘入口已从菜单下线 —— 走卡片 / 成员行上的「✎」，不在这里处理。 */
+        if (b.dataset.act === 'del' && uid) deleteHist(uid);   // 删除该记录（2026-09-17 起开放）
       });
       /* 点击菜单外 / Esc 关闭 */
       document.addEventListener('mousedown', function (e) {
@@ -3661,9 +4470,31 @@
    *   · 删除历史记录  ：单条 / 批量都会调用 purgeFavUids() 把 uid 从所有收藏夹摘掉，
    *                     并把「原归属」记进 histTrash；撤销删除时由 restoreFavUids() 原样还原；
    *   · 胜率口径      ：与历史分组头「当日胜率」共用 briefStats()，两处永远一致。
+   *
+   * 「亏损」自动收藏夹（2026-10-20 需求：系统检测到亏损单自动收录，但不点亮星标）
+   * ---------------------------------------------------------
+   *   · 判定：记录 pnl < 0 即为亏损单（pnl 已扣手续费；= 0 不算亏损，缺失 / 非数一律不判）；
+   *   · 触发：histSync 归档新平仓之后、favLoad 载入标的之后 —— 两处都走 favLossSync()；
+   *   · 去重：同一 uid 在同一夹内只出现一次；已在夹内不动（不改来源标记）；
+   *           用户手动移出过的 uid 进「排除名单」，系统不再自动收录（否则删了又回来）；
+   *   · 星标：**星标 = 用户手动收藏过**。自动收录的成员带 auto 标记（f.auto[uid] = 1），
+   *           isFavMember() 对它们返回 false ⇒ 不点亮星星、也不受「一键删除」保护；
+   *           在右键勾选面板里点一下这类成员 = 转为手动收藏（去掉 auto 标记 → 点亮星标）；
+   *   · 关闭：用户删除「亏损」夹 = 停止自动收录（off = true，不再重建）；
+   *           日后手动新建一个名为「亏损」的夹子即可恢复接管。
    * ========================================================= */
   var FAV_KEY = 'kline_replay_favs_v1';
   var FAV_NAME_MAX = 20;
+  /* ---- 系统自动收藏夹的定义表 ----
+   * 现在只有「亏损」这一个 —— 它的判据是既成事实（pnl < 0 不会变），与任何面板都无关。
+   * 内核（autoSync）原样保留：将来要再加自动夹，往这张表里加一项即可。 */
+  var AUTO_DEFS = {
+    loss: { sys: 'loss', name: '亏损', key: 'kline_replay_favloss_v1', prune: false }
+  };
+  /* 顺序 = 收藏夹的初始排列顺序 */
+  var AUTO_ORDER = ['loss'];
+  var autoSt = {};
+  for (var autoI = 0; autoI < AUTO_ORDER.length; autoI++) autoSt[AUTO_ORDER[autoI]] = { off: false, excl: {} };
   var fav = { folders: [] };    // 当前标的的收藏夹列表
   var favDirty = true;          // 收藏夹面板需要重渲染
   var favOpen = {};             // folderId -> true（成员列表展开态，纯界面态、不持久化）
@@ -3676,15 +4507,106 @@
    * 就地编辑：成员行右侧的「✎」在同一位置展开内联编辑器（复用历史侧那套自动保存），
    *   写的是**同一条历史记录的 note 字段** —— 两处只是同一份数据的两个视图，
    *   因此「历史里改 → 收藏夹跟着变」「收藏夹里改 → 历史跟着变」天然成立。
-   * 同一时刻全应用只允许一个备注编辑器处于打开状态（见 openNoteEditor / openFavNoteEditor
+   * 同一时刻全应用只允许一个备注编辑器处于打开状态（见 openRvBox / openFavRvBox
    *   的互斥处理）：两边各存一份草稿，若同时开着，先收起的那一边会把旧草稿写回去。 */
-  var favNoteUid = null;        // 当前在收藏夹里编辑备注的记录 uid（null = 未编辑）
-  var favNoteDraft = '';        // 收藏夹侧编辑器的草稿
-  var favNoteTimer = null;      // 自动保存防抖定时器
+  var favRvUid = null;        // 当前在收藏夹里编辑备注的记录 uid（null = 未编辑）
+  var favRvDraft = '';        // 收藏夹侧编辑器的草稿
+  var favRvTimer = null;      // 自动保存防抖定时器
   var favModalMode = 'new';     // 'new' | 'rename'
   var favModalId = null;        // 重命名目标收藏夹 id
   var favModalUid = null;       // 「新建后顺手归类」的目标记录 uid
   var favDelId = null;          // 待删除的收藏夹 id（确认弹窗中）
+
+  /* ---- 收藏夹手动排序（2026-10-18 需求：允许对收藏夹进行手动排序） ----
+   * 交互：**按住标题行上下拖动**，松手即落位并落盘。侧栏可用宽仅 199px，加一个抓手图标
+   *   会挤掉名称，所以不新增按钮 —— 整条标题行就是拖拽把手（光标见 .fav-title 的 cursor:grab，
+   *   悬停提示里写明「按住上下拖动可调整顺序」）。
+   * 分隔：位移 < FAV_DRAG_GAP 一律当点击（照旧展开 / 收起，不会手一抖就换位）；≥ 它才算拖动。
+   * 落点：按**其他卡片**的中线数格子 —— 被拖的那一张绝不参与计算，否则它一移动就自我反馈、
+   *   位置在两格之间来回跳。数出来的槽位 = 「摘掉自己之后」的插入下标 = 最终显示下标。
+   * 存储：**不新增字段、不做迁移** —— 顺序就是 fav.folders 的数组顺序，favPersist() 本来就按
+   *   数组顺序写盘，所以排序天然持久化；老档案里是创建顺序，读出来照旧。
+   * 边界：只改「谁排在谁前面」，**不碰任何归类关系**（谁归在哪个夹子里、笔记、历史记录一律不动）。 */
+  var FAV_DRAG_GAP = 4;         // 判定「算拖动」的最小纵向位移（px）
+  var favDrag = null;           // { id, from, y0, moved, slot } —— null = 当前没有拖拽
+  var favSuppressClick = false; // 刚刚拖动过 → 吞掉随之而来的那次 click（否则松手会顺手展开卡片）
+
+  /* 收集「除 exceptId 之外」各卡片的位置（按显示顺序）。返回 [{top,bottom}, …] */
+  function favCardRects(exceptId) {
+    var out = [];
+    var box = $('favList');
+    if (!box || !box.querySelectorAll) return out;
+    var cards = box.querySelectorAll('.fav-card');
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      if (exceptId && c.dataset && c.dataset.fid === exceptId) continue;
+      var r = c.getBoundingClientRect ? c.getBoundingClientRect() : null;
+      if (!r) continue;
+      out.push({ top: r.top, bottom: r.bottom });
+    }
+    return out;
+  }
+  /* 指针纵向位置 → 落点槽位（0 … rects.length）：数「中线在指针上方」的卡片有几张。
+   * 纯算术，不读 DOM —— 便于单独验证，也便于在桩里塞合成矩形。 */
+  function favDropSlot(y, rects) {
+    var slot = 0;
+    for (var i = 0; i < rects.length; i++) {
+      if (y > (rects[i].top + rects[i].bottom) / 2) slot++;
+    }
+    return slot;
+  }
+  /* 把第 from 个收藏夹挪到「最终显示下标 = to」的位置。返回是否真的动了。
+   * 语义：先摘出、再按 to 插入 ⇒ 不论往上还是往下，落位后的下标都恰好是 to。 */
+  function favMoveFolder(from, to) {
+    var n = fav.folders.length;
+    from = Math.round(Number(from));
+    to = Math.round(Number(to));
+    if (!isFinite(from) || !isFinite(to) || n < 2) return false;
+    from = clamp(from, 0, n - 1);
+    to = clamp(to, 0, n - 1);
+    if (from === to) return false;
+    var f = fav.folders.splice(from, 1)[0];
+    fav.folders.splice(to, 0, f);
+    favPersist();
+    favDirty = true;
+    renderFavList();
+    return true;
+  }
+  /* 拖拽过程中的视觉反馈：被拖的那张半透明，落点位置画一条插入线。
+   * 只在两张卡片之间切换时重绘，cost 可忽略（一次拖到底也不过几十次）。 */
+  function paintFavDrop(draggedId, slot) {
+    var box = $('favList');
+    if (!box || !box.querySelectorAll) return;
+    var cards = box.querySelectorAll('.fav-card');
+    var others = [];
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      var isSelf = !!(draggedId && c.dataset && c.dataset.fid === draggedId);
+      if (c.classList) {
+        c.classList.remove('drop-before');
+        c.classList.remove('drop-after');
+        if (isSelf) c.classList.add('dragging'); else c.classList.remove('dragging');
+      }
+      if (!isSelf) others.push(c);
+    }
+    if (slot == null || !others.length) return;
+    var t = others[clamp(slot, 0, others.length - 1)];
+    if (!t || !t.classList) return;
+    t.classList.add(slot >= others.length ? 'drop-after' : 'drop-before');
+  }
+  /* 收尾：apply=false 用于 Esc 取消（视觉复位但不落位） */
+  function favDragEnd(apply) {
+    var d = favDrag;
+    favDrag = null;
+    if (!d) return false;
+    paintFavDrop(null, null);          // 清掉 dragging / drop-* 视觉
+    if (!d.moved) return false;        // 位移没到阈值 = 点击 → 交给原来的展开 / 收起
+    /* 拖动过（哪怕中途按 Esc 取消）就必须吞掉紧随其后的 click ——
+     * 松手位置常常落在另一张卡片上，不吞会顺手把那张展开 / 收起。 */
+    favSuppressClick = true;
+    if (!apply) return false;
+    return favMoveFolder(d.from, d.slot);
+  }
 
   function favLoad() {
     fav.folders = [];
@@ -3694,16 +4616,34 @@
       for (var i = 0; i < arr.length; i++) {
         var f = arr[i];
         if (!f || !f.id) continue;
-        fav.folders.push({
+        var uids = Array.isArray(f.uids) ? f.uids.slice() : [];
+        var rec = {
           id: String(f.id),
           name: String(f.name || '未命名'),
           at: f.at || 0,
-          uids: Array.isArray(f.uids) ? f.uids.slice() : []
-        });
+          uids: uids
+        };
+        /* 系统自动收藏夹标记（2026-10-20，2026-10-30 扩到 'early'）：只认定义表里的 sys，
+         * 其他值一律忽略（脏数据 / 旧版本残留不会造出一个假的自动夹） */
+        if (f.sys && AUTO_DEFS[f.sys]) rec.sys = f.sys;
+        /* 自动收录来源标记：只保留仍在 uids 里的键，脏数据自动净化 */
+        if (f.auto && typeof f.auto === 'object') {
+          var au = {}, has = false;
+          for (var k in f.auto) {
+            if (!Object.prototype.hasOwnProperty.call(f.auto, k)) continue;
+            if (f.auto[k] && uids.indexOf(k) >= 0) { au[k] = 1; has = true; }
+          }
+          if (has) rec.auto = au;
+        }
+        fav.folders.push(rec);
       }
     } catch (e) { }
     favOpen = {};
     favDirty = true;
+    /* 载入标的后把两个自动夹都补扫一遍（历史记录此时已由 histLoad 读好 ——
+     * init 里 histLoad 在 favLoad 之前）。存量亏损单 / 存量提前离场单都在这一步收进来。 */
+    autoLoadAll();
+    autoSyncAll();
     renderFavList();
   }
 
@@ -3714,12 +4654,182 @@
       var out = [];
       for (var i = 0; i < fav.folders.length; i++) {
         var f = fav.folders[i];
-        out.push({ id: f.id, name: f.name, at: f.at, uids: f.uids });
+        var o = { id: f.id, name: f.name, at: f.at, uids: f.uids };
+        if (f.sys) o.sys = f.sys;
+        if (f.auto) {
+          var au = {}, has = false;
+          for (var k in f.auto) {
+            if (!Object.prototype.hasOwnProperty.call(f.auto, k)) continue;
+            if (f.auto[k] && f.uids.indexOf(k) >= 0) { au[k] = 1; has = true; }
+          }
+          if (has) o.auto = au;      // 全空就不写这个字段，老档案格式保持干净
+        }
+        out.push(o);
       }
       all[state.symbol] = out;
       localStorage.setItem(FAV_KEY, JSON.stringify(all));
     } catch (e) { }
   }
+
+  /* ---- 系统自动收藏夹：两个夹子（亏损 / 提前离场）共用这一套内核 ----
+   * 生命周期完全一致：判定 → 去重 → 收录（带 auto 标记、不点亮星标）→ 手动移出进排除名单
+   *   → 删夹子即停止收录 → 手动重建同名夹子即恢复接管。
+   * 差异只有 AUTO_DEFS 里那三项（名字 / 存档键 / 是否可撤），见上面对定义表的注释。 */
+  function autoStateOf(sys) {
+    if (!autoSt[sys]) autoSt[sys] = { off: false, excl: {} };
+    return autoSt[sys];
+  }
+  /* 旁路状态读写：两个夹子各用一个存档键，互不污染。 */
+  function autoLoadAll() {
+    for (var i = 0; i < AUTO_ORDER.length; i++) {
+      var sys = AUTO_ORDER[i], def = AUTO_DEFS[sys];
+      var st = autoSt[sys] = { off: false, excl: {} };
+      try {
+        var all = JSON.parse(localStorage.getItem(def.key) || '{}') || {};
+        var s = all[state.symbol];
+        if (s && typeof s === 'object') {
+          st.off = !!s.off;
+          if (s.excl && typeof s.excl === 'object') {
+            for (var k in s.excl) {
+              if (Object.prototype.hasOwnProperty.call(s.excl, k) && s.excl[k]) st.excl[k] = 1;
+            }
+          }
+        }
+      } catch (e) { }
+    }
+  }
+  function autoPersist(sys) {
+    var def = AUTO_DEFS[sys];
+    if (!def) return;
+    var st = autoStateOf(sys);
+    try {
+      var all = {};
+      try { all = JSON.parse(localStorage.getItem(def.key) || '{}') || {}; } catch (e) { }
+      all[state.symbol] = { off: !!st.off, excl: st.excl };
+      localStorage.setItem(def.key, JSON.stringify(all));
+    } catch (e) { }
+  }
+  /* 开关：true = 暂停自动收录（不改动已有的夹子，只是不再往里加）。
+   * 与「用户亲手删掉这个自动夹」同一个状态位 —— 所以删夹子后再打开它也不会重建夹子，
+   * 需要再建一个同名夹子才会接管（见 createFav 的 resume）。 */
+  function autoSetOff(sys, v) {
+    var st = autoStateOf(sys);
+    st.off = !!v;
+    autoPersist(sys);
+    if (!st.off) { autoSync(sys); renderFavList(); }
+    return !!st.off;
+  }
+
+  /* 亏损单判定：pnl 是**已扣手续费**的净盈亏（见 trading.js `var pnl = gross - fee`）。
+   * · pnl < 0        → 亏损单（进「亏损」夹）；
+   * · pnl === 0      → 不亏不赚，**不算亏损**；
+   * · 缺失 / NaN / 非数 → 无法判定，一律不算（老记录不会因为缺字段被塞进来）。 */
+  function isLossRecord(rec) {
+    return !!(rec && typeof rec.pnl === 'number' && isFinite(rec.pnl) && rec.pnl < 0);
+  }
+  /* 判据表：sys -> 判定函数。将来新增自动夹，在这里登记一行即可。 */
+  var AUTO_TEST = { loss: isLossRecord };
+
+  /* 该笔是否以「系统自动收录」的身份挂在这个夹子里（决定星标亮不亮） */
+  function isAutoUid(f, uid) {
+    return !!(f && f.auto && uid && f.auto[uid]);
+  }
+  function autoFolderOf(sys) {
+    for (var i = 0; i < fav.folders.length; i++) {
+      if (fav.folders[i].sys === sys) return fav.folders[i];
+    }
+    return null;
+  }
+  /* 当前标的里所有符合判据的 uid（按历史列表顺序，去重） */
+  function autoRecordUids(sys) {
+    var test = AUTO_TEST[sys];
+    var out = [], seen = {};
+    if (!test) return out;
+    for (var i = 0; i < hist.list.length; i++) {
+      var r = hist.list[i];
+      if (!r || !r.uid || seen[r.uid]) continue;
+      if (!test(r)) continue;
+      seen[r.uid] = 1;
+      out.push(r.uid);
+    }
+    return out;
+  }
+  /* 建自动夹：**静默**建（不走 createFav 的 toast —— 这是后台动作，不该弹提示）。
+   * 若已经存在一个**同名的、非系统的**手动夹子（用户早就自己建了一个同名夹），
+   * 直接接管它 —— 收藏夹本身不允许重名，系统再建一个就和它撞名，界面上两个
+   * 「提前离场」没法区分。接管后标题行悬停提示里会多一句「系统自动收录 X 单」，
+   * 已有成员一个不动。 */
+  function autoEnsure(sys) {
+    var f = autoFolderOf(sys);
+    if (f) return f;
+    var def = AUTO_DEFS[sys];
+    for (var i = 0; i < fav.folders.length; i++) {
+      var o = fav.folders[i];
+      if (!o.sys && o.name === def.name) { o.sys = sys; o.auto = o.auto || {}; return o; }
+    }
+    f = { id: favNewId(), name: def.name, at: Date.now(), uids: [], sys: sys, auto: {} };
+    fav.folders.push(f);
+    return f;
+  }
+  /* 自动收录主逻辑。返回本次新增的条数（0 = 什么都没变）。
+   * 三条去重规则：
+   *   ① 同一 uid 在夹内只出现一次 —— 已在 uids 里就跳过；
+   *   ② 用户手动移出过的（st.excl）不再收录；
+   *   ③ 已在夹内但来源为「手动」的记录保持手动（绝不把它降级成自动）。 */
+  function autoSync(sys) {
+    var def = AUTO_DEFS[sys];
+    if (!def) return 0;
+    var st = autoStateOf(sys);
+    if (st.off) return 0;
+    var uids = autoRecordUids(sys);
+    var f = autoFolderOf(sys);
+    var pruned = false;
+    /* 先撤「已经不符合判据」的自动成员（只有 prune 的夹子会走到这里）。
+     * 撤的边界很窄：**必须是 auto 标记的** —— 用户手动收进来的那几条属于他自己的判断，
+     * 哪怕判据不再成立也留着（比如复盘改口把「提前离场」写成「按计划」，但他还想留着看）。
+     * 撤下来**不进排除名单**：那是「判据变了」，不是「我不要这笔」，将来改回 early 会重新收进来。 */
+    if (def.prune && f) {
+      var keep = {};
+      for (var m = 0; m < uids.length; m++) keep[uids[m]] = 1;
+      for (var q = f.uids.length - 1; q >= 0; q--) {
+        var qu = f.uids[q];
+        if (keep[qu] || !isAutoUid(f, qu)) continue;
+        f.uids.splice(q, 1);
+        if (f.auto) delete f.auto[qu];
+        pruned = true;
+      }
+      if (pruned) { favPersist(); favDirty = true; renderFavList(); syncHistStarFields(); }
+    }
+    if (!uids.length) return 0;                 // 没有符合的记录就不建空夹子
+    var fresh = 0, created = false;
+    for (var i = 0; i < uids.length; i++) {
+      var uid = uids[i];
+      if (f && f.uids.indexOf(uid) >= 0) continue;
+      if (st.excl[uid]) continue;
+      if (!f) { f = autoEnsure(sys); created = true; }
+      f.uids.push(uid);
+      f.auto = f.auto || {};
+      f.auto[uid] = 1;                          // 自动收录 ⇒ 不点亮星标
+      fresh++;
+    }
+    if (!fresh && !created) return 0;
+    favPersist();
+    favDirty = true;
+    renderFavList();
+    /* 星标虽然没变（自动收录不亮星），但「是否受一键删除保护」的镜像要跟着重算一遍，
+     * 而且列表里的卡片状态不能有中间态 —— 统一走全量重算。 */
+    if (fresh) syncHistStarFields();
+    return fresh;
+  }
+  /* 「亏损」夹的直呼其名入口（外部与测试都用它） */
+  function favLossSync() { return autoSync('loss'); }
+  function autoSyncAll() {
+    var n = 0;
+    for (var i = 0; i < AUTO_ORDER.length; i++) n += autoSync(AUTO_ORDER[i]);
+    return n;
+  }
+  function lossFolder() { return autoFolderOf('loss'); }
+  function setFavLossOff(v) { return autoSetOff('loss', v); }
 
   function favNewId() {
     return 'fav' + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
@@ -3781,13 +4891,24 @@
     if (n.length > FAV_NAME_MAX) n = n.slice(0, FAV_NAME_MAX);
     if (favNameTaken(n, null)) { toast('已有同名收藏夹「' + n + '」', 'err'); return null; }
     var f = { id: favNewId(), name: n, at: Date.now(), uids: [] };
+    /* 恢复接管（2026-10-20，2026-10-30 扩到两个自动夹）：用户删过某个自动夹之后，
+     * 手动新建一个**同名**夹子 = 重新开启那个夹子的自动收录。按名字认，不认标题以外的任何东西。 */
+    var resume = null;
+    for (var ri = 0; ri < AUTO_ORDER.length; ri++) {
+      var rsys = AUTO_ORDER[ri];
+      if (autoStateOf(rsys).off && n === AUTO_DEFS[rsys].name && !autoFolderOf(rsys)) { resume = rsys; break; }
+    }
+    if (resume) { f.sys = resume; f.auto = {}; }
     fav.folders.push(f);
     if (uid && f.uids.indexOf(uid) < 0) f.uids.push(uid);
+    if (resume) { autoStateOf(resume).off = false; autoPersist(resume); autoSync(resume); }
     favPersist();
     favDirty = true;
     renderFavList();
     if (uid) syncHistStarFields();   // 建夹时顺手归类的那笔 → 立刻带星标
-    toast('已新建收藏夹「' + n + '」' + (uid ? '，并把这笔归入其中' : ''), 'ok');
+    toast('已新建收藏夹「' + n + '」' + (resume ?
+      ('，已恢复自动收录' + (resume === 'loss' ? '亏损单' : '「' + AUTO_DEFS[resume].name + '」这类交易')) :
+      (uid ? '，并把这笔归入其中' : '')), 'ok');
     return f;
   }
   function renameFav(id, name) {
@@ -3813,7 +4934,10 @@
     favDelId = id;
     var n = favMembers(f).length;
     var t = $('favDelText');
-    if (t) t.innerHTML = '将删除收藏夹 <b>' + esc(f.name) + '</b>（当前包含 <b>' + n + '</b> 笔成交）。';
+    if (t) t.innerHTML = '将删除收藏夹 <b>' + esc(f.name) + '</b>（当前包含 <b>' + n + '</b> 笔成交）。' +
+      /* 系统夹要额外说清后果：删了就不再自动收录（2026-10-20） */
+      (AUTO_DEFS[f.sys] ? '<br>该夹由系统<b>自动收录' + AUTO_DEFS[f.sys].name + '单</b>，删除后<b>不再自动收录</b>' +
+        '（历史记录原样保留；日后手动新建一个名为「' + AUTO_DEFS[f.sys].name + '」的收藏夹可恢复接管）。' : '');
     var m = $('favDelModal');
     if (m) m.hidden = false;
     return true;
@@ -3834,14 +4958,23 @@
     if (i < 0) return false;
     var f = fav.folders[i];
     var n = f.uids.length;
+    var wasSys = (f.sys && AUTO_DEFS[f.sys]) ? f.sys : null;
     fav.folders.splice(i, 1);
     delete favOpen[id];
+    /* 删掉某个自动夹 = 关闭它的自动收录（不再重建；排除名单一并清空，恢复接管时重新开始）。
+     * 只关这一个夹子，另一个自动夹完全不受影响。 */
+    if (wasSys) {
+      var ds = autoStateOf(wasSys);
+      ds.off = true; ds.excl = {};
+      autoPersist(wasSys);
+    }
     favPersist();
     favDirty = true;
     renderFavList();
     /* 这一夹里的记录不再属于任何收藏夹 → 星标要跟着消失 */
     syncHistStarFields();
-    toast('已删除收藏夹「' + f.name + '」' + (n ? '（' + n + ' 笔归类已取消，历史记录仍在）' : ''), 'ok');
+    toast('已删除收藏夹「' + f.name + '」' + (n ? '（' + n + ' 笔归类已取消，历史记录仍在）' : '') +
+      (wasSys ? (' · 已停止自动收录' + AUTO_DEFS[wasSys].name + '单') : ''), 'ok');
     return true;
   }
 
@@ -3881,31 +5014,78 @@
     var fid = favRmFid, uid = favRmUid;
     closeFavRmConfirm();
     if (!fid || !uid) return false;
-    toggleFavMember(fid, uid);          // 真正移出（内部会同步星标并重渲染）
+    removeFavMember(fid, uid);          // 真正移出（内部会同步星标并重渲染）
     return true;
   }
 
-  /* ---- 归类 / 取消归类 ---- */
+  /* ---- 归类 / 取消归类 ----
+   * 落盘 + 重渲染 + 星标重算的唯一收尾（2026-10-20 抽出，供下面三个入口共用） */
+  function favCommit(msg) {
+    favPersist();
+    favDirty = true;
+    renderFavList();
+    syncHistStarFields();     // 归类关系变了 → 立刻重算星标
+    if (msg) toast(msg, 'ok');
+  }
+  /* f.auto 里还有几条自动收录（用来判断这个字段是否已空、能不能整个删掉） */
+  function favAutoCount(f) {
+    var n = 0;
+    if (f && f.auto) {
+      for (var k in f.auto) {
+        if (Object.prototype.hasOwnProperty.call(f.auto, k) && f.auto[k]) n++;
+      }
+    }
+    return n;
+  }
+  /* 右键「归类到收藏夹」勾选面板的入口。三种情形：
+   *   ① 不在夹内                → 手动归入（来源＝手动 ⇒ 点亮星标）；
+   *   ② 在夹内、来源＝手动       → 手动移出（星标熄灭；「亏损」夹还要记进排除名单）；
+   *   ③ 在夹内、来源＝自动       → **升级为手动收藏**（只去掉 auto 标记，不移出）。
+   * ③ 是「仅当我手动收录时才点亮星星」的唯一入口 —— 若按 ①② 的 toggle 逻辑处理，
+   * 点一下会直接把这笔移出，用户就永远没办法把这笔从「系统替我收的」变成「我收的」。 */
   function toggleFavMember(fid, uid) {
     var f = favFind(fid);
     if (!f || !uid) return false;
     var i = f.uids.indexOf(uid);
+    if (i >= 0 && isAutoUid(f, uid)) {
+      if (f.auto) delete f.auto[uid];   // 防御：老档案 / 反证场景下 auto 字段可能整条不在
+      if (!favAutoCount(f)) delete f.auto;
+      favCommit('已手动收藏这笔（点亮星标）');
+      return true;
+    }
     var added = i < 0;
-    if (added) f.uids.push(uid); else f.uids.splice(i, 1);
-    favPersist();
-    favDirty = true;
-    renderFavList();
-    /* 归类关系变了 → 立刻重算星标（已归入的自动带★，移出后星标消失） */
-    syncHistStarFields();
-    toast(added ? ('已归入「' + f.name + '」') : ('已从「' + f.name + '」移出'), 'ok');
+    if (added) f.uids.push(uid);
+    else {
+      f.uids.splice(i, 1);
+      if (f.auto) delete f.auto[uid];
+      /* 手动移出的自动收录单 → 排除名单：否则下一轮自动收录又把它塞回来 */
+      if (f.sys && AUTO_DEFS[f.sys]) { autoStateOf(f.sys).excl[uid] = 1; autoPersist(f.sys); }
+    }
+    favCommit(added ? ('已归入「' + f.name + '」') : ('已从「' + f.name + '」移出'));
     return added;
+  }
+  /* 真正移出（成员行 ✕ / 移出确认框的唯一出口）。与 toggleFavMember 的区别：
+   * 对「系统自动收录」的成员也照样移出，并记进排除名单 —— 语义是「我不要这笔在这里」，
+   * 而勾选面板里的点击语义是「切换我的收藏状态」。 */
+  function removeFavMember(fid, uid) {
+    var f = favFind(fid);
+    if (!f || !uid) return false;
+    var i = f.uids.indexOf(uid);
+    if (i < 0) return false;
+    f.uids.splice(i, 1);
+    if (f.auto) delete f.auto[uid];
+    if (f.sys && AUTO_DEFS[f.sys]) { autoStateOf(f.sys).excl[uid] = 1; autoPersist(f.sys); }
+    favCommit('已从「' + f.name + '」移出');
+    return true;
   }
 
   /* ---- 与「删除历史记录」的联动 ---- */
-  /* 把 uid 从所有收藏夹摘掉，返回 { uid: [原所属收藏夹 id] } 供撤销还原 */
+  /* 把 uid 从所有收藏夹摘掉，返回 { uid: [原所属收藏夹 id] } 供撤销还原。
+   * 「该夹原本是以自动收录方式包含这笔」记在返回数组的 `.auto` 属性上（map[u].auto = [fid]）——
+   * 撤销删除时靠它把 auto 标记一并还原，否则用户撤销后这笔会莫名变成「手动收藏」而点亮星标。 */
   function purgeFavUids(uids) {
     var map = {};
-    var changed = false;
+    var changed = false, exclChanged = false;
     for (var u = 0; u < uids.length; u++) {
       var uid = uids[u];
       if (!uid) continue;
@@ -3913,12 +5093,24 @@
         var f = fav.folders[i];
         var k = f.uids.indexOf(uid);
         if (k < 0) continue;
+        var wasAuto = isAutoUid(f, uid);
         f.uids.splice(k, 1);
+        if (f.auto) delete f.auto[uid];
         if (!map[uid]) map[uid] = [];
         map[uid].push(f.id);
+        if (wasAuto) {
+          if (!map[uid].auto) map[uid].auto = [];
+          map[uid].auto.push(f.id);
+        }
         changed = true;
       }
+      /* 记录都没了，两个夹子排除名单里的残留跟着清掉（留着只是垃圾数据） */
+      for (var ax = 0; ax < AUTO_ORDER.length; ax++) {
+        var xst = autoStateOf(AUTO_ORDER[ax]);
+        if (xst.excl[uid]) { delete xst.excl[uid]; exclChanged = true; }
+      }
     }
+    if (exclChanged) { for (var ap = 0; ap < AUTO_ORDER.length; ap++) autoPersist(AUTO_ORDER[ap]); }
     if (changed) { favPersist(); favDirty = true; renderFavList(); syncHistStarFields(); }
     return map;
   }
@@ -3929,10 +5121,15 @@
     for (var uid in map) {
       if (!Object.prototype.hasOwnProperty.call(map, uid)) continue;
       var ids = map[uid] || [];
+      var autoIds = ids.auto || [];        // 原本是自动收录的那几个夹子
       for (var i = 0; i < ids.length; i++) {
         var f = favFind(ids[i]);
         if (!f) continue;
-        if (f.uids.indexOf(uid) < 0) { f.uids.push(uid); changed = true; }
+        if (f.uids.indexOf(uid) < 0) {
+          f.uids.push(uid);
+          if (autoIds.indexOf(ids[i]) >= 0) { f.auto = f.auto || {}; f.auto[uid] = 1; }
+          changed = true;
+        }
       }
     }
     if (changed) { favPersist(); favDirty = true; renderFavList(); syncHistStarFields(); }
@@ -3951,78 +5148,82 @@
     }
     return null;
   }
-  /* 就地更新成员的「✎」状态（不整表重渲染 —— 正在输入的 textarea 会被重建而丢焦点） */
-  function syncFavNoteBtn(uid, txt, editing) {
+  /* 就地更新成员的「✎」状态（不整表重渲染 —— 正在输入的 textarea 会被重建而丢焦点）。
+   * 高亮口径（2026-10-27 G82）：**只看有没有复盘** —— 写完复盘才点亮，
+   * 只填了 1~5 段、还没写复盘的保持不亮（与历史卡片同一口径）。 */
+  function syncFavRvBtn(uid, txt, editing) {
     var box = $('favList');
     if (!box || !box.querySelector) return;
-    var btn = box.querySelector('[data-fav-note="' + uid + '"]');
+    var btn = box.querySelector('[data-fav-rv-open="' + uid + '"]');
     if (!btn) return;
-    btn.className = 'fav-note-btn' + (txt ? ' on' : '') + (editing ? ' editing' : '');
-    btn.title = editing ? '备注编辑中 · 点击收起编辑器' : (txt ? '查看 / 编辑该笔备注' : '添加备注');
+    var has = !!String(txt == null ? '' : txt).trim();
+    btn.className = 'fav-rv-btn' + (has ? ' on' : '') + (editing ? ' editing' : '');
+    btn.title = editing ? '复盘展开中 · 点击收起' : (has ? '查看 / 修改复盘' : '填写复盘');
   }
-  /* 展开收藏夹里的备注编辑器。与历史侧互斥：打开前先把历史侧的编辑器落账收起，
+  /* 展开收藏夹里的复盘入口。与历史侧互斥：打开前先把历史侧的落账收起，
    * 避免两份草稿同时存在（后收起的那一份会用旧内容覆盖新内容）。 */
-  function openFavNoteEditor(uid) {
-    if (favNoteUid === uid) return true;      // 已展开：保持展开
-    if (favNoteUid) {
-      flushFavNote(true);                     // 切换记录前先落账上一份草稿
+  function openFavRvBox(uid) {
+    if (favRvUid === uid) return true;      // 已展开：保持展开
+    if (favRvUid) {
+      flushFavRvSave(true);                     // 切换记录前先落账上一份草稿
     }
-    if (noteEditingUid) flushNoteClose();     // 历史侧编辑器让位（先自动保存再收起）
+    if (rvBoxUid) flushRvClose();     // 历史侧编辑器让位（先自动保存再收起）
     var rec = findHistRec(uid);
     if (!rec) return false;
-    favNoteUid = uid;
-    favNoteDraft = rec.note || '';
+    favRvUid = uid;
+    favRvDraft = rec.review || '';
     favDirty = true;
     renderFavList();
-    focusFavNoteInput();
+    focusFavRvBox();
     return true;
   }
   /* 收起编辑器 —— 备注回到**默认的收起 1 行**（2026-09-22 起没有只读展开态，
    * 收起即回到 1 行，天然不残留任何展开状态）。 */
-  function closeFavNoteEditor() {
-    if (favNoteTimer) { clearTimeout(favNoteTimer); favNoteTimer = null; }
-    favNoteUid = null;
-    favNoteDraft = '';
+  function closeFavRvBox() {
+    if (favRvTimer) { clearTimeout(favRvTimer); favRvTimer = null; }
+    favRvUid = null;
+    favRvDraft = '';
   }
   /* 自动保存草稿到历史记录本体。silent=true 用于打字过程中的防抖保存（不弹提示）。 */
-  function flushFavNote(silent) {
-    if (favNoteTimer) { clearTimeout(favNoteTimer); favNoteTimer = null; }
-    var uid = favNoteUid;
+  function flushFavRvSave(silent) {
+    if (favRvTimer) { clearTimeout(favRvTimer); favRvTimer = null; }
+    var uid = favRvUid;
     if (!uid) return false;
     var rec = findHistRec(uid);
     if (!rec) return false;
-    var txt = String(favNoteDraft || '').trim();
-    if (txt === (rec.note || '').trim()) return false;   // 未变化：不落账、不提示
-    rec.note = txt;
+    var txt = String(favRvDraft || '').trim();
+    if (txt === String(rec.review || '').trim()) return false;   // 未变化：不落账、不提示
+    rec.review = txt;
+    if (txt) rec.reviewedAt = Date.now();
     histPersist();
-    historyDirty = true;      // 历史列表下次渲染即取到新备注（此刻它多半是隐藏的）
+    historyDirty = true;      // 历史列表下次渲染即取到新复盘（此刻它多半是隐藏的）
     /* 不重渲染收藏夹：textarea 正在输入，重建会丢焦点。只就地刷新「✎」的高亮态。 */
-    syncFavNoteBtn(uid, txt, favNoteUid === uid);
+    syncFavRvBtn(uid, txt, favRvUid === uid);
     /* 反向同步：若「历史」页签里正开着同一笔的编辑器，把它的草稿与文本域一起改掉，
      * 否则它之后收起时会把旧草稿写回去、覆盖掉这里刚保存的内容。 */
-    if (noteEditingUid === uid) {
-      noteDraft = txt;
-      var hta = $('noteInput');
+    if (rvBoxUid === uid) {
+      rvBoxDraft = txt;
+      var hta = $('rvInline');
       if (hta) hta.value = txt;
     }
-    if (!silent) toast(txt ? '备注已自动保存' : '备注已清除', 'ok');
+    if (!silent) toast(txt ? '复盘已保存' : '复盘已清空', 'ok');
     return true;
   }
   /* 自动保存并收起：点同一支画笔 / Esc / 收起所在收藏夹 / 切页签时触发 */
-  function flushFavNoteClose() {
-    var changed = flushFavNote(false);
-    if (favNoteUid || changed) { closeFavNoteEditor(); favDirty = true; renderFavList(); }
+  function flushFavRvClose() {
+    var changed = flushFavRvSave(false);
+    if (favRvUid || changed) { closeFavRvBox(); favDirty = true; renderFavList(); }
   }
-  function focusFavNoteInput() {
-    var ta = $('favNoteInput');
+  function focusFavRvBox() {
+    var ta = $('favRvInput');
     if (ta && ta.focus) {
       try { ta.focus({ preventScroll: true }); }
       catch (e) { ta.focus(); }
     }
   }
-  /* 收藏夹侧编辑器的自动高度（与历史侧 fitNoteInput 同款：按内容撑开，不出现内部滚动条） */
-  function fitFavNoteInput() {
-    var ta = $('favNoteInput');
+  /* 收藏夹侧编辑器的自动高度（与历史侧 fitRvBox 同款：按内容撑开，不出现内部滚动条） */
+  function fitFavRvBox() {
+    var ta = $('favRvInput');
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = Math.max(ta.scrollHeight, 0) + 'px';
@@ -4038,7 +5239,7 @@
     if (!box) return;
     /* 正在编辑备注的那一笔若已不在任何「展开着」的收藏夹里（夹子被删 / 被收起 / 该笔被移出），
      * 编辑器就没有落脚点了 —— 先落账再收起，避免留下「编辑器不可见但状态还挂着」的假编辑态。 */
-    if (favNoteUid && !favUidVisible(favNoteUid)) { flushFavNote(true); closeFavNoteEditor(); }
+    if (favRvUid && !favUidVisible(favRvUid)) { flushFavRvSave(true); closeFavRvBox(); }
     /* 空列表不再渲染任何说明文案（2026-09-20 需求：收藏夹界面里不放文字说明）——
      * 新建入口就是面板右上角的「+ 新建」按钮。 */
     if (!fav.folders.length) {
@@ -4055,8 +5256,14 @@
       var bs = briefStats(mem);
       var rTxt = bs.count ? ('胜率 ' + bs.rate.toFixed(1) + '%') : '胜率 —';
       var open = !!favOpen[f.id];
+      /* 标题行 tooltip：系统自动夹把「系统自动收录 X 单 · 自动收录不点亮星标」这句说明
+       * 并进悬停提示 —— 标题行本身不放任何徽章，名称独占整行（侧栏只有 199px，不塞装饰）。 */
+      var favTip = f.name + ' · 点击展开 / 收起成员 · 按住上下拖动可调整顺序';
+      if (AUTO_DEFS[f.sys]) {
+        favTip += ' · 系统自动收录' + AUTO_DEFS[f.sys].name + '单（自动收录不点亮星标）';
+      }
       html += '<div class="card fav-card' + (open ? ' open' : '') + '" data-fid="' + esc(f.id) + '">' +
-        '<div class="fav-title" data-fav-toggle="' + esc(f.id) + '" title="' + esc(f.name) + ' · 点击展开 / 收起成员">' +
+        '<div class="fav-title" data-fav-toggle="' + esc(f.id) + '" title="' + esc(favTip) + '">' +
           '<span class="fav-caret">&#9656;</span>' +
           '<span class="fav-name">' + esc(f.name) + '</span>' +
           '<span class="fav-acts2">' +
@@ -4073,8 +5280,11 @@
         /* 空成员不再渲染说明文案（2026-09-20 需求）——收起 / 展开与笔数在标题行已能看出 */
         for (var k = 0; k < mem.length; k++) {
           var r = mem[k];
-          var nTxt = (typeof r.note === 'string') ? r.note.trim() : '';
-          var nEdit = (favNoteUid === r.uid);         // 该笔正在收藏夹里编辑备注
+          /* 摘要（2026-10-27 同步）：自动整理的开仓 / 复盘内容 + 用户追加备注，
+           * 与「历史」页签里展开看到的是同一份事实 —— 收藏夹不再只显示自己写的那几个字。 */
+          var nSum = rvSummary(r);
+          var nRv = hasReview(r);                   // 已复盘：成员行 ✎ 才点亮
+          var nEdit = (favRvUid === r.uid);         // 该笔正在收藏夹里展开复盘入口
           /* 备注行 + 编辑器（2026-09-22 交互改版）：
            *  · 备注只有两种打开方式 —— ① 点击成员（含点击收起态的备注文字，同属成员点击）
            *    = 定位该笔 + 直接展开备注编辑器；② 单独点成员行的「✎」= 就地编辑。
@@ -4083,25 +5293,24 @@
            *  · 编辑中不显示只读的备注行 —— 编辑器就在原位，避免「旧文本 + 编辑器」两份内容并存。
            * 备注本体只存一份（在历史记录上），这里只是它的一个视图，两处天然一致。 */
           html += '<div class="fav-member" data-uid="' + esc(r.uid) + '">' +
-            '<div class="fav-member-row" data-fav-jump="' + esc(r.uid) + '" title="点击定位到该笔交易的平仓位置，并打开该笔备注编辑器">' +
+            '<div class="fav-member-row" data-fav-jump="' + esc(r.uid) + '" title="点击定位到该笔交易的平仓位置，并打开该笔复盘区">' +
               '<span class="tag ' + (r.side === 'buy' ? 'buy' : 'sell') + '">' + (r.side === 'buy' ? '多' : '空') + '</span>' +
               /* 盈亏只显示百分比（2026-09-20 需求）：与历史卡片共用 pnlPctTxt()，两处列表完全一致 */
               '<span class="fav-pnl ' + pnlCls(r.pnl) + '">' + pnlPctTxt(r) + '</span>' +
-              '<button class="fav-note-btn' + (nTxt ? ' on' : '') + (nEdit ? ' editing' : '') +
-                '" data-fav-note="' + esc(r.uid) + '" title="' +
-                (nEdit ? '备注编辑中 · 点击收起编辑器' : (nTxt ? '查看 / 编辑该笔备注' : '添加备注')) + '">' +
+              '<button class="fav-rv-btn' + (nRv ? ' on' : '') + (nEdit ? ' editing' : '') +
+                '" data-fav-rv-open="' + esc(r.uid) + '" title="' +
+                (nEdit ? '复盘展开中 · 点击收起' : (nRv ? '查看 / 修改复盘' : '填写复盘')) + '">' +
                 (nEdit ? '&#9999;' : '&#9998;') + '</button>' +
               '<button class="fav-rm" data-fav-rm="' + esc(r.uid) + '" data-fav-rmf="' + esc(f.id) + '" title="移出该收藏夹（不删除历史记录）">&#10005;</button>' +
             '</div>' +
             /* 备注默认只显示 1 行（收起态）+ 悬停看全文，绝不横向溢出 199px 的侧栏；
              * 点击备注文字 = 点击该成员（定位 + 打开备注编辑器），故同挂 data-fav-jump */
-            (nTxt && !nEdit ? '<div class="fav-member-note" data-fav-jump="' + esc(r.uid) +
-              '" title="' + esc(nTxt) + '（点击定位该笔并打开备注）">' +
-              '<span class="fav-note-txt">' + esc(nTxt) + '</span>' +
+            (nSum && !nEdit ? '<div class="fav-member-rv" data-fav-jump="' + esc(r.uid) +
+              '" title="' + esc(nSum) + '（点击定位该笔并展开复盘）">' +
+              '<span class="fav-rv-txt">' + esc(nSum) + '</span>' +
               '</div>' : '') +
-            (nEdit ? '<div class="note-editor fav-note-editor" data-fav-note-editor="' + esc(r.uid) + '">' +
-              '<textarea id="favNoteInput" data-fav-note-input="' + esc(r.uid) + '" rows="3" placeholder="输入备注，自动保存…">' +
-              esc(favNoteDraft || '') + '</textarea>' +
+            (nEdit ? '<div class="rv-box fav-rv-box" data-fav-rv-box="' + esc(r.uid) + '">' +
+              rvBoxHtml(r, 'fav') +
               '</div>' : '') +
             '</div>';
         }
@@ -4110,27 +5319,61 @@
       html += '</div>';
     }
     box.innerHTML = html;
-    fitFavNoteInput();      // 收藏夹里正开着的备注编辑器按内容自适应高度
+    fitFavRvBox();      // 收藏夹里正开着的备注编辑器按内容自适应高度
   }
 
   function bindFavPanel() {
     var box = $('favList');
     if (box) {
+      /* 收藏夹手动排序（2026-10-18）：按下标题行即进入「待定」状态，位移够 4px 才算拖动。
+       *  · ✎ / ✕ 是按钮，按下它们不进入拖拽（照旧弹弹窗 / 确认框）；
+       *  · 这里**不 preventDefault** —— 位移不够时那次 click 还要照常展开 / 收起卡片；
+       *  · 只有一个收藏夹时直接不进入（没什么可排的）。 */
+      box.addEventListener('mousedown', function (e) {
+        favSuppressClick = false;      // 每次按下都重置「吞掉 click」标志
+        var tg = e.target && e.target.closest ? e.target.closest('[data-fav-toggle]') : null;
+        if (!tg) return;
+        if (e.button != null && e.button !== 0) return;                 // 只认左键
+        if (e.target.closest('[data-fav-ren]') || e.target.closest('[data-fav-del]')) return;
+        var id = tg.dataset.favToggle;
+        var from = favIndexOf(id);
+        if (from < 0 || fav.folders.length < 2) return;
+        favDrag = { id: id, from: from, y0: e.clientY || 0, moved: false, slot: from };
+      });
+      /* 移动 / 松手挂在 document 上：拖动时指针早就离开标题行、甚至离开侧栏了 */
+      document.addEventListener('mousemove', function (e) {
+        if (!favDrag) return;
+        var y = e.clientY || 0;
+        if (!favDrag.moved) {
+          if (Math.abs(y - favDrag.y0) < FAV_DRAG_GAP) return;
+          favDrag.moved = true;
+        }
+        favDrag.slot = favDropSlot(y, favCardRects(favDrag.id));
+        paintFavDrop(favDrag.id, favDrag.slot);
+      });
+      document.addEventListener('mouseup', function () { favDragEnd(true); });
+      document.addEventListener('keydown', function (e) {
+        var kk = (e.key || '').toLowerCase();
+        if (favDrag && (kk === 'escape' || kk === 'esc')) favDragEnd(false);   // 拖到一半按 Esc = 放弃
+      });
       box.addEventListener('click', function (e) {
-        /* 备注编辑器内部（textarea 聚焦 / 定位光标）：放行输入，不触发展开、不触发定位。
-         * 与历史侧同理：.fav-note-editor 是成员条目的子节点，不排除的话点输入框
+        /* 刚拖动过：吞掉这次 click。松手位置往往落在**另一张**卡片上，
+         * 不吞就会顺手把那张展开 / 收起（拖动成了副作用）。 */
+        if (favSuppressClick) { favSuppressClick = false; return; }
+        /* 复盘入口内部（textarea 聚焦 / 定位光标）：放行输入，不触发展开、不触发定位。
+         * 与历史侧同理：.fav-rv-box 是成员条目的子节点，不排除的话点输入框
          * 会被 [data-fav-jump] 命中而跳到图表去。 */
-        if (e.target.closest && e.target.closest('[data-fav-note-editor]')) {
+        if (e.target.closest && e.target.closest('[data-fav-rv-box]')) {
           e.stopPropagation();
           return;
         }
-        /* 成员行「✎」= 在收藏夹里就地编辑该笔备注（与历史里的画笔同一份数据、双向同步）。
-         * 再次点击同一支画笔 = 自动保存并收起编辑器。 */
-        var ne = e.target.closest('[data-fav-note]');
+        /* 成员行「✎」= 就该笔展开复盘入口（与历史里的画笔是同一份数据、双向同步）：
+         * 1~5 段只读锁定 + 第 6 段复盘框。再次点击同一支画笔 = 自动保存并收起。 */
+        var ne = e.target.closest('[data-fav-rv-open]');
         if (ne) {
           e.stopPropagation();
-          var nu = ne.dataset.favNote;
-          if (favNoteUid === nu) flushFavNoteClose(); else openFavNoteEditor(nu);
+          var nu = ne.dataset.favRvOpen;
+          if (favRvUid === nu) flushFavRvClose(); else openFavRvBox(nu);
           return;
         }
         /* 备注行（收起态）也挂了 data-fav-jump：点击备注文字 = 点击该成员，
@@ -4169,22 +5412,22 @@
       });
       /* 收藏夹侧备注编辑器：草稿实时同步 + 输入停顿 ~0.8s 自动保存（与历史侧同一套体验） */
       box.addEventListener('input', function (e) {
-        var ta = e.target && e.target.closest && e.target.closest('[data-fav-note-input]');
+        var ta = e.target && e.target.closest && e.target.closest('[data-fav-rv-inline]');
         if (!ta) return;
-        favNoteDraft = ta.value || '';
-        fitFavNoteInput();
-        if (favNoteTimer) clearTimeout(favNoteTimer);
-        favNoteTimer = setTimeout(function () { favNoteTimer = null; flushFavNote(true); }, 800);
+        favRvDraft = ta.value || '';
+        fitFavRvBox();
+        if (favRvTimer) clearTimeout(favRvTimer);
+        favRvTimer = setTimeout(function () { favRvTimer = null; flushFavRvSave(true); }, 800);
       });
       /* Esc = 自动保存并收起（不丢弃内容），不冒泡给全局快捷键；回车仍是换行 */
       box.addEventListener('keydown', function (e) {
-        var ta = e.target && e.target.closest && e.target.closest('[data-fav-note-input]');
+        var ta = e.target && e.target.closest && e.target.closest('[data-fav-rv-inline]');
         if (!ta) return;
         var kk = (e.key || '').toLowerCase();
         if (kk === 'escape' || kk === 'esc') {
           if (e.preventDefault) e.preventDefault();
           if (e.stopPropagation) e.stopPropagation();
-          flushFavNoteClose();
+          flushFavRvClose();
         }
       });
     }
@@ -4300,9 +5543,14 @@
       for (var j = 0; j < fav.folders.length; j++) {
         var f = fav.folders[j];
         var on = !!mine[f.id];
-        html += '<button class="cm-fav' + (on ? ' on' : '') + '" data-fav-pick="' + esc(f.id) + '" title="' +
-          (on ? '点击移出「' : '点击归入「') + esc(f.name) + '」">' +
-          '<span class="cm-chk">' + (on ? '&#10003;' : '') + '</span>' +
+        /* 「系统自动收录、但用户没手动收藏过」→ 半勾态（● 而不是 ✓），点击 = 转为手动收藏
+         * （点亮星标），**不是**移出 —— 见 toggleFavMember 的情形 ③。 */
+        var auto = on && isAutoUid(f, uid);
+        var tip = auto ? '系统自动收录（未点亮星标）· 点击转为手动收藏'
+          : (on ? '点击移出「' + f.name + '」' : '点击归入「' + f.name + '」');
+        html += '<button class="cm-fav' + (on ? ' on' : '') + (auto ? ' auto' : '') +
+          '" data-fav-pick="' + esc(f.id) + '" title="' + esc(tip) + '">' +
+          '<span class="cm-chk">' + (on ? (auto ? '&#9679;' : '&#10003;') : '') + '</span>' +
           '<span class="cm-fname">' + esc(f.name) + '</span>' +
           '<span class="cm-fav-n">' + favMembers(f).length + '</span>' +
           '</button>';
@@ -4317,9 +5565,9 @@
    * —— 点击即展开为可编辑状态（不再有只读展开态）；
    *    该笔正在编辑：本身即编辑器，不做任何切换。 */
   function expandFavNoteOnJump(uid) {
-    if (!uid || favNoteUid === uid) return;
+    if (!uid || favRvUid === uid) return;
     if (!findHistRec(uid)) return;
-    openFavNoteEditor(uid);
+    openFavRvBox(uid);
   }
 
   /* ---- 点击历史记录 → 直接在当前图表定位该笔交易 ----
@@ -4364,11 +5612,11 @@
       /* 切页签时把「另一侧」开着的备注编辑器先自动保存再收起（2026-09-20）：
        * 备注只有一份数据，同一时刻只允许一处编辑，否则先收起的旧草稿会覆盖新内容。 */
       if (b.dataset.tab === 'fav') {
-        if (noteEditingUid) flushNoteClose();
+        if (rvBoxUid) flushRvClose();
         renderFavList();                 // 切到收藏夹页签时重渲染（笔数 / 胜率 / 备注取最新）
       }
       if (b.dataset.tab === 'hist') {
-        if (favNoteUid) flushFavNoteClose();
+        if (favRvUid) flushFavRvClose();
         renderHistory();                 // 历史侧同样取最新（收藏夹里刚改过的备注要立刻体现）
       }
     });
@@ -4381,15 +5629,66 @@
     requestRender();
   }
 
-  /* 快捷开单：市价买入/卖出，数量固定 1 手（B 键买入、S 键卖出） */
+  /* ================= 历史记录「复盘」备注位 =================
+   * 2026-11-04 精简版：开仓条件 / 平仓复盘两个面板，连同它们的数据链路
+   * （选项值域、引擎侧强制校验、随单归档的条件字段）已整体移除。
+   * 记录里只剩交易本身：标的 / 方向 / 进出场 / 数量 / 盈亏 / 时间 / 复盘文字。
+   *
+   * 卡片上的 ✎ 展开后就是**一个可任意修改的输入框**（写 rec.review，自动保存）：
+   *   · 历史页签与收藏夹共用同一份结构与同一套草稿变量，两处天然同步；
+   *   · 不带 placeholder（用户要求所有文字框都不要框内提示词）；
+   *   · 「已复盘」判定 = review 非空，卡片 ✎ 据此点亮。 */
+  function rvRec(uid) {
+    for (var i = 0; i < hist.list.length; i++) if (hist.list[i].uid === uid) return hist.list[i];
+    return null;
+  }
+  /* 复盘框 —— 备注位里唯一可编辑的区域。
+   * side='fav' 用收藏夹那一套 id / 草稿变量（两侧共用同一份记录字段，天然同步）。 */
+  function rvEditHtml(rec, side) {
+    if (!rec) return '';
+    var fav = side === 'fav';
+    var id = fav ? 'favRvInput' : 'rvInline';
+    var attr = fav ? 'data-fav-rv-inline' : 'data-rv-inline';
+    var draft = fav ? favRvDraft : rvBoxDraft;
+    return '<div class="rv-edit" data-rv-edit="' + esc(rec.uid) + '">' +
+      '<div class="rv-edit-hd"><b>复盘</b></div>' +
+      '<textarea id="' + id + '" ' + attr + '="' + esc(rec.uid) + '" rows="3">' +
+      esc(draft || '') + '</textarea>' +
+      '</div>';
+  }
+  /* 备注位整块 = 复盘框（保留函数名，让两侧渲染路径零改动） */
+  function rvBoxHtml(rec, side) { return rvEditHtml(rec, side); }
+  /* 「已复盘」判定 —— 卡片 ✎ 点亮的唯一条件 */
+  function hasReview(rec) {
+    return !!rec && rec.review != null && String(rec.review).trim() !== '';
+  }
+  /* 一行摘要（收藏夹成员行用）：有复盘才有一行，没有就是空串 */
+  function rvSummary(rec) {
+    if (!rec) return '';
+    var rv = String(rec.review || '').trim();
+    return rv ? '复盘 ' + rv : '';
+  }
+
+  /* 突破单方向判定（右键下单用）：买入价高于现价 = 向上突破（stop），低于现价 = 回踩限价（limit）；
+   * 卖出反之。与精简前「开仓条件」面板里的判定**逐字一致**，保证右键下单的成交类型不变。 */
+  function ctxOrderType(side, price) {
+    var cur = engine.price();
+    if (cur == null || !(price > 0)) return 'stop';
+    if (side === 'buy') return price > cur ? 'stop' : 'limit';
+    return price < cur ? 'stop' : 'limit';
+  }
+
+  /* 快捷开单：市价买入/卖出，数量固定 1 手（B 键买入、S 键卖出）。
+   * 2026-11-04 精简版：不再先过「开仓条件」面板，直接按当前价成交。 */
   function quickOrder(side) {
-    if (!state.data.length) { toast('暂无行情数据', 'err'); return; }
     var r = engine.submit({ type: 'market', side: side, qty: 1 });
     if (!r.ok) { toast(r.msg, 'err'); return; }
     afterMutation();
     toast('市价' + (side === 'buy' ? '买入' : '卖出') + ' 1手 #' + r.id + ' @' + fmt(engine.price()), 'ok');
   }
-  /* 快捷全部平仓（C 键） */
+
+  /* 快捷全部平仓（C 键）—— 合并组口径（2026-10-04）：一次平掉所有组，
+     返回值是**被平掉的持仓笔数**（组内成员总数），不是组数。 */
   function quickCloseAll() {
     if (!engine.positions.length) { toast('当前没有持仓', 'err'); return; }
     var n = engine.closeAll();
@@ -4443,58 +5742,20 @@
    *   · renderKbdList()—— 面板底部的只读快捷键清单（自定义键仍由工具栏「快捷键」弹窗管理）
    * briefStats() 保留：历史分组头的「当日胜率」与收藏夹标题的「胜率」共用它，口径唯一。 */
 
-  /* ================= 自定义快捷键 ================= */
-  var KEY_STORE = 'kline_replay_keys_v1';
-  var KEY_ACTIONS = [
-    { id: 'next', name: '下一根K线', def: ' ' },
-    { id: 'fullscreen', name: '图表全屏', def: 'f' }
-  ];
-  /* 固定快捷键（始终生效、优先级高于自定义 keymap）：B/S/C 交易、Z/X 画线工具、空格 下一根。
-   * 2026-09-24 六次调整：'=' 随自动播放功能一起从固定键中删除。
-   * 2026-09-24 七次调整：Alt（单独按）= 选中画线工具。它是**修饰键**，本来就在
-   *   按键捕获阶段被拒绝（见 handleKeyCapture 的 Shift/Control/Alt/Meta 守卫），
-   *   不需要也不可能进这份单字符表，故不列举在 FIXED_KEYS 里。
-   *   （2026-09-30 四次调整后：Alt 指向「拓展」，**测量的入口改为鼠标侧前键**；
-   *     CapsLock 与 Fn 均已停用 —— 前者应用内零响应，后者键盘根本不上报键码。）
-   *   鼠标侧键不属于键盘单字符表，自然不列举在 FIXED_KEYS 里。
-   * 这些键不允许被自定义绑定——绑了也不会生效（固定分支先 return），所以在捕获时直接拒绝。 */
-  var FIXED_KEYS = ['b', 's', 'c', 'z', 'x', ' '];
-  var keymap = {};        // action -> key（生效中）
-  var keyDraft = null;    // 编辑中的副本
-  var keyCapturing = null;// 正在等待按键的 action
-  var altSolo = false;    // Alt 是否处于「单独按住」中（Alt = 斐波那契拓展工具）
+  /* 【2026-10-10 移除】自定义快捷键功能整体删除（工具栏「快捷键」按钮 + 设置弹窗）。
+   * 随之删除的：KEY_STORE / KEY_ACTIONS / FIXED_KEYS / keymap / keyDraft / keyCapturing、
+   * keysLoad / keysPersist / keyName / renderKeyRows、bindKeyModal / closeKeyModal /
+   * handleKeyCapture / runAction，以及主 keydown 里的 keymap 匹配循环。
+   * 仍然保留的固定快捷键（不依赖任何配置，始终生效）：
+   *   B/S/C 交易、Z/X/A 画线工具（线段 / 回撤 / 矩形）、空格 下一根、Tab 画线层显隐、Alt 拓展、
+   *   Delete/Backspace 与单独 Ctrl 删除选中画线、Esc 取消。
+   * 注：用户此前自定义过的 'kline_replay_keys_v1' 不再读取，留在 localStorage 里不影响运行。 */
+  var altSolo = false;        // Alt 是否处于「单独按住」中（Alt = 斐波那契拓展工具）
   var altPrevTool = 'select'; // 按 Alt 之前用的工具（按着 Alt 失焦时回滚用）
 
-  function keysLoad() {
-    keymap = {};
-    KEY_ACTIONS.forEach(function (a) { keymap[a.id] = a.def; });
-    try {
-      var o = JSON.parse(localStorage.getItem(KEY_STORE) || '{}');
-      KEY_ACTIONS.forEach(function (a) { if (o[a.id]) keymap[a.id] = o[a.id]; });
-    } catch (e) { }
-  }
-  function keysPersist() {
-    try { localStorage.setItem(KEY_STORE, JSON.stringify(keymap)); } catch (e) { }
-  }
+  /* 归一化按键：单字符统一小写，其余保留原样（方向键 / Escape 等） */
   function normKey(e) {
     return e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  }
-  function keyName(k) {
-    var m = { ' ': '空格', 'ArrowLeft': '←', 'ArrowRight': '→', 'ArrowUp': '↑', 'ArrowDown': '↓', 'Enter': '回车' };
-    return m[k] || (k && k.length === 1 ? k.toUpperCase() : k);
-  }
-
-  function renderKeyRows() {
-    var html = '';
-    KEY_ACTIONS.forEach(function (a) {
-      var k = keyDraft[a.id];
-      html += '<div class="km-row">' +
-        '<span class="km-name">' + a.name + '</span>' +
-        '<button class="km-key' + (keyCapturing === a.id ? ' capturing' : '') + '" data-act="' + a.id + '">' +
-        (keyCapturing === a.id ? '按键…' : esc(keyName(k))) + '</button>' +
-        '</div>';
-    });
-    $('keyRows').innerHTML = html;
   }
 
   /* ================= 斐波那契比例设置弹窗 ================= */
@@ -4504,6 +5765,7 @@
     abcd: [1]
   };
   function openFibModal(it) {
+    syncOverlaysForFullscreen();   // 全屏下弹窗得先挂进 #chartWrap 才渲染得出来
     fibEditing = it;
     $('chkFibDefault').checked = false;
     renderFibLevels(it.levels && it.levels.length ? it.levels.slice() : drawings.getDefaultLevels(it.type).slice());
@@ -4573,85 +5835,505 @@
     };
   }
 
-  function bindKeyModal() {
-    $('btnKeys').onclick = function () {
-      keyDraft = {};
-      KEY_ACTIONS.forEach(function (a) { keyDraft[a.id] = keymap[a.id]; });
-      keyCapturing = null;
-      renderKeyRows();
-      $('keyModal').hidden = false;
-    };
-    $('btnKeyClose').onclick = closeKeyModal;
-    $('keyRows').addEventListener('click', function (e) {
-      var b = e.target.closest('.km-key');
-      if (!b) return;
-      keyCapturing = (keyCapturing === b.dataset.act) ? null : b.dataset.act;
-      renderKeyRows();
-    });
-    $('btnKeyReset').onclick = function () {
-      keyDraft = {};
-      KEY_ACTIONS.forEach(function (a) { keyDraft[a.id] = a.def; });
-      keyCapturing = null;
-      renderKeyRows();
-    };
-    $('btnKeySave').onclick = function () {
-      keymap = {};
-      KEY_ACTIONS.forEach(function (a) { keymap[a.id] = keyDraft[a.id]; });
-      keysPersist();
-      closeKeyModal();
-      toast('快捷键已保存', 'ok');
-    };
-    $('keyModal').addEventListener('mousedown', function (e) {
-      if (e.target === this) closeKeyModal();
-    });
-  }
-  function closeKeyModal() {
-    $('keyModal').hidden = true;
-    keyCapturing = null;
-  }
+  /* 【2026-10-10 移除】bindKeyModal() / closeKeyModal() —— 「快捷键」设置弹窗已整体删除。 */
 
-  /* 快捷键设置弹窗内的按键捕获 */
-  function handleKeyCapture(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    var k = normKey(e);
-    if (e.key === 'Escape') { keyCapturing = null; renderKeyRows(); return; }
-    if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
-    /* CapsLock 已于 2026-09-30 彻底停用：这里**静默忽略**（既不 toast、也不写绑定），
-     * 与 Shift / Ctrl / Alt / Meta 同一口径 —— 它在应用内不产生任何响应。 */
-    if (e.key === 'CapsLock') return;
-    /* Fn / FnLock 已于 2026-09-30 四次调整时整体删除（键盘不上报，快捷键不可用），
-     * 现在它就是个普通键：愿意绑就能绑（反正按不出事件，属于用户自己的选择）。 */
-    if (k === 'Tab') { toast('「Tab」是固定快捷键，不可绑定', 'err'); return; }
-    if (k === 'Delete' || k === 'Backspace') { toast('Delete / Backspace 为固定功能，不可绑定', 'err'); return; }
-    if (FIXED_KEYS.indexOf(k) !== -1) { toast('「' + keyName(k) + '」是固定快捷键，不可绑定', 'err'); return; }
-    if (!keyCapturing) return;
-    // 冲突检测
-    for (var i = 0; i < KEY_ACTIONS.length; i++) {
-      var a = KEY_ACTIONS[i];
-      if (a.id !== keyCapturing && keyDraft[a.id] === k) {
-        toast('「' + keyName(k) + '」已绑定给「' + a.name + '」', 'err');
-        return;
-      }
-    }
-    keyDraft[keyCapturing] = k;
-    keyCapturing = null;
-    renderKeyRows();
-  }
-
-  function runAction(id) {
-    switch (id) {
-      case 'next': step(1); break;
-      case 'fullscreen': toggleFullscreen(); break;
-    }
-  }
-
-  /* ================= 鼠标侧键 ================= */
-  /* 侧前键（鼠标拇指前方那一颗；浏览器里 MouseEvent.button === 4，系统默认功能是「前进」）
-   * = 选中画线工具「测量」（2026-09-30 四次调整：由 Fn 换成鼠标键 —— Fn 在键盘固件层
-   * 就被消化掉了，根本不向操作系统上报，实测不可用；鼠标侧键则是标准 HID 按键，
-   * 浏览器一定收得到）。
+  /* ================= 指标面板（EMA + RSI + MACD，2026-10-11 定稿） =================
+   * 入口只有一个：顶栏右上角的「指标」按钮 → 居中弹窗 #indModal。分三组：
+   *   · EMA 均线：显示开关 / 周期 / 颜色；
+   *   · RSI 副图：显示开关 / 周期 / 上下轨 / 三个色槽 / 信号线（开关 + 周期 + 色）；
+   *   · MACD 副图：显示开关 / 快线 / 慢线 / 信号 / 四个色槽（DIF、DEA、柱正、柱负）。
+   * 每一项都**即时生效**并立刻写进 localStorage，下次打开自动恢复：
+   *   RSI  → 'kline_rsi_v1'（整个配置一个 JSON，含副图高度 paneRatio）
+   *   MACD → 'kline_macd_v1'
+   *   EMA  → 'kline_ema_v1'（show / len / color；旧版那个只存颜色的键读回时自动迁移）
+   * 读取时只认白名单字段、非法值一律回落到默认，坏档不会把图表弄坏。
    *
+   * 副图高度：RSI 与 MACD **共用**主图下方那块副图区（都开时上下排列、各占一半），
+   * 拖副图区上边界的 #rsiSplit 改的是整块高度（松手才写存档，拖动过程不反复写盘），
+   * 双击该分隔条回到默认 25%。副图**没有任何悬停式设置入口** ——
+   * 早先那版「鼠标移到副图左上角浮出图标条」的做法已按用户要求取消。 */
+  var RSI_KEY = 'kline_rsi_v1';
+  var RSI_DEFAULTS = {
+    show: true, len: 14, upper: 70, lower: 30,
+    color: '#7e57c2', upColor: '#787b86', downColor: '#787b86',
+    sigShow: true, sigLen: 14, sigColor: '#ff9800',
+    paneRatio: 0.25
+  };
+  var EMA_KEY = 'kline_ema_v1';
+  var EMA_DEFAULTS = { show: true, len: 20, color: '#ffd700' };
+  var EMA_COLOR_LEGACY_KEY = 'kline_ema_color_v1';   // 旧版只存了一个裸颜色，读回时迁移
+  var HEX6 = /^#[0-9a-fA-F]{6}$/;
+  /* 颜色规范化：<input type=color> 只认小写 #rrggbb，所以 #abc → #aabbcc、大写转小写；
+   * 无法识别的值返回 def（调色板不会因为一个坏存档变成黑色）。 */
+  function normHex(v, def) {
+    v = String(v == null ? '' : v).trim();
+    if (/^#[0-9a-fA-F]{3}$/.test(v)) v = '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
+    return HEX6.test(v) ? v.toLowerCase() : def;
+  }
+
+  /* ---------------- RSI：读 / 写 / 回填 ---------------- */
+  function rsiRead() {
+    return {
+      show: !!chart.showRSI, len: chart.rsiLen, upper: chart.rsiUpper, lower: chart.rsiLower,
+      color: chart.rsiColor, upColor: chart.rsiUpColor, downColor: chart.rsiDownColor,
+      sigShow: chart.showRSISig, sigLen: chart.rsiSigLen, sigColor: chart.rsiSigColor,
+      paneRatio: chart.rsiPaneRatio
+    };
+  }
+  function rsiPersist() {
+    try { localStorage.setItem(RSI_KEY, JSON.stringify(rsiRead())); } catch (e) { }
+  }
+  function rsiLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(RSI_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    if (!o || typeof o !== 'object') return;
+    chart.setRSI({
+      show: (typeof o.show === 'boolean') ? o.show : RSI_DEFAULTS.show,
+      len: isFinite(o.len) ? o.len : RSI_DEFAULTS.len,
+      upper: isFinite(o.upper) ? o.upper : RSI_DEFAULTS.upper,
+      lower: isFinite(o.lower) ? o.lower : RSI_DEFAULTS.lower,
+      color: normHex(o.color, RSI_DEFAULTS.color),
+      upColor: normHex(o.upColor, RSI_DEFAULTS.upColor),
+      downColor: normHex(o.downColor, RSI_DEFAULTS.downColor),
+      sigShow: (typeof o.sigShow === 'boolean') ? o.sigShow : RSI_DEFAULTS.sigShow,
+      sigLen: isFinite(o.sigLen) ? o.sigLen : RSI_DEFAULTS.sigLen,
+      sigColor: normHex(o.sigColor, RSI_DEFAULTS.sigColor),
+      /* 副图高度：缺失 / 非法时回落默认 0.25；setRSI 内部还会再钳制一次上下限 */
+      paneRatio: isFinite(o.paneRatio) ? o.paneRatio : RSI_DEFAULTS.paneRatio
+    });
+  }
+  /* 把 chart 的当前值写回面板控件（打开面板 / 恢复默认 / 输入框失焦时调用） */
+  function syncRsiUI() {
+    if (!$('indModal')) return;
+    if ($('chkRsiOn')) $('chkRsiOn').checked = !!chart.showRSI;
+    if ($('inpRsiLen')) $('inpRsiLen').value = String(chart.rsiLen);
+    if ($('inpRsiUp')) $('inpRsiUp').value = String(chart.rsiUpper);
+    if ($('inpRsiDn')) $('inpRsiDn').value = String(chart.rsiLower);
+    if ($('colRsiLine')) $('colRsiLine').value = normHex(chart.rsiColor, RSI_DEFAULTS.color);
+    if ($('colRsiUp')) $('colRsiUp').value = normHex(chart.rsiUpColor, RSI_DEFAULTS.upColor);
+    if ($('colRsiDn')) $('colRsiDn').value = normHex(chart.rsiDownColor, RSI_DEFAULTS.downColor);
+    if ($('chkRsiSig')) $('chkRsiSig').checked = !!chart.showRSISig;
+    if ($('inpRsiSigLen')) $('inpRsiSigLen').value = String(chart.rsiSigLen);
+    if ($('colRsiSig')) $('colRsiSig').value = normHex(chart.rsiSigColor, RSI_DEFAULTS.sigColor);
+  }
+  function applyRsi(patch) {
+    chart.setRSI(patch);
+    rsiPersist();
+    requestRender();
+  }
+
+  /* ---------------- MACD：读 / 写 / 回填 ----------------
+   * 与 RSI 同一套口径：即时生效 + 立刻落盘，读回时只认白名单字段、坏值回落默认。
+   * 默认**关闭** —— 副图区默认只放 RSI，想对照 MACD 时再勾上。 */
+  var MACD_KEY = 'kline_macd_v1';
+  var MACD_DEFAULTS = {
+    show: false, fast: 12, slow: 26, sig: 9,
+    difColor: '#42a5f5', deaColor: '#ffa726', upColor: '#e34d59', dnColor: '#2ebd85'
+  };
+  function macdRead() {
+    return {
+      show: !!chart.showMACD, fast: chart.macdFast, slow: chart.macdSlow, sig: chart.macdSig,
+      difColor: normHex(chart.macdDifColor, MACD_DEFAULTS.difColor),
+      deaColor: normHex(chart.macdDeaColor, MACD_DEFAULTS.deaColor),
+      upColor: normHex(chart.macdUpColor, MACD_DEFAULTS.upColor),
+      dnColor: normHex(chart.macdDnColor, MACD_DEFAULTS.dnColor)
+    };
+  }
+  function macdPersist() {
+    try { localStorage.setItem(MACD_KEY, JSON.stringify(macdRead())); } catch (e) { }
+  }
+  function macdLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(MACD_KEY); } catch (e) { }
+    var o = null;
+    try { o = JSON.parse(raw); } catch (e) { o = null; }
+    if (!o || typeof o !== 'object') return;
+    chart.setMACD({
+      show: (typeof o.show === 'boolean') ? o.show : MACD_DEFAULTS.show,
+      fast: isFinite(o.fast) ? o.fast : MACD_DEFAULTS.fast,
+      slow: isFinite(o.slow) ? o.slow : MACD_DEFAULTS.slow,
+      sig: isFinite(o.sig) ? o.sig : MACD_DEFAULTS.sig,
+      difColor: normHex(o.difColor, MACD_DEFAULTS.difColor),
+      deaColor: normHex(o.deaColor, MACD_DEFAULTS.deaColor),
+      upColor: normHex(o.upColor, MACD_DEFAULTS.upColor),
+      dnColor: normHex(o.dnColor, MACD_DEFAULTS.dnColor)
+    });
+  }
+  /* 把 chart 的当前值写回面板控件（打开面板 / 恢复默认 / 输入框失焦时调用）。
+   * ★ 快线慢线要用**钳制后**的值回填：用户把慢线填成 5 时会被顶到「快线 + 1」，
+   *   不回填的话框里留着 5、图上画的却是 13，看着像没生效。 */
+  function syncMacdUI() {
+    if (!$('indModal')) return;
+    if ($('chkMacdOn')) $('chkMacdOn').checked = !!chart.showMACD;
+    if ($('inpMacdFast')) $('inpMacdFast').value = String(chart.macdFast);
+    if ($('inpMacdSlow')) $('inpMacdSlow').value = String(chart.macdSlow);
+    if ($('inpMacdSig')) $('inpMacdSig').value = String(chart.macdSig);
+    if ($('colMacdDif')) $('colMacdDif').value = normHex(chart.macdDifColor, MACD_DEFAULTS.difColor);
+    if ($('colMacdDea')) $('colMacdDea').value = normHex(chart.macdDeaColor, MACD_DEFAULTS.deaColor);
+    if ($('colMacdUp')) $('colMacdUp').value = normHex(chart.macdUpColor, MACD_DEFAULTS.upColor);
+    if ($('colMacdDn')) $('colMacdDn').value = normHex(chart.macdDnColor, MACD_DEFAULTS.dnColor);
+  }
+  function applyMacd(patch) {
+    chart.setMACD(patch);
+    macdPersist();
+    requestRender();
+  }
+
+  /* ---------------- EMA：读 / 写 / 回填 ---------------- */
+  function emaRead() {
+    return { show: !!chart.showEMA, len: chart.emaLen, color: normHex(chart.emaColor, EMA_DEFAULTS.color) };
+  }
+  function emaPersist() {
+    try { localStorage.setItem(EMA_KEY, JSON.stringify(emaRead())); } catch (e) { }
+  }
+  function emaLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(EMA_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    var color = EMA_DEFAULTS.color;
+    if (o && typeof o === 'object') {
+      color = normHex(o.color, EMA_DEFAULTS.color);
+    } else {
+      /* 2026-10-10 之前 EMA 只有颜色可配，存在一个独立的键里、值是裸颜色字符串 */
+      var legacy = null;
+      try { legacy = localStorage.getItem(EMA_COLOR_LEGACY_KEY); } catch (e) { }
+      color = normHex(legacy, EMA_DEFAULTS.color);
+    }
+    chart.setEMA({
+      show: (o && typeof o.show === 'boolean') ? o.show : EMA_DEFAULTS.show,
+      len: (o && isFinite(o.len)) ? o.len : EMA_DEFAULTS.len,
+      color: color
+    });
+  }
+  function syncEmaUI() {
+    if ($('chkEmaOn')) $('chkEmaOn').checked = !!chart.showEMA;
+    if ($('inpEmaLen')) $('inpEmaLen').value = String(chart.emaLen);
+    if ($('colEma')) $('colEma').value = normHex(chart.emaColor, EMA_DEFAULTS.color);
+  }
+  function applyEma(patch) {
+    chart.setEMA(patch);
+    emaPersist();
+    requestRender();
+  }
+
+  /* ---------------- RSI 副图分隔条（拖拽 = 压缩 / 拉伸副图高度） ----------------
+   * 坐标口径：canvas 是 position:absolute;inset:0，所以「画布局部坐标」与
+   * 「canvas-host 局部坐标」是同一套 —— chart.rsiPane 的 x/y/w 可直接当 left/top/width 用。 */
+  var rsiSplitDrag = null;   // 拖拽中的状态 { dy }：dy = 按下时光标相对边线的偏移
+  function syncRsiSplit() {
+    var split = $('rsiSplit');
+    if (!split) return;
+    /* 贴的是「副图区」的上边界（不是 RSI 那一块）—— RSI 与 MACD 共用高度，
+     * 所以只开 MACD 时这条边线同样要在。没开任何副图指标 / 绘图区太矮则隐藏。 */
+    var z = chart.paneZone;
+    if (!z) { split.hidden = true; return; }
+    split.hidden = false;
+    split.style.left = z.x + 'px';
+    split.style.top = (z.y - chart.RSI_PANE_GAP / 2 - 4) + 'px';
+    split.style.width = z.w + 'px';
+  }
+  function hostTop() {
+    var h = $('canvasHost');
+    var rect = (h && h.getBoundingClientRect) ? h.getBoundingClientRect() : null;
+    return (rect && rect.top) || 0;
+  }
+  function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  /* 拖拽中：把光标位置换算成「副图高度」→ 折算比例 → 应用。
+   * 边线位置 = 副图上边界；副图高度 = 绘图区底 − 边线位置。 */
+  function onRsiSplitMove(e) {
+    if (!rsiSplitDrag) return;
+    var y = e.clientY - hostTop() - rsiSplitDrag.dy;      // 想要的新边线位置（host 坐标）
+    var pl = chart.plot;
+    var h = clampNum(pl.y + pl.h - y, 0, pl.h);
+    chart.setRSI({ paneRatio: chart.rsiPaneRatioForHeight(h) });
+    requestRender();
+  }
+
+  function bindIndicatorModal() {
+    emaLoad();                                  // 先恢复已保存的配置（无存档则用内置默认）
+    rsiLoad();
+    macdLoad();
+    var pop = $('indModal');
+    var openPop = function () {
+      syncEmaUI();
+      syncRsiUI();
+      syncMacdUI();
+      if (pop) pop.hidden = false;
+    };
+    var closePop = function () { if (pop) pop.hidden = true; };
+
+    if ($('btnIndicator')) $('btnIndicator').onclick = openPop;
+    if ($('btnIndClose')) $('btnIndClose').onclick = closePop;
+    if ($('btnIndOk')) $('btnIndOk').onclick = closePop;
+    /* 点遮罩空白处也关（和收藏夹那几个弹窗同一套手感） */
+    if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closePop(); });
+
+    /* ---- EMA 控件 ---- */
+    if ($('chkEmaOn')) {
+      $('chkEmaOn').addEventListener('change', function () { applyEma({ show: !!this.checked }); });
+    }
+    if ($('inpEmaLen')) {
+      /* 输入过程中就生效（所见即所得）；空框 / 半成品数字先不写，等失焦再用钳制值回填 */
+      $('inpEmaLen').addEventListener('input', function () {
+        var n = parseFloat(this.value);
+        if (!isFinite(n)) return;
+        applyEma({ len: n });
+      });
+      $('inpEmaLen').addEventListener('change', function () { syncEmaUI(); });
+    }
+    if ($('colEma')) {
+      $('colEma').addEventListener('input', function () {
+        var v = normHex(this.value, null);
+        if (!v) return;
+        applyEma({ color: v });
+      });
+    }
+
+    /* ---- RSI 控件 ---- */
+    if ($('chkRsiOn')) {
+      $('chkRsiOn').addEventListener('change', function () { applyRsi({ show: !!this.checked }); });
+    }
+    if ($('chkRsiSig')) {
+      $('chkRsiSig').addEventListener('change', function () { applyRsi({ sigShow: !!this.checked }); });
+    }
+    /* 数值 / 颜色输入框的通用绑定（RSI 与 MACD 共用）：
+     * 输入过程中就生效（所见即所得）；空框 / 半成品数字先不写，等失焦再用钳制后的值回填。 */
+    function bindNum(id, field, apply, syncUI) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener('input', function () {
+        var n = parseFloat(this.value);
+        if (!isFinite(n)) return;
+        var o = {}; o[field] = n;
+        apply(o);
+      });
+      el.addEventListener('change', function () { syncUI(); });
+    }
+    function bindCol(id, field, apply) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener('input', function () {
+        var v = normHex(this.value, null);
+        if (!v) return;
+        var o = {}; o[field] = v;
+        apply(o);
+      });
+    }
+    bindNum('inpRsiLen', 'len', applyRsi, syncRsiUI);
+    bindNum('inpRsiUp', 'upper', applyRsi, syncRsiUI);
+    bindNum('inpRsiDn', 'lower', applyRsi, syncRsiUI);
+    bindNum('inpRsiSigLen', 'sigLen', applyRsi, syncRsiUI);
+    bindCol('colRsiLine', 'color', applyRsi);
+    bindCol('colRsiUp', 'upColor', applyRsi);
+    bindCol('colRsiDn', 'downColor', applyRsi);
+    bindCol('colRsiSig', 'sigColor', applyRsi);
+
+    /* ---- MACD 控件 ---- */
+    if ($('chkMacdOn')) {
+      $('chkMacdOn').addEventListener('change', function () { applyMacd({ show: !!this.checked }); });
+    }
+    bindNum('inpMacdFast', 'fast', applyMacd, syncMacdUI);
+    bindNum('inpMacdSlow', 'slow', applyMacd, syncMacdUI);
+    bindNum('inpMacdSig', 'sig', applyMacd, syncMacdUI);
+    bindCol('colMacdDif', 'difColor', applyMacd);
+    bindCol('colMacdDea', 'deaColor', applyMacd);
+    bindCol('colMacdUp', 'upColor', applyMacd);
+    bindCol('colMacdDn', 'dnColor', applyMacd);
+
+    if ($('btnIndReset')) {
+      $('btnIndReset').onclick = function () {
+        applyEma(EMA_DEFAULTS);
+        applyRsi(RSI_DEFAULTS);       // 含 paneRatio —— 「恢复默认」也把副图高度一起还原
+        applyMacd(MACD_DEFAULTS);     // 含 show:false —— 恢复默认后 MACD 回到不显示
+        syncEmaUI();
+        syncRsiUI();
+        syncMacdUI();
+        toast('指标已恢复默认');
+      };
+    }
+
+    /* ---- 副图高度拖拽 ---- */
+    var split = $('rsiSplit');
+    if (split) {
+      split.addEventListener('mousedown', function (e) {
+        var z = chart.paneZone;
+        if (!z) return;
+        e.preventDefault();
+        /* 记下抓取偏移：光标不必正好压在边线上，按下后边线不会跳到光标处 */
+        rsiSplitDrag = { dy: e.clientY - hostTop() - z.y };
+        split.classList.add('dragging');
+        split.dataset.dragging = '1';
+      });
+      window.addEventListener('mousemove', function (e) {
+        if (rsiSplitDrag) onRsiSplitMove(e);
+      });
+      var endDrag = function () {
+        if (!rsiSplitDrag) return;
+        rsiSplitDrag = null;
+        split.classList.remove('dragging');
+        delete split.dataset.dragging;
+        rsiPersist();                 // 松手才写存档：拖动过程里不反复写 localStorage
+        syncRsiSplit();
+      };
+      window.addEventListener('mouseup', endDrag);
+      window.addEventListener('blur', endDrag);
+      /* 双击分隔条 = 高度回到默认 25%（和双击价格轴复位纵轴一个套路） */
+      split.addEventListener('dblclick', function (e) {
+        e.preventDefault();
+        applyRsi({ paneRatio: RSI_DEFAULTS.paneRatio });
+      });
+    }
+    syncRsiSplit();
+  }
+
+  /* ================= 外观面板（2026-10-19）=================
+   * 顶栏「外观」按钮 → 居中弹窗 #themeModal。可调：
+   *   · 图表背景；
+   *   · K 线实体（涨 / 跌）、K 线边框（涨 / 跌）、影线（涨 / 跌）—— 三组各管一段，
+   *     实体色只管实心填充、边框色只管描边、影线色只管上下那根针；
+   *   · 座右铭文案（回放条最左端那句）。
+   * 与「指标」面板同一套口径：每一步都**即时生效**并立刻写进 'kline_theme_v1'，
+   * 下次打开自动恢复；读回时只认白名单字段，坏值一律回落默认。
+   * 网格 / 刻度 / 十字光标这些中性色不在面板里 —— chart 按底色亮度自动挑深字或浅字。 */
+  var THEME_KEY = 'kline_theme_v1';
+  var THEME_DEFAULTS = {
+    bg: '#131722',
+    up: '#e34d59', down: '#2ebd85',
+    borderUp: '#e34d59', borderDown: '#2ebd85',
+    wickUp: '#e34d59', wickDown: '#2ebd85'
+  };
+  /* 面板控件 → chart.colors 字段（顺序即界面上的顺序） */
+  var THEME_SLOTS = [
+    ['colBg', 'bg'],
+    ['colCandleUp', 'up'], ['colCandleDn', 'down'],
+    ['colBorderUp', 'borderUp'], ['colBorderDn', 'borderDown'],
+    ['colWickUp', 'wickUp'], ['colWickDn', 'wickDown']
+  ];
+  var MOTTO_DEFAULT = '尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞';
+  var MOTTO_MAX = 24;
+  var mottoText = MOTTO_DEFAULT;      // 当前生效的座右铭（空 → 默认那句）
+
+  function themeRead() {
+    var o = { motto: mottoText };
+    for (var i = 0; i < THEME_SLOTS.length; i++) {
+      o[THEME_SLOTS[i][1]] = chart.colors[THEME_SLOTS[i][1]];
+    }
+    return o;
+  }
+  function themePersist() {
+    try { localStorage.setItem(THEME_KEY, JSON.stringify(themeRead())); } catch (e) { }
+  }
+  /* 座右铭：换行 / 制表符一律压成空格，超长截断，空值回到默认那句。
+   * 返回写入后的最终文本（调用方据此回填输入框）。 */
+  function setMotto(txt) {
+    var t = String(txt == null ? '' : txt).replace(/[\r\n\t]+/g, ' ').trim();
+    if (t.length > MOTTO_MAX) t = t.slice(0, MOTTO_MAX);
+    mottoText = t || MOTTO_DEFAULT;
+    var el = $('motto');
+    if (el) { el.textContent = mottoText; el.title = mottoText; }
+    return mottoText;
+  }
+  function themeLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(THEME_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    if (!o || typeof o !== 'object') { setMotto(MOTTO_DEFAULT); return; }
+    var cols = {};
+    for (var i = 0; i < THEME_SLOTS.length; i++) {
+      var k = THEME_SLOTS[i][1];
+      var v = normHex(o[k], THEME_DEFAULTS[k]);
+      if (v) cols[k] = v;
+    }
+    chart.setColors(cols);
+    setMotto(typeof o.motto === 'string' ? o.motto : MOTTO_DEFAULT);
+  }
+  /* 局部更新：颜色交给 chart.setColors（它自己会忽略非法值），座右铭走 setMotto */
+  function applyTheme(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    var cols = {}, hasCol = false, i, s;
+    for (i = 0; i < THEME_SLOTS.length; i++) {
+      s = THEME_SLOTS[i][1];
+      if (patch[s] == null) continue;
+      var v = normHex(patch[s], null);
+      if (!v) continue;
+      cols[s] = v; hasCol = true;
+    }
+    if (hasCol) chart.setColors(cols);
+    if (patch.motto != null) setMotto(patch.motto);
+    themePersist();
+    requestRender();
+  }
+  /* 把当前生效值写回面板控件（打开面板 / 恢复默认时调用） */
+  function syncThemeUI() {
+    if (!$('themeModal')) return;
+    for (var i = 0; i < THEME_SLOTS.length; i++) {
+      var id = THEME_SLOTS[i][0], k = THEME_SLOTS[i][1];
+      if ($(id)) $(id).value = normHex(chart.colors[k], THEME_DEFAULTS[k]);
+    }
+    if ($('inpMotto')) $('inpMotto').value = mottoText;
+  }
+
+  /* 开 / 关外观面板（提到模块级：ESC 与侧键屏蔽都要能直接调） */
+  function openThemeModal() {
+    syncThemeUI();
+    var p = $('themeModal');
+    if (p) p.hidden = false;
+  }
+  function closeThemeModal() {
+    var p = $('themeModal');
+    if (p) p.hidden = true;
+  }
+  function bindThemeModal() {
+    themeLoad();                                   // 先恢复已保存的配色与座右铭
+    var pop = $('themeModal');
+    var openPop = openThemeModal;
+    var closePop = closeThemeModal;
+
+    if ($('btnAppearance')) $('btnAppearance').onclick = openPop;
+    if ($('btnThemeClose')) $('btnThemeClose').onclick = closePop;
+    if ($('btnThemeOk')) $('btnThemeOk').onclick = closePop;
+    if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closePop(); });
+
+    for (var i = 0; i < THEME_SLOTS.length; i++) {
+      (function (id, key) {
+        var el = $(id);
+        if (!el) return;
+        el.addEventListener('input', function () {
+          var v = normHex(this.value, null);
+          if (!v) return;
+          var o = {}; o[key] = v;
+          applyTheme(o);
+        });
+      })(THEME_SLOTS[i][0], THEME_SLOTS[i][1]);
+    }
+
+    if ($('inpMotto')) {
+      /* 边打边生效：回放条上立刻能看见效果；空串 = 恢复默认那句 */
+      $('inpMotto').addEventListener('input', function () {
+        applyTheme({ motto: this.value });
+      });
+      $('inpMotto').addEventListener('change', function () { syncThemeUI(); });
+    }
+
+    if ($('btnThemeReset')) {
+      $('btnThemeReset').onclick = function () {
+        chart.resetColors();
+        setMotto(MOTTO_DEFAULT);
+        themePersist();
+        syncThemeUI();
+        requestRender();
+        toast('外观已恢复默认');
+      };
+    }
+  }
+
+  /* ================= 鼠标侧键（侧前键 = 选中画线工具「测量」） =================
+   * 2026-10-10 第二次调整：「测量」工具**没有**顶部工具栏按钮（那个位置腾给了别的
+   * 控件，工具栏要保证单行不换行），它唯一的入口就是这只鼠标侧前键。
    * 三条必须遵守的约束：
    *  1) **浏览器默认把侧键当成「前进 / 后退」历史导航**，必须在**捕获阶段**
    *     preventDefault 才能拦掉导航；同时 stopPropagation 让事件不再往下传，避免画布
@@ -4662,7 +6344,14 @@
    * 注：按键编号只认 4（侧前 / 前进）。侧后键（button === 3，后退）保持系统原样，
    *     不做拦截 —— 否则会把用户的浏览器返回手势一起废掉。 */
   var SIDE_KEY_BTN = 4;
-  var SIDE_BLOCK_MODALS = ['keyModal', 'histWipeModal', 'favModal', 'favDelModal', 'favRmModal', 'fibModal'];
+  var SIDE_BLOCK_MODALS = ['indModal', 'palPop', 'themeModal', 'randModal', 'histWipeModal', 'favModal', 'favDelModal', 'favRmModal', 'fibModal'];
+  /* 调色板由 js/palette.js 提供；这里只做一层薄封装，缺了模块就安静降级（不影响其它功能） */
+  function paletteOn() { return !!(window.Palette && window.Palette.isOpen && window.Palette.isOpen()); }
+  function paletteClose() { if (window.Palette && window.Palette.close) return window.Palette.close(); return false; }
+  function bindPalette() {
+    if (!window.Palette || !window.Palette.init) return false;
+    return window.Palette.init();
+  }
   function bindMouseSideButton() {
     function block(e) { e.preventDefault(); e.stopPropagation(); }
     document.addEventListener('mousedown', function (e) {
@@ -4693,8 +6382,6 @@
     document.addEventListener('keyup', swallowAltMenu, true);
 
     document.addEventListener('keydown', function (e) {
-      // 快捷键设置弹窗：捕获按键
-      if (!$('keyModal').hidden) { handleKeyCapture(e); return; }
       // 一键删除确认弹窗：只响应 Esc（= 取消），其余快捷键一律不生效
       var wipeM = $('histWipeModal');
       if (wipeM && !wipeM.hidden) {
@@ -4718,18 +6405,30 @@
         if (e.key === 'Escape') closeFavRmConfirm();
         return;
       }
+      /* 焦点是不是停在可输入控件里 —— 输入框里打字时不响应图表快捷键 */
+      var fTag = (e.target && e.target.tagName ? e.target.tagName : '').toLowerCase();
+      var inField = (fTag === 'input' || fTag === 'textarea' || fTag === 'select') ||
+        !!(e.target && e.target.isContentEditable);
       // 输入框 / 下拉框内不响应快捷键，避免与输入冲突
-      var tag = (e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (inField) return;
 
       var k = normKey(e);
 
       // 固定功能：Delete 删画线，Esc 取消/关闭
       if (k === 'Delete' || k === 'Backspace') {
+        /* 锁定的画线不可删（2026-11-01）—— 顺带把「为什么没反应」讲清楚，
+         * 否则用户会以为按键失灵 */
+        if (drawings.lockedSelected()) { toast('该画线已锁定，先右键「解除锁定」再删除'); return; }
         if (drawings.removeSelected()) { requestRender(); }
         return;
       }
       if (k === 'Escape') {
+        /* 调色板是浮在最上面的那一层，Esc 先收它（2026-10-21） */
+        if (paletteOn()) { paletteClose(); return; }
+        /* 外观面板开着时先关它（与收藏夹那几个弹窗同一手感），别连带把画线工具也复位了 */
+        if ($('themeModal') && !$('themeModal').hidden) { closeThemeModal(); return; }
+        /* 随机起点设置面板同理（2026-10-20） */
+        if ($('randModal') && !$('randModal').hidden) { closeRandModal(); return; }
         closeCtxMenu();
         if (pending) { pending = null; drawArm = null; setTool('select'); toast('已取消画线'); }
         else { setTool('select'); drawings.selectedId = null; }
@@ -4751,33 +6450,32 @@
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      /* 固定快捷键（不受自定义 keymap 影响，始终生效）：
+      /* 固定快捷键（不依赖任何配置，始终生效）：
        * B 买入 1 手 / S 卖出 1 手 / C 全部平仓 / 空格 下一根（只前进，无上一根）
-       * Z 选中画线工具「线段」 / X 选中画线工具「回撤（斐波那契回撤）」（再按 Esc 可回 select） */
+       * Z 选中画线工具「线段」 / X 选中画线工具「回撤（斐波那契回撤）」
+       * A 选中画线工具「矩形」（2026-10-31 新增，再按 Esc 可回 select）。
+       * A 不与任何既有单键冲突（Ctrl+A 全选被上面那句「含 Ctrl / Meta / Alt 一律 return」
+       * 挡住；画线工具里没有以 a 开头的键），且 A 不在「面板打开时屏蔽」的 B/S/C 之列 ——
+       * 填单时按 A 切矩形与没开面板时一致。 */
       if (k === 'b') { e.preventDefault(); quickOrder('buy'); return; }
       if (k === 's') { e.preventDefault(); quickOrder('sell'); return; }
       if (k === 'c') { e.preventDefault(); quickCloseAll(); return; }
       if (k === 'z') { e.preventDefault(); setTool('segment'); return; }
       if (k === 'x') { e.preventDefault(); setTool('fib'); return; }
-      /* 【2026-09-30 四次调整】此处原为「Fn / FnLock = 测量」。
-       * 实测本机键盘按下 Fn **不向操作系统上报任何键码**（Fn 是键盘固件层的功能键，
-       * 多数键盘只在硬件内部用它切换 F1~F12 的媒体功能，Windows 更没有 VK_FN 虚拟键码），
-       * 浏览器永远收不到 keydown ⇒ 该快捷键等同不可用，遂整体换成**鼠标侧前键**
-       * （见本文件 bindMouseSideButton()），Fn / FnLock 分支连同捕获阶段的拒绝一并删除。 */
+      if (k === 'a') { e.preventDefault(); setTool('rect'); return; }
       if (k === ' ') { e.preventDefault(); step(1); return; }   // 空格只前进，不回退
       /* Tab = 隐藏 / 显示全部已绘制线条（2026-09-30 新增）。
        * 放在「含 Ctrl / Meta / Alt 的组合键一律 return」之后：Ctrl+Tab 切浏览器标签页照旧；
        * preventDefault 必须调 —— 否则焦点会被 Tab 键移到下一个可聚焦元素上，
        * 后续空格 / B / S 全部失效。 */
       if (k === 'Tab') { e.preventDefault(); toggleDrawingsVisible(); return; }
-
-      for (var i = 0; i < KEY_ACTIONS.length; i++) {
-        if (keymap[KEY_ACTIONS[i].id] === k) {
-          e.preventDefault();
-          runAction(KEY_ACTIONS[i].id);
-          return;
-        }
-      }
+      /* F = 图表全屏 / 退出全屏（2026-10-10 恢复为**固定快捷键**）。
+       * 这条原本来自可自定义的 keymap，随「自定义快捷键」功能整体删除而消失；
+       * 用户反馈按 F 不再全屏，故在这里以固定键的形式加回来：与工具栏「全屏」
+       * 按钮调用同一个 toggleFullscreen()，行为完全一致、不再可改绑。
+       * 位置与其它单字符固定键并列 —— 前面的「含 Ctrl / Meta / Alt 的组合键一律
+       * return」已经兜住 Ctrl+F 浏览器查找，不会互相抢。 */
+      if (k === 'f') { e.preventDefault(); toggleFullscreen(); return; }
     });
 
     /* 固定快捷键：单独按下 Ctrl（按下→松开之间未触碰任何其他键）→ 删除当前选中的画线。
@@ -4802,13 +6500,13 @@
       var armed = ctrlSoloArmed;
       ctrlSoloArmed = false;             // 一次性判定，松开即复位
       if (!armed || e.shiftKey || e.altKey || e.metaKey) return;
-      if (!$('keyModal').hidden) return;                       // 快捷键设置捕获中
       var wmC = $('histWipeModal');
       if (wmC && !wmC.hidden) return;                          // 一键删除确认弹窗打开中
       var tag = ((e.target && e.target.tagName) || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       if (pending) return;                                     // 两段式画线进行中
       if (drawings.selectedId == null) return;                 // 未选中任何画线
+      if (drawings.lockedSelected()) { toast('该画线已锁定，先右键「解除锁定」再删除'); return; }
       if (drawings.removeSelected()) { requestRender(); }      // 同 Delete：删除选中项
     });
 
@@ -4855,7 +6553,7 @@
        逐根 seek、到末尾自动复位），随自动播放功能整体删除。
        frame 现在只干两件事：把标脏的面板与画布渲染出来（rAF 仍作为统一的渲染节拍）。 */
     if (uiDirty) { renderPanels(); uiDirty = false; }
-    if (needsRender) { chart.render(); needsRender = false; }
+    if (needsRender) { chart.render(); syncRsiSplit(); needsRender = false; }
     requestAnimationFrame(frame);
   }
 
