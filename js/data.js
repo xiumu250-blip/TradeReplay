@@ -247,8 +247,8 @@
    *   到下一次跳空之前为止；该交易日的边界时间戳 = 当天第一根 K 线的时间。
    *
    * 为什么必须从数据里算，而不是写死某个钟点：
-   *   · XAU  ：日界跳空 65 / 75 分钟，落在北京时间 01:00 / 01:05
-   *   · BTC  ：7×24 连续交易，**根本没有日跳空** → 自动退回自然日（本地 00:00）
+   *   · XAU：日界跳空，收在 05:58、开在 07:00（北京时间）
+   *   · 导入的 CSV：若本身是 7×24 连续数据、**根本没有日跳空** → 自动退回自然日（本地 00:00）
    * 各标的时刻不同、还会随夏令时漂移，所以这里直接**从数据中找出那个「每天出现一次」的
    * 中断时刻**：真正的日界每天最多出现一次，而数据缺口可能复用同一时刻、但覆盖的日数很少。
    *
@@ -259,6 +259,13 @@
    * ========================================================= */
   var SESSION = {
     gapMul: 3,              // 候选跳空：相邻两根间隔 ≥ 基础周期 × 3（5 分钟数据 = 15 分钟）
+    /* ★ 候选跳空的**绝对下限**（2026-11-15 加）：1 分钟数据上 gapMul 只有 3 分钟 ——
+     * 行情里的数据洞（源文件里每小时偶尔缺几分钟）会被当成「每日跳空」，进而把日界、
+     * 1 时 / 4 时桶的网格原点一起挪到 00:05 这种非整点位置（1 分数据上实测检出过
+     * 00:05 / 00:45 / 00:52 三个伪日界、1 时桶整体错位 5 分钟）。
+     * 真正的停盘间隔都是几十分钟以上（XAU 每日休市 62~64 分钟），30 分钟这个下限
+     * 既能滤掉数据洞，又不会碰到任何真实日界。 */
+    minGapMs: 1800000,
     minDays: 3,             // 同一时刻至少要覆盖 3 个不同自然日，才认定为「每日跳空」
     coverRatio: 0.25,       // 或达到最高覆盖日数的 25%（容纳夏令时造成的双时间点，如 06:00 / 07:00）
     dayCoverRatio: 0.4,     // 入选槽位覆盖的自然日并集 / 数据跨度天数 —— 低于此视为「伪日界」，退回自然日
@@ -291,6 +298,7 @@
     opts = opts || {};
     var o = {
       gapMul: opts.gapMul || SESSION.gapMul,
+      minGapMs: opts.minGapMs == null ? SESSION.minGapMs : opts.minGapMs,
       minDays: opts.minDays == null ? SESSION.minDays : opts.minDays,
       coverRatio: opts.coverRatio == null ? SESSION.coverRatio : opts.coverRatio,
       dayCoverRatio: opts.dayCoverRatio == null ? SESSION.dayCoverRatio : opts.dayCoverRatio
@@ -307,8 +315,8 @@
     var baseMs = gs[Math.floor(gs.length / 2)];
     res.baseMs = baseMs;
 
-    /* 2) 候选跳空：间隔 ≥ 基础周期 × gapMul */
-    var thr = baseMs * o.gapMul;
+    /* 2) 候选跳空：间隔 ≥ 基础周期 × gapMul，但不低于 minGapMs（滤掉分钟级数据洞） */
+    var thr = Math.max(baseMs * o.gapMul, o.minGapMs || 0);
     var cand = [];
     for (var j = 1; j < n; j++) if (rows[j].t - rows[j - 1].t >= thr) cand.push(j);
     if (!cand.length) return res;
@@ -429,7 +437,7 @@
         rows[i].d = d; rows[i].ds = ds;
       }
     } else {
-      /* 无日界跳空（如 BTC 7×24 连续交易）：退回自然日，边界为本地 00:00 */
+      /* 无日界跳空的数据（如 7×24 连续交易的品种、部分导入的 CSV）：退回自然日，边界为本地 00:00 */
       for (i = 0; i < n; i++) {
         var day = ymd(rows[i].t);
         if (day !== cur) { cur = day; if (i > 0) d++; ds = midnight(rows[i].t); }
@@ -531,10 +539,17 @@
     spec = spec || 'base';
     var sess = rows.__sess || null;          // markSessions 挂上的会话扫描结果
     if (spec === 'base') {
-      return rows.map(function (b, i) {
-        return { t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v, i: i, _s: i, _e: i + 1, _bk: 'base', _full: true,
-          d: b.d, ds: b.ds };
-      });
+      /* 零拷贝（2026-11-15）：基础周期的「聚合K」本来就等于基础K本身，老写法每根都新建一个对象。
+       * 1 分数据集有 103.9 万根，光这一层就多占 175MB，而且每次切回 1 分都重建一遍。
+       * 直接把下标/区间标记写在原对象上、原数组返回即可 —— 幂等，重复调用不会堆出第二份。
+       * 逐根比对后再写，避免每次切周期都对着 100 万个对象做无谓赋值。 */
+      for (var j = 0; j < rows.length; j++) {
+        var b0 = rows[j];
+        if (b0._s !== j || b0._e !== j + 1 || b0._bk !== 'base' || b0._full !== true || b0.i !== j) {
+          b0._s = j; b0._e = j + 1; b0._bk = 'base'; b0._full = true; b0.i = j;
+        }
+      }
+      return rows;
     }
     var out = [], cur = null, curS = null;
     for (var i = 0; i < rows.length; i++) {

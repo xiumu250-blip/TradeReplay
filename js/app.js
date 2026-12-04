@@ -27,22 +27,26 @@
     baseKInterval: 3600000,                        // 基础K线周期(ms)
     follow: true,                                  // 向前步进时隐式跟随（手动平移后暂停跟随）
     sessions: null,               // 跳空分日扫描结果（mode / times / timesAll / gapMs / count），见 loadData
-    datasetId: null,              // 当前标的内置数据集 id（BTCUSDT / XAU）；CSV / 示例数据为 null
+    datasetId: null,              // 当前标的内置数据集 id（XAU / NQ）；CSV / 示例数据为 null
     tool: 'select',
-    /* 日期跳转后的可看范围模式（2026-09-24）：
-     *   'prev1' = 与「随机起点」一致，只看回放起点所在交易日 + 前一个交易日；
-     *   'all'   = 不限制，该日期之前与之后的全部 K 线都可查看。
-     * 只影响「显示范围」，不改动回放起点本身（进度条 / 撮合 / 盈亏照旧）。
+    /* 显示范围模式（2026-11-22 G134 定稿：**只剩两档**）：
+     *   'prevAll' = 「仅显示所选日期之前的数据」：左侧不设下限（可一直翻到数据开头），
+     *               右侧前沿封顶在回放点 —— 该日期**之后**的行情一根都不给看；
+     *   'all'     = 「显示全部数据」：前后都不限，数据末尾的 K 线一并显示。
+     * 只影响「显示范围」，不改动回放起点本身（回放 / 撮合 / 盈亏照旧）。
+     * ★ 原先的 'prev1'（只看回放起点所在交易日 + 前一个交易日）**已整体下线**：
+     *   三档变两档之后它既不是日历选项、也不再是初始 / 复位态，代码里一次都不出现；
+     *   连带 pullToLimit()（把视口从「已不可看」处拉回下限）一并删除 —— 两档都没有左下限。
      * ★ 「生效中」的值：只有「选择日期跳转」（dateStart）与复位路径会改写它 ——
-     *   随机起点、切周期、换数据集都不会拿日历里的选项去改它。
-     * 初始 / 复位后恒为 'prev1'（受限）：页面刚打开、换数据集、点随机起点时都还没有
-     * 「日期跳转」这个动作，保持看不到未来行情更稳妥；只有用户真去选日期才按 dayScopeNext 落地。 */
-    dayScope: 'prev1',
-    /* 日历里选中的「下一次日期跳转用」的值（2026-09-24 二次改版；2026-09-25 默认值 prev1 → all）：
-     * 点「一日 / 全部」只改这个值 + 刷新按钮态，**不碰当前图表**；
+     *   随机起点（固定 prevAll）、切周期、换数据集都不会拿日历里的选项去改它。
+     * 初始 / 复位后恒为 'prevAll'（受限但不遮历史）：页面刚打开、换数据集时都还没有
+     * 「日期跳转」这个动作，保持看不到未来行情更稳妥。 */
+    dayScope: 'prevAll',
+    /* 日历里选中的「下一次日期跳转用」的值（2026-11-22 起两档：'prevAll' / 'all'）：
+     * 点「之前 / 全部」只改这个值 + 刷新按钮态，**不碰当前图表**；
      * 真正落地发生在下一次 dateStart 里（state.dayScope = state.dayScopeNext）。
-     * ★ 默认 'all'（用户定稿：「选择日期进行跳转时」默认就是「全部」）——
-     *   否则每次跳转前都要先在日历里手动点一下「全部」才不被限制。 */
+     * ★ 默认 'all'（用户 2026-09-25 定稿并沿用至今：「选择日期进行跳转时」默认就是「全部」）——
+     *   否则每次跳转前都要先在日历里手动点一下才不被限制。 */
     dayScopeNext: 'all',
     calDate: null,                                // 日历当前选中的日期文本（YYYY-MM-DD）
     side: 'buy', orderType: 'market',
@@ -81,10 +85,20 @@
                              // —— 供「拖动中按下/松开 Shift」时重放一次移动，
                              //    使水平约束无需再挪动鼠标即可立即生效/解除
   var CLICK_TOL = 6;         // 像素阈值：按下→松开位移小于此值视为一次「点击」（提交一个锚点），否则视为按住拖动（不提交）
-  var shiftHeld = false;     // Shift 键是否按住：线段/趋势线/射线锁定水平
+  var shiftHeld = false;     // Shift 键是否按住：线段/趋势线锁定水平
+  /* ---------- 框选删除（G104，2026-11-06） ----------
+   * capsHeld：CapsLock 是否**物理按着**（keydown 置位 / keyup 复位 / 窗口失焦复位）。
+   *   ★ 只看「按住」，绝不看「大写锁定是否打开」—— 后者是系统级开关，网页只能读到
+   *     开关状态（getModifierState('CapsLock')），读不到"这一下正按着"。
+   *     若拿开关状态当触发条件，大写档一直开着的用户每次拖屏幕都会误删一片画线。
+   * BOX_MIN：框的宽与高**都**小于它时视为「点了一下」，不删任何东西。
+   *   只判一条边不够 —— 用户完全可能故意拉一条很窄的横条去横扫一排水平线。
+   * 删除只在 mouseup 发生一次；拖动过程只画框、不删（见 onUp 的 boxSel 分支）。 */
+  var capsHeld = false;
+  var BOX_MIN = 4;
 
   // 受 Shift 水平锁定的画线类型
-  function isHorizType(t) { return t === 'segment' || t === 'trend' || t === 'ray'; }
+  function isHorizType(t) { return t === 'segment' || t === 'trend'; }
   // 蘑菇箭头（单锚点图标）：锚点吸附K线中央竖轴，拖动/移动时同样须取整到最近K线中心
   function isArrowType(t) { return t === 'arrowup' || t === 'arrowdown'; }
   /* 「锁定 K 线中心」的图形类型（2026-09-20 需求扩展）：
@@ -97,48 +111,87 @@
    *   ④ 十字光标：拖动这类图形时 x 强制吸附 K 线中央竖轴，
    *      避免出现「图形锁了、光标没锁」的视觉错位。
    * —— 蘑菇箭头（单锚点）与 线段 segment 属于此类；
-   *    射线 / 测量 / 斐波 / 矩形仍保留「弱磁吸 + 自由定位」，如需扩投只需加进这里。 */
+   *    测量 / 斐波 / 矩形仍保留「弱磁吸 + 自由定位」，如需扩投只需加进这里。 */
   /* 2026-09-20 晚：二次交互的「锁定 K 线中心」机制整体撤销（用户要求）——
    * 线段 / 箭头拖端点、整体平移一律**自由拖动**（索引可为小数），松手不再吸附回
    * K 线中心，吸附提示线（chart.snapHintX）一并删除。保留的规则只剩：
    *   · **首次落点**仍取整到 K 线中央竖轴（画线确认那一刻）；
    *   · 未拖动时十字光标横向吸附（与画线无关，恒开启）；
    *   · 弱磁吸（7px 内吸附 OHLC）对所有工具照常生效。 */
+  /* 2026-11-15（G120）：「鼠标箭头回归横轴磁吸」—— 用户要求**蘑菇箭头的二次交互
+   * 仍然保持横轴磁吸**，把上面②③④对箭头单独恢复（线段等其余图形维持自由拖动）：
+   *   · 拖端点手柄 / 拖箭身 → 索引一律走 arrowSnapIndex（取整并夹进数据范围）；
+   *   · 拖动期间十字光标 x 同步锁到同一根 K 线中心（onMove 的 arrowDrag）。
+   * 与 2026-09-20 那次整体撤销的差别只在范围：**只有单点图标箭头要「一格一根」**，
+   * 因为它的语义就是「指着某一根 K 线」；有跨度的图形（线段 / 测量 / 矩形…）
+   * 一旦跳格反而难对齐，仍保持逐像素自由。 */
   var fibEditing = null;     // 正在编辑比例的斐波画线对象
 
   /* ================= 工具 ================= */
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function d() { return chart ? chart.priceDigits : 2; }
   function fmt(n) { return (n == null || !isFinite(n)) ? '--' : Number(n).toFixed(d()); }
-  /* 金额格式化 sgn() 已随「盈亏只显示百分比」一并删除（2026-09-20 需求）。
-   * 需要带符号的数值文本时一律走下面的 pctTxtOf() —— 保留一个「带正负号的金额函数」
-   * 只会给日后误用留口子，与需求直接冲突。 */
+  /* 金额格式化 sgn() 已随「盈亏只显示百分比」一并删除（2026-09-20 需求）。 */
   function pnlCls(n) { return n >= 0 ? 'pnl-up' : 'pnl-down'; }
-  /* ---- 盈亏百分比：全应用唯一口径（2026-09-20 需求） ----
-   * 需求：各处的盈亏信息**只显示百分比、不显示具体金额**，且在不同列表之间必须一致。
-   * 公式：盈亏 ÷ 持仓名义价值（|entry| × |qty|）× 100 —— 多空统一取绝对值，
-   *       所以「做多 +20 / 做空 -20」在同一名义价值下得到同样的百分比量级。
-   * 历史列表卡片、收藏夹成员行、移出确认框、图表上的持仓浮动盈亏**全部**走这几个函数，
-   * 任意一处改了公式，别处立刻跟着变，不存在两套算法漂移的可能。
-   * 旧记录缺 entry / qty（名义价值无法计算）时返回 null → 调用方**留空占位**，
-   * 既不退回显示金额，也不伪造 0.00%。 */
-  function pctOf(pnl, entry, qty) {
-    if (typeof pnl !== 'number' || !isFinite(pnl)) return null;
-    var base = Math.abs(Number(entry)) * Math.abs(Number(qty));
-    if (!(base > 0)) return null;
-    return pnl / base * 100;
+  /* ---- 盈亏点数：全应用唯一口径（2026-11-22 需求） ----
+   * 需求：历史记录面板的盈亏**按点数统计**，不再显示百分比。
+   * 公式：点数 = (出场价 − 开仓价) × 方向（做空取反），也就是「行情实走了多少点」——
+   *       与图上「止损 / 止盈 N 点」完全同源（1 点 = 1 个价格单位，见下方 ptVal）。
+   *       不含手续费：点数说的是价格走了多远，金额层面的事不混进来。
+   * 历史列表卡片、收藏夹成员行、移出确认框、复盘弹窗标题、持仓浮动盈亏**全部**走这几个
+   * 函数，任意一处改了公式，别处立刻跟着变，不存在两套算法漂移的可能。
+   * 旧记录缺开仓价 / 平仓价（价格算不出来）时返回 null → 调用方**留空占位**，
+   * 既不退回显示金额，也不伪造 0 点。 */
+  function ptsOfTrade(entry, exit, side) {
+    var e = Number(entry), x = Number(exit);
+    if (!(e > 0) || !(x > 0) || !isFinite(e) || !isFinite(x)) return null;
+    var v = (x - e) * (side === 'sell' ? -1 : 1);
+    var k = Math.pow(10, d());
+    return Math.round(v * k) / k;
   }
-  /* 百分比文本：带符号 + 固定两位小数（如 +12.34% / -5.60%）；无法计算时返回空串 */
-  function pctTxtOf(pnl, entry, qty) {
-    var v = pctOf(pnl, entry, qty);
-    return v == null ? '' : (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+  /* 点数文本：赢利带「+」、亏损自带「−」、恰好持平写 0；
+   * 末尾多余的 0 去掉（+500 而不是 +500.00）——
+   * 2026-11-22：**不带任何单位后缀**，「点」字整条下线（用户：「不要加上点，就写变动的数字」），
+   * 图上止盈 / 止损标签同样是裸数字，全场只有数字本身。 */
+  function ptsSignedTxt(v) {
+    if (v == null || !isFinite(v)) return '';
+    return (v > 0 ? '+' : '') + trimNum(v);
   }
-  /* 历史记录版（列表 / 收藏夹 / 确认框共用同一个入参结构）。
-   * 2026-11-04：唯一按点数显示的标的（EURUSD）已移除，所有记录统一回到**百分比**。
-   * （2026-10-20 ~ 2026-11-04 期间它曾按 pip 折成「+150点」显示。） */
-  function pnlPctTxt(rec) {
-    if (!rec) return '';
-    return pctTxtOf(rec.pnl, rec.entry, rec.qty);
+  /* 历史记录版（列表 / 收藏夹 / 确认框 / 复盘标题共用同一个入参结构） */
+  function pnlPtsOf(rec) {
+    return rec ? ptsOfTrade(rec.entry, rec.exit, rec.side) : null;
+  }
+  function pnlPtsTxt(rec) {
+    return ptsSignedTxt(pnlPtsOf(rec));
+  }
+
+  /* ---- 盈亏比（R 倍数，2026-11-24 G148 需求）----
+   * 口径：1R = 这一笔自己承担的初始风险（止损距离），记录里只存**结果倍数**。
+   *   · 亏损单：归档即 -1R —— 用户明确「无需手动输入」；
+   *   · 持平单：归档即 0R —— 既没赚也没亏，不算盈利交易，不该拦着人填；
+   *   · 盈利单：归档时留空（null），**必须在平仓面板手填正数**，否则面板不放行。
+   * 展示格式：1R / 2R / 2.5R（去尾零）/ -1R / 0R —— **不加「+」号**，正数裸写倍数。
+   * ★ 老记录没有 rMultiple：亏损与持平按同一规则**派生**（读的时候算，不写盘），
+   *   盈利一律留空 —— 不替用户猜「赚了几倍」，也不伪造数据。
+   * ★ 盈亏比与盈亏点数是**两个独立字段**：点数说行情走了多远，R 说这笔交易赚了几倍
+   *   风险，两者不互相推导（止损距离因人而异，没有可比对的唯一分母）。 */
+  function rMulOf(rec) {
+    if (!rec) return null;
+    if (typeof rec.rMultiple === 'number' && isFinite(rec.rMultiple)) return rec.rMultiple;
+    if (typeof rec.pnl === 'number' && isFinite(rec.pnl)) {
+      if (rec.pnl < 0) return -1;
+      if (rec.pnl === 0) return 0;
+    }
+    return null;
+  }
+  function rMulTxt(rec) {
+    var v = rMulOf(rec);
+    return v == null ? '' : trimNum(v) + 'R';
+  }
+  /* 这一笔**该不该让用户填**：只有盈利单要填（亏损 / 持平是系统给定）。
+   * 缺开平仓价（pnl 非数值）的老记录不必填 —— 面板那栏会写明「算不出盈亏比」。 */
+  function rMulNeed(rec) {
+    return !!rec && typeof rec.pnl === 'number' && isFinite(rec.pnl) && rec.pnl > 0;
   }
   function fmtFull(t) {
     if (!t) return '--';
@@ -150,7 +203,9 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function requestRender() { needsRender = true; }
+  function requestRender() {
+    needsRender = true;
+  }
   function markStructure() {
     structureDirty = true; uiDirty = true;
     histSync();
@@ -166,6 +221,14 @@
   /* ================= 初始化 ================= */
   function init() {
     purgeDroppedDatasets();   // 早于 histLoad / favLoad：先把已下线标的的本地档案清掉
+    /* 随机起点的「勾选品种」存档随功能一起下线（2026-11-13）：老档案里可能还留着这份 JSON，
+     * 随机已改为恒用顶栏当前标的，这份清单既不会被读也不会再被写，清掉免得日后被人翻出来误解。 */
+    try { localStorage.removeItem('kline_random_pick_v1'); } catch (e) { }
+    /* 同上：RSI 副图 2026-11-19 整体下线，'kline_rsi_v1' 不再被读也不再被写，
+     * 清掉免得日后翻出来以为还有这套指标（清的是配置，不涉及任何历史成交 / 画线）。
+     * ★ MACD 于 2026-11-25 按用户要求加回，'kline_macd_v1' 重新启用为它的配置档 ——
+     *   这里**不再清它**（清掉就等于每次启动都把用户的 MACD 设置抹回默认）。 */
+    try { localStorage.removeItem('kline_rsi_v1'); } catch (e) { }
     canvas = $('chart');
     host = $('canvasHost');
     chart = new KLineChart(canvas);
@@ -179,8 +242,15 @@
       if (drawings.hidden) return;
       var pv = previewItem();
       if (pv) drawings.drawItem(ctx, c, pv, false, true);
+      /* 框选删除的选择框（G104）：画线层之后、十字光标之前 ——
+       * 压在 K 线与全部画线之上，拖动时一定看得见 */
+      drawBoxSel(ctx, c);
     };
     chart.overlaysRender = drawOverlays;
+    /* 画线层的「右侧轴栏价位标签」（G150，2026-11-24）：选中水平射线时在价格轴上标出它的价位。
+     * 由 chart 在**十字光标之后**回调 —— 点中这条线的那一刻光标正停在同一价位上，
+     * 两个标签会重叠，压在下面就会被光标标签盖住（要读的是这条线自己的价格）。 */
+    chart.axisTagRender = function (ctx, c) { drawings.axisTag(ctx, c); };
 
     chart.resize();
     bindTopbar();
@@ -189,10 +259,11 @@
     bindPanels();
     bindChart();
     bindContextMenu();
+    bindQtyModal();          // 数量输入弹窗（G187）：右键止盈线设数量 / Ctrl+C 按量平仓
     bindHist();
     bindHistWipe();
     bindFibModal();
-    bindIndicatorModal();    // 顶栏「指标」面板（EMA + RSI 的参数与显示）+ 副图高度拖拽 + 已保存配置的恢复
+    bindIndicatorModal();    // 顶栏「指标」面板（EMA 均线的参数 / 颜色 / 色卡）+ 已保存配置的恢复
     bindThemeModal();        // 顶栏「外观」面板（背景 / K 线实体 / 边框 / 影线 / 座右铭）+ 已保存配色的恢复
     bindKeys();
     bindMouseSideButton();   // 鼠标侧前键 = 测量（该工具没有工具栏按钮，侧键是唯一入口）
@@ -222,6 +293,59 @@
       get replayTrade() { return replayTrade; },
       get hist() { return hist; },
       renderHistory: function () { return renderHistory(); },
+      /* 空格单击 / 长按（G101，2026-11-06）：只读状态 + 测试用冷却复位。
+       * 长按连播由 frame() 的 rAF 驱动，这里**不**提供「再推一根」的入口 ——
+       * 推进仍然只走 step()/seek()，保持「唯一推进入口」不变。 */
+      get replaySpace() {
+        return {
+          singleGap: SPACE_GAP_MS, holdMs: SPACE_HOLD_MS, repeatMs: SPACE_REPEAT_MS,
+          lastSingle: function () { return spaceSingleAt; },
+          holding: function () { return !!spaceDownAt; },
+          isLong: function () { return spaceLong; },
+          resetCooldown: function () { spaceSingleAt = 0; }
+        };
+      },
+      /* 播放前的止损守卫（G140）：只读状态，供自动化验证。
+       * missing() 返回**首个缺止损的持仓组**（null = 放行），blocked() 是它的布尔版。 */
+      get stopGuard() {
+        return {
+          missing: function () {
+            var g = missingStopGroup();
+            return g ? { id: g.id, side: g.side, qty: g.qty, sl: g.sl } : null;
+          },
+          blocked: function () { return !!missingStopGroup(); },
+          /* G146：有没有未平仓持仓（长按连播的总闸；与 sl 设没设无关）。
+           * ★ 名字刻意不叫 holding —— replaySpace.holding() 是「空格按着没松」，两码事。 */
+          hasPosition: function () { return hasOpenPosition(); }
+        };
+      },
+      /* 回退（G161，2026-11-26）：只读状态 + 三个显式动作。
+       * 界面上只有 #btnRewind 一个按钮 + 鼠标竖线，自动化需要能直接驱动状态机，
+       * 所以把「进 / 出 / 落点 / 可用态 / 当前竖线索引 / 当前光标」都摊开。 */
+      get rewind() {
+        return {
+          on: function () { return rewindOn; },
+          idx: function () { return chart ? chart.rewindIdx : null; },
+          available: function () {
+            return !hasOpenPosition() && state.data.length > 1 && state.idx > 0;
+          },
+          targetAt: function (x) { return rewindTargetAt(x); },
+          enter: function () { return rewindEnter(); },
+          exit: function () { return rewindExit(); },
+          pick: function (i) { return rewindPick(i); },
+          cursor: function () { return canvas ? String(canvas.style.cursor || '') : ''; }
+        };
+      },
+      /* 框选删除（G104）：只读状态 + 拖动中的选择框。
+       * 供自动化验证三件事：CAPS 状态认的是「按住」、拖动中框存在、松手后框消失。 */
+      get boxSelect() {
+        return {
+          minSide: BOX_MIN,
+          caps: function () { return capsHeld; },
+          active: function () { return !!(drag && drag.mode === 'boxSel'); },
+          rect: function () { return boxRect(); }
+        };
+      },
       /* 回放快照（2026-09-23 起限量保留，见 SNAP_MAX） */
       get snapKeys() { return snapKeys.slice(); },
       get snapMax() { return SNAP_MAX; },
@@ -287,8 +411,9 @@
       /* 星标（2026-09-20 改为收藏夹的派生指示，不再是可点收藏按钮） */
       isFavMember: function (uid) { return isFavMember(uid); },
       syncHistStarFields: function () { return syncHistStarFields(); },
-      /* 系统自动收藏夹（只剩「亏损」一个，2026-11-04 精简版）：
-       * 系统检测到亏损成交就自动收录，自动收录不点亮星标。 */
+      /* 系统自动收藏夹（2026-10-20「亏损」→ 2026-11-23 收敛为六类）：
+       * 系统检测到符合判据的成交就自动收录，自动收录不点亮星标。
+       * ★ early「提前离场」的入口在 G143 一并删除（夹子下线），别再对外暴露。 */
       favLossSync: function () { return favLossSync(); },
       autoSyncAll: function () { return autoSyncAll(); },
       lossFolder: function () { return lossFolder(); },
@@ -297,8 +422,23 @@
       /* 自动收录的开关（true = 暂停）。等价于「删掉那个自动夹之后的状态」——
        * 测试与排查用：关掉后对应的 sync 什么都不做，收藏夹列表回到纯手动的状态。 */
       setFavLossOff: function (v) { return setFavLossOff(v); },
+      /* 交易类型大类夹（G92，2026-11-02）：各夹子走**同一个**通用入口，
+       * 参数就是大类值（sweep / resstack / mastrat，G159 起 3 个）。
+       * 定义表也一并放出来，测试与排查不必再抄一份名字清单。 */
+      favSubSync: function (sub) { return favSubSync(sub); },
+      favSubFolder: function (sub) { return favSubFolder(sub); },
+      setFavSubOff: function (sub, v) { return setFavSubOff(sub, v); },
       autoDefs: function () { return AUTO_DEFS; },
       autoOrder: function () { return AUTO_ORDER.slice(); },
+      favSubState: function (sub) {
+        var st = autoStateOf(sub);
+        return { off: !!st.off, excl: Object.keys(st.excl) };
+      },
+      isTradeSubRecord: function (rec, sub) {
+        var d = AUTO_DEFS[sub];
+        if (!isTradeTypeDef(d)) return false;
+        return recHasAnySub(rec, d.subs && d.subs.length ? d.subs : [d.sub]);
+      },
       removeFavMember: function (fid, uid) { return removeFavMember(fid, uid); },
       /* 收藏夹里的备注：就地编辑（2026-09-22 起取消只读展开/收起，打开即编辑） */
       openFavRvBox: function (uid) { return openFavRvBox(uid); },
@@ -309,9 +449,12 @@
       get favRvUid() { return favRvUid; },
       /* 点成员 = 定位 + 打开备注编辑器（2026-09-22 交互改版） */
       expandFavNoteOnJump: function (uid) { return expandFavNoteOnJump(uid); },
-      /* 盈亏百分比（2026-09-20 统一口径：列出不再显示金额） */
-      pnlPctOf: function (rec) { return rec ? pctOf(rec.pnl, rec.entry, rec.qty) : null; },
-      pnlPctTxt: function (rec) { return pnlPctTxt(rec); },
+      /* 盈亏点数（G141 · 2026-11-22 统一口径：列表 / 确认框 / 浮盈都不再显示金额或百分比） */
+      pnlPtsOf: function (rec) { return pnlPtsOf(rec); },
+      pnlPtsTxt: function (rec) { return pnlPtsTxt(rec); },
+      rMulOf: function (rec) { return rMulOf(rec); },
+      rMulTxt: function (rec) { return rMulTxt(rec); },
+      rMulNeed: function (rec) { return rMulNeed(rec); },
       /* 调色板（2026-10-21）：常用色 / 基础色卡 / 开关面板。色块是用户自己攒的那一组，
        * 存档 kline_palette_v1，所有颜色控件共用同一份。 */
       paletteFavs: function () { return window.Palette ? window.Palette.favs() : []; },
@@ -359,11 +502,111 @@
       },
       calSetNext: function (v) { return setDayScopeNext(v); },
       calPick: function (d) { return calPick(d); },
+      /* 日期有效性（G193）：'ok' / 'closed'（休市） / 'out'（旧年份等越界） / 'bad'（格式）。
+       * 自动化直接核对日期框该显示什么，不必自己去猜 min/max 与交易日的对应关系。 */
+      calDayStatus: function (d) { return calDayStatus(d); },
+      /* Enter「回到最新一根K线」（G134，2026-11-22）：与键盘 Enter 走同一个 gotoLatestBar，
+       * 自动化不必合成键盘事件；返回是否真的滚动了（无数据时为 false）。 */
+      gotoLatestBar: function () { return gotoLatestBar(); },
       /* 外观（2026-10-19）：配色与座右铭。setTheme 是**局部更新**，只传要改的字段；
        * theme 返回当前生效值；themeDefaults 是内置默认（测试与「恢复默认」共用同一份）。
        * 随机起点（2026-10-19）：randomStart 走界面同一个入口，sessionOpens 给出
-       * 「当前周期里各交易日开盘那几根」的索引，供自动化核对落点。 */
+       * 「当前周期里各交易日开盘那几根」的索引，供自动化核对「起点之前确有前一日」。
+       * 2026-11-16 起落点不再是开盘那根（改为交易时段内任意一根），sessionOpens 的用途
+       * 只剩分日核对，别拿它当落点白名单。 */
       setTheme: function (p) { return applyTheme(p); },
+      /* 指标：EMA 均线（2026-11-13）—— emaConfig 给出全部均线的配置（含「级别」），
+       * setEmaConfig 整体替换（与面板走同一套归一 / 落盘 / 重算），emaAdd / emaRemove
+       * 对应面板上的「+ 添加均线」与行尾删除。 */
+      emaConfig: function () { return emaRead(); },
+      setEmaConfig: function (list) {
+        emaList = emaNormList({ list: list });
+        /* 传进来的配置里有开着的那就显示出来（总闸也一并打开），否则保持关闭口径 */
+        emaAllOn = emaList.some(function (x) { return !!x.on; });
+        rebuildEmaRows(); syncEmaUI(); emaPushToChart(); emaPersist(); requestRender();
+        return emaRead();
+      },
+      reloadEma: function () { emaLoad(); return emaRead(); },
+      emaAdd: function () { return emaAdd(); },
+      emaRemove: function (i) { return emaRemove(i); },
+      emaReset: function () { return emaResetAll(); },
+      /* 指标总开关（G125，2026-11-19）：面板顶部「隐藏 / 显示指标」那一键。
+       * 只读状态 + 切换入口，与按钮走同一个 indHideApply，自动化不必模拟点击。
+       * 注意它**不改** emaConfig 里的 on —— 门帘而已，刷新即恢复显示。 */
+      get indicatorsHidden() { return indHidden; },
+      setIndicatorsHidden: function (v) { return indHideApply(v); },
+      /* 均线交叉点亮点（G131，2026-11-21）：只读状态 + 切换入口，与面板勾选框同一个
+       * emaCrossApply，自动化不必模拟点击。注意它与「隐藏指标」互相独立：门帘盖住时
+       * 亮点跟着消失，但开关本身的取值不变。 */
+      get emaCrossMark() { return emaCross; },
+      setEmaCrossMark: function (v) { return emaCrossApply(v); },
+      /* MACD 配置（G157，2026-11-25）：只读句柄 + 重读存档 + 单键改色。
+       * 六色是 macdConf.col 的一份拷贝（改它不会影响内部状态，要改走 setMacdColor）；
+       * setMacdColor 与面板色槽走的是同一条 macdPatch 通道，落盘 / 重绘 / 回填一次不少。 */
+      get macdConfig() {
+        return {
+          on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
+          osc: macdConf.osc,
+          col: macdColNorm(macdConf.col)
+        };
+      },
+      reloadMacd: function () { return macdLoad(); },
+      setMacdColor: function (key, hex) {
+        var p = {}; p[key] = hex;
+        return macdPatch({ col: p });
+      },
+      /* ZigZag 配置（G183，2026-12-01；G186 换官方库逻辑）：只读句柄 + 重读存档 + 单键改色 + 单键改值。
+       * 与面板走同一条 zzPatch 通道（即时生效 / 落盘 / 回填一次不少），不另开第二套逻辑。 */
+      get zigzagConfig() {
+        return {
+          on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+          project: zzConf.project, show: zzConf.show,
+          col: zzColNorm(zzConf.col)
+        };
+      },
+      reloadZigzag: function () { return zzLoad(); },
+      setZigzag: function (p) { return zzPatch(p || {}); },
+      setZigzagColor: function (key, hex) {
+        var p = {}; p[key] = hex;
+        return zzPatch({ col: p });
+      },
+      /* 指标面板的折叠与均线总开关（G162，2026-11-27）：自动化不必去猜 DOM 的
+       * aria-expanded —— 这里读的就是面板真正的状态（与 DOM 由同一处写入同步翻）。
+       * 读写都走面板用的那两个函数，所以程序化操作与手点完全同一条路径。 */
+      get indFoldState() { return { macd: indFold.macd, ema: indFold.ema, zig: indFold.zig }; },
+      setIndFold: function (key, open) { return indFoldApply(key, open); },
+      get emaAllVisible() { return emaAllOn; },
+      setEmaAllVisible: function (v) { return emaAllApply(v); },
+      /* 均线快捷开关（G171 / G171b，2026-11-29）：左上角那颗 EMA 芯片。
+       * emaQuick 读出芯片**当前呈现的状态**（文案 / 亮暗 / 图上有几条），
+       * 自动化据此核对「控件是否清晰标识当前状态」；动作只有 quickToggle 一个，
+       * 走的与手点芯片是同一条路径，不另开一套逻辑。 */
+      get emaQuick() {
+        var total = emaList.length, shown = emaQuickShown();
+        var box = $('emaQuick');
+        return {
+          text: EMA_QUICK_TEXT, shown: shown, total: total,
+          on: shown > 0,
+          cls: (box && box.className) ? String(box.className) : '',
+          icColor: ($('emaQuickIc') && $('emaQuickIc').style) ? String($('emaQuickIc').style.background || '') : ''
+        };
+      },
+      emaQuickToggle: function () { return emaQuickToggle(); },
+      emaQuickSync: function () { return emaQuickSync(); },
+      /* ZigZag 快捷开关（G184，2026-12-01）：左上角那颗 ZIG 芯片。
+       * 与 EMA 那颗同一套外壳与 API —— 文案恒为「ZIG」（不带全称、不带说明），
+       * 只有一个动作：显示 / 隐藏整组 ZigZag。 */
+      get zigQuick() {
+        var box = $('zigQuick');
+        return {
+          text: ZIG_QUICK_TEXT,
+          on: !!zzConf.on,
+          cls: (box && box.className) ? String(box.className) : '',
+          icColor: ($('zigQuickIc') && $('zigQuickIc').style) ? String($('zigQuickIc').style.background || '') : ''
+        };
+      },
+      zigQuickToggle: function () { return zigQuickToggle(); },
+      zigQuickSync: function () { return zigQuickSync(); },
       get theme() { return themeRead(); },
       themeDefaults: THEME_DEFAULTS,
       resetTheme: function () {
@@ -378,30 +621,49 @@
        * 免得「全屏事件还没派发完就点色块」那种时序漏网 */
       syncFullscreenOverlays: function () { return syncOverlaysForFullscreen(); },
       isFullscreen: function () { return isFullscreen(); },
+      /* G188：全屏切换本身也露出来。自动化里 CDP 合成点击触发 requestFullscreen 时好时坏
+       * （同一份脚本两次跑可能一次进得去一次 not granted），拿裸 API 测又会绕过
+       * toggleFullscreen 里那套「主动 afterLayoutChange」的兜底 —— 露这个入口，
+       * 自动化就能走**产品完整路径**（含 .then / 定时兜底 / 换挂 / 按钮状态）。 */
+      toggleFullscreen: function () { return toggleFullscreen(); },
+      exitFullscreen: function () { return exitFullscreen(); },
       randomStartIndex: function () { return randomStartIndex(); },
+      /* 2026-11-16：候选区间（{lo, hi}）单独露出来 —— 自动化要能确定性地核对
+       * 「下限 = max(60, 第二个交易日开盘)」「右端 = n-2」，靠抽样统计只能碰运气。 */
+      randomStartRange: function () { return randomStartRange(); },
       sessionOpens: function () { return sessionOpenIndices(); },
-      /* 随机起点的标的勾选（2026-10-20）：randomPick 给出当前生效的候选 id 列表，
-       * setRandomPick / resetRandomPick 与面板勾选同一套逻辑（都落盘），
-       * randChoose 只做「按当前勾选随机挑一个标的」这一步，不碰界面。 */
-      get randomPick() { return randPickedIds(); },
-      randomPickDefaults: function () { return randPickDefaults(); },
-      setRandomPick: function (ids) { return randPickSet(ids); },
-      resetRandomPick: function () { return randPickReset(); },
-      reloadRandomPick: function () { return randPickLoad(); },
-      randChoose: function () { return randPickChoose(); },
-      /* 复盘（2026-11-04 精简版）：开仓 / 平仓面板已整体移除，复盘改为历史卡片 ✎ 上的
-       * 就地输入框（写 rec.review，自动保存）。这里保留同名出口，供自动化测试读写同一条记录。 */
-      reviewOf: function (uid) {
-        var r = rvRec(uid);
-        return r ? { review: r.review || '', reviewedAt: r.reviewedAt || 0 } : null;
+      /* 止盈线（G192，2026-12-02）：双击删一条。自动化需要能直接读档位 / 直接触发删除，
+       * 而真实双击还要先算 y 坐标 —— 两个入口都摊开：界面上走 canvas 的 dblclick，
+       * 这里走同一个 removeTpLine（判定逻辑只有一份，桩与真机不会跑偏）。 */
+      get tpLines() {
+        return {
+          of: function (gid) {
+            var a = (engine.tpTiers && engine.tpTiers[gid]) || [];
+            return a.map(function (t) {
+              return { price: t.price, qty: t.qty, def: t.def, ord: t.ord, fired: !!t.fired };
+            });
+          },
+          remove: function (gid, idx) { return removeTpLine(gid, idx); }
+        };
       },
+      /* 随机起点的可用态（G192）：与按钮 disabled 同一判据，供自动化直接核对 */
+      get randomStartGate() {
+        return {
+          reason: function () { return randomStartBlockReason(); },
+          blocked: function () { return !!randomStartBlockReason(); }
+        };
+      },
+      /* 随机起点的「标的勾选」一整套（randomPick / setRandomPick / randChoose …）已于
+       * 2026-11-13 随功能移除：随机恒用顶栏当前标的，不再有候选清单可配。 */
+      /* 2026-11-04 精简版：开仓条件面板 / 平仓复盘面板整体剥离，对应 API 一并移除。
+       * 复盘只剩「历史 / 收藏夹卡片上就地输入框」这一处入口（rec.review）。 */
     };
 
     /* 删除策略公示（控制台可见）：历史记录可自由删除 —— 用户本人于 2026-09-17 显式撤销了
      * 2026-09-14 设定的禁删规则。删除会立即写入 localStorage，无云端备份、不可找回。 */
     try { console.log('[历史记录删除策略] ' + HIST_DELETE_POLICY.note); } catch (e) { }
 
-    loadSample();                     // 直接载入「默认数据」（首次为 BTC），**不弹任何窗口**
+    loadSample();                     // 直接载入「默认数据」（首次为 XAU），**不弹任何窗口**
     syncDefaultBtn();                 // 同步顶栏「设为默认」按钮的状态
     requestAnimationFrame(frame);
   }
@@ -568,6 +830,16 @@
       state.data[k] = state.capPristine;
       state.capIdx = -1; state.capPristine = null;
     }
+    syncChartBaseLimit();
+  }
+  /* 均线的「已播放边界」（2026-11-13）：跨级别均线取值时必须按已播放的基K根数钳制，
+   * 否则那根「未走完」的显示K线会取到未来目标K线的 EMA —— 等于偷看行情。
+   * 「全部」范围模式本来就把未来 K 线摊开了，这里同步放开，均线才不会在后半段断掉。 */
+  function syncChartBaseLimit() {
+    if (!chart) return;
+    /* 只有 'all'（右侧也放开）才解除均线边界；'prevAll' 右侧仍封顶在回放点，
+     * 均线必须继续按已播放基K数钳制，否则前沿那根会取到未来的 EMA。 */
+    chart.baseLimit = (state.dayScope === 'all') ? Infinity : state.basePos;
   }
   /* 由 basePos 推导 idx / startIdx（起点镜像）并应用前沿封顶 */
   function applyCapAtCurrent() {
@@ -610,7 +882,7 @@
     /* 跳空分日（2026-09-19）：以**跳空（gap）发生的时刻**划定每个交易日的边界，取代本地 00:00。
      * 扫描是数据驱动的（不同标的的日界时刻不同，且随夏令时漂移），结果写回每根 K 线的 d / ds，
      * 后续所有「按日」环节（日线聚合、日期分割线、日期标注、可查看范围下限、起始日期跳转）
-     * 都读这一份标记。7×24 无跳空的数据（BTC）自动退回自然日。 */
+     * 都读这一份标记。没有日界跳空的连续数据会自动退回自然日（2026-11-21 起三套内置数据都带日界）。 */
     state.sessions = DataUtil.markSessions(rows);
     pending = null; drawArm = null;
     buildPeriodOptions();
@@ -619,6 +891,7 @@
     state.basePos = state.startBase;
     applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
     chart.setData(state.data);
+    emaRefresh();                          // 换了数据：每条均线按自己的级别重算（2026-11-13）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.limitAnchor = state.startIdx;   // 可查看下限锚定回放起点（见 syncChart 注释）
     chart.resetPriceZoom();
@@ -674,6 +947,7 @@
     applyCapAtCurrent();
     remapDrawings(oldFull, prevMul);
     chart.setData(state.data);
+    emaRefresh();                          // 切了周期：「跟随当前周期」的那几条要按新周期重算
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.cw = prevCw;                     // 保住用户的横向缩放（setData 会重置为 9）
     chart.resetPriceZoom();
@@ -770,6 +1044,21 @@
   }
   function priceIsLevel(reason) {
     return !!(reason && /止损|止盈|限价|Stop/.test(String(reason)));
+  }
+  /* 【G154 · 2026-11-25】**开仓**这一头的定位规则，不再借用平仓 reason。
+   * 旧实现把 rec.reason（= 平仓原因，如「止损」）直接喂给开仓的 pickBarInRange：
+   *   soft=true ⇒ 开仓走「首次触及（取第一根区间包含成交价的K）」。于是
+   *   **一笔市价开仓、止损出局的交易，开仓点会被系统性拽向桶首** —— 用户报的
+   *   「9:45 入场，定位到 9:43」正是这一类：偏早、只差几根，且只在跨周期看图时才显形。
+   * 正确判据是**开仓方式**（记录里的 orderKind，见 archiveTrade）：
+   *   · market（B/S 键市价单）：成交价 = 当时那根显示 K 的**收盘价**
+   *     ⇒ 落桶尾那一根（收盘价精确匹配），与引擎的成交语义一致；
+   *   · 其它（突破单 / 限价单）：成交价是一个**档位价** ⇒ 首次触及即成交。
+   * 老记录没有 orderKind（G77 之前的）按市价处理：绝大多数开仓都是市价，且这样至少
+   *   不会因为「止损」两个字把开仓点往前拽。 */
+  function entryIsLevel(rec) {
+    var k = rec && rec.orderKind ? String(rec.orderKind) : 'market';
+    return k !== 'market';
   }
   function pickBarInRange(i0, i1, price, soft, fallback) {
     if (price == null || !isFinite(price)) return fallback;
@@ -877,15 +1166,33 @@
     replayTrade.exitIdx = convRT(replayTrade.exitIdx, replayTrade.exit);
     if (replayTrade.entryIdx != null && replayTrade.exitIdx != null && replayTrade.exitIdx < replayTrade.entryIdx)
       replayTrade.exitIdx = replayTrade.entryIdx;
+    /* G189：记录已不在历史里时，分批离场的分段索引也要按同一套近似换算走一遍，
+     * 否则切周期后多条连线会全部塌到旧周期的位置上（表现就是「线乱飞」）。 */
+    if (replayTrade.segs && replayTrade.segs.length) {
+      for (var rs = 0; rs < replayTrade.segs.length; rs++) {
+        replayTrade.segs[rs].idx = convRT(replayTrade.segs[rs].idx, replayTrade.segs[rs].price);
+        if (replayTrade.entryIdx != null && replayTrade.segs[rs].idx != null &&
+            replayTrade.segs[rs].idx < replayTrade.entryIdx)
+          replayTrade.segs[rs].idx = replayTrade.entryIdx;
+      }
+    }
   }
 
-  /* 周期下拉：初始周期 + 15分 / 1时 / 4时 / 1天 / 1周
-   * （按基础周期换算，聚合后不足 30 根不显示；2026-10-20 按用户要求加回 15 分与 4 时两档） */
+  /* 周期下拉：初始周期 + 5分 / 15分 / 1时 / 4时 / 1天 / 1周
+   * （按基础周期换算，聚合后不足 30 根不显示；2026-11-15 随 1 分数据补上 5 分这一档）
+   * ★ 沿革（改这张表前先读，别凭印象「顺手」增删）：
+   *   · 30 分：2026-11-28 加过又当天下线（用户「不用30分钟周期了」）—— **仍是下线状态**；
+   *   · 4 时（14400000）：2026-10-20 加回 → 2026-11-30 删掉 → **2026-12-02 按用户要求
+   *     「把4h级别加回来」恢复**（这次用户明说了 4 时，别再加一句「用户没提」）；
+   *   · 15 分（900000）：2026-11-30 删掉，**当晚按用户要求「加回十五分钟周期」恢复**。
+   *   档位表里增删一行即可，其余逻辑全是通用的：DataUtil.specOf / periodText / bucketStart
+   *   与 periodMulOfText（按「数值+单位」反解）都不依赖这张表，老记录里 period='15分'/'4时'
+   *   照旧能换算、复盘不飘。 */
   /* 档位清单：周期下拉共用的唯一规则来源（2026-11-02 抽成可传参版本）。
    * 各处各写一遍的话，日后加档位必有一处漏改 —— 这正是「跨周期路径偏移」那类 bug 的温床。 */
   function periodOptionList() {
     var base = state.baseKInterval;
-    var targets = [900000, 3600000, 14400000, 86400000, 604800000];
+    var targets = [300000, 900000, 3600000, 14400000, 86400000, 604800000];   // 2026-12-02：4 时(14400000) 已加回；30 分(1800000) 仍下线
     var opts = [{ mul: 1, label: '初始 · ' + DataUtil.periodText(base) }];
     for (var i = 0; i < targets.length; i++) {
       var m = targets[i] / base;
@@ -917,14 +1224,18 @@
 
   /* 顶栏数据信息行（2026-09-20 简化）
    * ---------------------------------------------------------
-   * 需求：只保留标的简称 —— **BTC / XAU / NQ100**，不再写「BTCUSDT」这种内部 id，
+   * 需求：只保留标的简称 —— **XAU** / **NQ**，不再写「XAU5M」这种内部 id，
    * 也不再显示「跳空日界 06:00/07:00」「自然日」这类日界信息（日界规则照旧生效，
    * 只是不在顶栏罗列：它属于实现细节，日常看盘用不到）。
    * 根数与周期没有丢：挪到悬停提示里，鼠标停在标的上即可看到。 */
   function updateDataInfo() {
     var per = DataUtil.periodText(chart.interval);
-    var sym = dsShort(state.symbol) || state.symbol || '';
-    var detail = state.symbol + ' · ' + state.data.length + '根 · ' + per;
+    /* 简称跟着**当前数据集**走，不跟着 symbol —— G133 起 XAU / NQ 各是一族，
+     * 两者恰好相等；但这条规则要留着：将来若再挂同族的第二套数据（如某品种的 5 分历史），
+     * 按 symbol 取简称会让顶栏一直显示主 id、分不清当前看的是哪一套。 */
+    var curId = state.datasetId || state.symbol || '';
+    var sym = dsShort(curId) || curId;
+    var detail = (DS_LABELS[curId] || curId) + ' · ' + state.data.length + '根 · ' + per;
     if (state.periodMul > 1) detail += '（' + state.periodMul + '合1，原始 ' + state.rawData.length + '根）';
     var el = $('dataInfo');
     el.textContent = sym;
@@ -937,6 +1248,11 @@
       var t1 = (n && raw[n - 1].ds != null) ? raw[n - 1].ds : state.data[state.data.length - 1].t;
       calSetRange(t0, t1);
     }
+    /* G193：换数据集 / 换周期之后，日期框里那个值可能已经落在新范围之外（数据换短了），
+     * 或者落在一个新数据集里没有交易的日子上 —— 按同一判据复核一次，失效就清空，
+     * 免得旧年份一直挂在日历上。必须在 calSetRange 之后（min/max 要用新范围）。 */
+    if (state.calDate && state.rawData && state.rawData.length &&
+      calDayStatus(state.calDate) !== 'ok') state.calDate = null;
     syncCalUI();
   }
 
@@ -958,22 +1274,92 @@
    * 2026-09-21：**加入 NQ100（纳指100）**。
    * 2026-10-20：**短暂加入过 EURUSD（欧元美元）**，2026-11-04 按用户要求彻底移除
    *   （数据文件、注册表条目、随机标的行、点数口径、历史记录一并清掉，理由：不做了）。
-   * 现有 3 套内置数据 = BTC / XAU / NQ100，一律按「跳空分日」划分交易日
-   *   （见 DataUtil.markSessions / detectSessions）。
-   * BTC 是连续交易、无日界跳空 → detectSessions 找不到合格日界，自动退回自然日 00:00。
+   * 2026-11-12（G110）：**NQ100 也下线了** —— 用户原话「只保留黄金和btc内容」。
+   *   与 EURUSD 同一套流程（数据文件 / 注册表条目 / 随机标的行 / 打包条目 / 浏览器档案），
+   *   id 追加进 DS_DROPPED 由 purgeDroppedDatasets() 清。
+   * 2026-11-21（G133）：**品种重新洗牌为 XAU + NQ** —— 用户原话「彻底清除原有所有品种的
+   *   K 线数据及相关引用……仅使用 source 文件夹中的 K 线数据，将品种更新为 XAU 和 NQ」。
+   *   同一天先下的 BTC 一并清算：data/ 下只剩 xau.js / nq.js 两份 1 分产物（各约 102 万根，
+   *   源目录 D:/Source/K线数据/），BTCUSDT / BTCUSDT5M / XAU5M 全部进 DS_DROPPED；
+   *   DS_SYMBOL / DS_ALT / DS_SPAN 三张表清空 —— XAU 与 NQ 是**两个不同品种**，
+   *   不再是同一家族的 1 分 ↔ 5 分姊妹集，各自独立存档、互不代偿。
+   * 现有内置数据 = **XAU（黄金）+ NQ（纳指）**，两份都是 1 分、都是 2024-01 → 2026-11、
+   *   都是北京时间口径；交易日按「跳空分日」划分，两份的日界洞各自对齐
+   *   （XAU 北京时间 05:58 收、NQ 05:59 收，各自 07:00 开）。
+   * 2026-11-27（G165）：**短暂加入过 ES（标普500）**，2026-11-28（G168）**加入过 XAG（白银）**；
+   *   2026-11-29 两者随 SMT 分屏功能整体下线 —— 用户原话「请从当前项目中彻底删除与 SMT 策略、
+   *   XAG、ES 以及分屏功能相关的内容」。处理方式与 EURUSD / NQ100 同一套：
+   *   数据文件（data/es.js / data/xag.js）删除、注册表条目抹掉、id 追加进 DS_DROPPED
+   *   由 purgeDroppedDatasets() 清掉浏览器里按标的分的档，默认项若指向它们会自动回落 XAU。
    *
    * 「默认数据」的入口 = 顶栏左上角「标的」控件（2026-09-19 由启动弹窗改过来）：
    *   · 「标的」下拉框   → 本次会话切到哪个标的，**不改变默认**；
    *   · 「设为默认」按钮 → 把当前标的写成默认（存 localStorage 的 DS_KEY）；
-   *   · 启动时**不再弹窗询问**，直接载入 DS_KEY 里的默认数据；从未设置过 → BTCUSDT。
+   *   · 启动时**不再弹窗询问**，直接载入 DS_KEY 里的默认数据；从未设置过 → 列表第一个（XAU）。
    * ========================================================= */
   var DS_KEY = 'kline_default_dataset_v1';
-  var DS_ORDER = ['BTCUSDT', 'XAU', 'NQ100'];
+  /* 顺序即下拉顺序：XAU 在前（日常主力），NQ 居中，默认项仍是 list[0]，不惊动任何人的既有习惯。
+   * 【G133 · 2026-11-21】XAU5M（2020-2026 那份 5 分历史）随本次清洗下线 —— 用户只要求
+   *   使用 source 文件夹里的两份 1 分数据；旧 5 分产物无源可重建，已备份后删除。
+   * 【2026-11-29】ES / XAG 随 SMT 分屏一起下线，列表回到两份。 */
+  var DS_ORDER = ['XAU', 'NQ'];
   var DS_INFO = {
-    BTCUSDT: { short: 'BTC', desc: '比特币 · 7×24 连续交易，无日界跳空' },
-    XAU: { short: 'XAU', desc: '黄金 · 每日跳空收在北京时间 06:00 / 06:05（冬令时 07:00）' },
-    NQ100: { short: 'NQ100', desc: '纳指100 · 每日跳空收在北京时间 06:00 / 06:05（冬令时 07:00）' }
+    XAU: { short: 'XAU', desc: '黄金 · 每个交易日北京时间 05:58 收、07:00 开（日界跳空）' },
+    NQ: { short: 'NQ', desc: '纳指 · 每个交易日北京时间 05:59 收、07:00 开（日界跳空）' }
   };
+  /* 家族表留空：XAU / NQ 是**两个不同品种**，各自按自己的 id 存档
+   * （kline_replay_history_v1 / favs / 备注 / lastdate 天然分档，互不串味）。
+   * 保留这两个空对象而不是删掉变量 —— loadData 那一行仍是 DS_SYMBOL[id] || id，
+   * 妹妹集重试那段的 alt 判定读 DS_ALT[datasetId]，空表时自然走「不切换」分支。 */
+  var DS_SYMBOL = {};
+  /* 姊妹数据集：某笔记录在当前数据里找不到时，先切到姊妹那套再重试一次（见 jumpToTradeByUid）。
+   * 两份标的各自完整覆盖 2024-2026，没有「这笔在另一套里」这种情形 → 留空。 */
+  var DS_ALT = {};
+  /* 历史数据覆盖的时间范围（毫秒，含首含尾）。只在「要不要为了看一笔记录切过去」时用，
+   * 没有姊妹集就没有它。两份文件的真实首尾由测试断言比对，数据重新生成时对不上会立刻红。 */
+  var DS_SPAN = {};
+  /* 内置数据集的脚本文件（2026-11-21）：单份约 47~54MB / 102 万根。
+   * 把两份同时塞进页面，数组 + 对象要占几百 MB（实测 302 万根对象字面量 = 1076MB 堆 / 15.7 秒），
+   * 所以页面只预载默认标的这一份，其余在切过去时按需注入 <script>。
+   * 标的切走时把它的原始数组置空（见 loadDatasetById），内存只留当前标的那一份。 */
+  var DS_FILES = {
+    XAU: 'data/xau.js',
+    NQ: 'data/nq.js'
+  };
+  /* 按需加载时下拉框要能先显示条目/悬停标题，所以标签在这里留一份（必须与 data/*.js 里的 label 一致，
+   * G25 段有断言比对） */
+  var DS_LABELS = {
+    XAU: 'XAU · 黄金 1分 2024-2026',
+    NQ: 'NQ · 纳指 1分 2024-2026'
+  };
+  function lazyDataOn() { return !!window.__KLINE_LAZY_DATA__; }
+  /* 已注入脚本的等待队列：连点两次「切到 NQ」只注入一次 */
+  var dsWait = [], dsLoadingId = null;
+  function ensureDatasetScript(id, cb) {
+    var ds = loadDatasets();
+    if (ds[id] && ds[id].rows && ds[id].rows.length > 1) { if (cb) cb(true); return true; }
+    var file = DS_FILES[id];
+    if (!file) { if (cb) cb(false); return false; }
+    if (cb) dsWait.push(cb);
+    if (dsLoadingId === id) return false;
+    dsLoadingId = id;
+    var doc = window.document;
+    var sc = doc.createElement('script');
+    sc.src = file;
+    sc.onload = function () {
+      dsLoadingId = null;
+      var q = dsWait; dsWait = [];
+      for (var i = 0; i < q.length; i++) q[i](true);
+    };
+    sc.onerror = function () {
+      dsLoadingId = null;
+      toast('数据文件加载失败：' + file, 'err');
+      var q = dsWait; dsWait = [];
+      for (var i = 0; i < q.length; i++) q[i](false);
+    };
+    (doc.head || doc.body || doc.documentElement).appendChild(sc);
+    return false;
+  }
   function dsShort(id) { return (DS_INFO[id] && DS_INFO[id].short) || id; }
   function rememberedDataset() {
     try { return localStorage.getItem(DS_KEY); } catch (e) { return null; }
@@ -982,20 +1368,24 @@
     try { localStorage.setItem(DS_KEY, id); } catch (e) { }
   }
 
-  /* ---- 已下线标的的一次性清理（2026-11-04：EURUSD）----
+  /* ---- 已下线标的的一次性清理（2026-11-04：EURUSD；2026-11-12：NQ100）----
    * 移除一个内置标的，不只是把 data/*.js 删掉、注册表抹一行 —— 浏览器里还留着一批
    * 「按标的分档」的本地档案，键名/键值都带标的 id：
    *   · kline_replay_history_v1  { "EURUSD": [成交记录…] }
    *   · kline_replay_favs_v1     { "EURUSD": [收藏夹…] }
    *   · 各自动夹旁路 key         { "EURUSD": {off, excl} }
    *   · kline_replay_lastdate_v1 { "EURUSD": "YYYY-MM-DD" }
-   *   · kline_random_pick_v1     { ids: ["BTCUSDT", …, "EURUSD"] }
+   *   · kline_random_pick_v1     { ids: […] }（该键已随 2026-11-13 的改动废弃，见 init）
    *   · kline_default_dataset_v1 "EURUSD"（纯字符串）
    * 不清理的后果：记录白占存储、界面又永远切不回去看它（当年 SP500/ETH 就是这么
    * 留下一堆僵尸档的）。所以这里做一次性清扫：**用户明确要求连历史记录一起清掉**。
    * 幂等：处理过的标的写进 DS_PURGE_KEY，之后再启动直接跳过（不每次遍历 localStorage）。
-   * 只在启动早期调用，早于 histLoad / favLoad，所以内存镜像里也不会再出现它们。 */
-  var DS_DROPPED = ['EURUSD'];
+   * 只在启动早期调用，早于 histLoad / favLoad，所以内存镜像里也不会再出现它们。
+   * 【G133 · 2026-11-21】XAU5M 也进了这张表：它当年靠 DS_SYMBOL 与 XAU 共用一份档案，
+   *   所以很少留下独立键；但默认项 / 个别自动夹旁路可能存着 "XAU5M"，一并清掉更干净。
+   * 【2026-11-29】ES 与 XAG 随 SMT 分屏下线，同样进表 —— 两者都曾是独立品种、各有自己的
+   *   历史记录 / 收藏夹 / 备注 / 默认项，档案必须一起清，否则会留下永远切不回去的僵尸档。 */
+  var DS_DROPPED = ['EURUSD', 'NQ100', 'BTCUSDT', 'BTCUSDT5M', 'XAU5M', 'ES', 'XAG'];
   var DS_PURGE_KEY = 'kline_ds_purge_v1';
   function purgeDroppedDatasets() {
     var done = [];
@@ -1037,12 +1427,6 @@
           }
         }
       }
-      /* ② 数组型值：随机起点的勾选清单 */
-      if (Array.isArray(obj.ids)) {
-        var keep = [];
-        for (i = 0; i < obj.ids.length; i++) if (todo.indexOf(obj.ids[i]) < 0) keep.push(obj.ids[i]);
-        if (keep.length !== obj.ids.length) { obj.ids = keep; changed = true; removed++; }
-      }
       if (changed) { try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { } }
     }
     try { localStorage.setItem(DS_PURGE_KEY, done.concat(todo).join(',')); } catch (e) { }
@@ -1051,20 +1435,23 @@
 
   function loadDatasets() {
     var ds = window.__KLINE_DATASETS__ || {};
-    if (!ds.BTCUSDT && window.__KLINE_DEFAULT__) {
-      ds.BTCUSDT = { label: 'BTCUSDT · 5分', rows: window.__KLINE_DEFAULT__ };
+    /* 老页面 / 测试桩可能只塞了一份 window.__KLINE_DEFAULT__（示例行情）而没有按 id 注册，
+     * 那就挂到黄金这个 id 上 —— 它是 DS_ORDER 里的第一个（G133 起 XAU + NQ）。 */
+    if (!ds.XAU && window.__KLINE_DEFAULT__) {
+      ds.XAU = { label: 'XAU · 示例 1分', rows: window.__KLINE_DEFAULT__ };
     }
     return ds;
   }
-  /* 下拉 / 选择器的条目顺序：先 BTC / XAU / NQ100，其余按注册顺序追加 */
+  /* 下拉 / 选择器的条目顺序：先 XAU / NQ，其余按注册顺序追加 */
   function datasetIds() {
     var ds = loadDatasets();
-    var ids = DS_ORDER.filter(function (id) { return !!ds[id]; });
+    var lazy = lazyDataOn();
+    var ids = DS_ORDER.filter(function (id) { return !!ds[id] || (lazy && !!DS_FILES[id]); });
     Object.keys(ds).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
     return ids;
   }
-  /* 填充顶栏数据集下拉（默认选中「上次使用的」，首次为 BTCUSDT）
-   * 2026-09-20 简化：条目只写简称 BTC / XAU / NQ100（原来写 "BTCUSDT · 5分" 这类长标签），
+  /* 填充顶栏数据集下拉（默认选中「上次使用的」，首次为 XAU）
+   * 2026-09-20 简化：条目只写简称（原来写 "BTCUSDT · 5分" 这类长标签），
    * 完整名称与说明放进 title 悬停提示，下拉框本身保持最短。 */
   function buildDatasetOptions() {
     var ds = loadDatasets();
@@ -1076,7 +1463,7 @@
       var o = document.createElement('option');
       o.value = ids[i];
       o.textContent = dsShort(ids[i]);
-      o.title = ds[ids[i]].label || ids[i];
+      o.title = (ds[ids[i]] && ds[ids[i]].label) || DS_LABELS[ids[i]] || ids[i];
       sel.appendChild(o);
     }
     var want = rememberedDataset();
@@ -1085,26 +1472,53 @@
   function loadDatasetById(id, opts) {
     var ds = loadDatasets();
     var d = ds[id];
-    if (!d || !d.rows || d.rows.length < 2) { toast('该数据集不可用', 'err'); return false; }
-    loadData(d.rows, id);   // 用稳定的数据集 id 作 symbol（label 改了也不会丢历史记录）
+    /* 按需加载：脚本还没注入（或切走时被卸掉了原始数组）→ 注入 data/*.js，加载完再走一遍本函数。
+     * 返回 'loading'（既不是 true 也不是 false）：调用方按「已接手、别再做兜底」处理。 */
+    if (!d || !d.rows || d.rows.length < 2) {
+      if (lazyDataOn() && DS_FILES[id]) {
+        toast('正在加载 ' + dsShort(id) + ' 数据…', 'ok');
+        ensureDatasetScript(id, function (okLoad) {
+          if (okLoad) loadDatasetById(id, opts);
+          else loadSample(true);          // 文件确实没了 → 退回示例数据，别让页面空着
+        });
+        return 'loading';
+      }
+      toast('该数据集不可用', 'err');
+      return false;
+    }
+    var srcRows = d.rows;
+    /* symbol 取「家族主 id」—— G133 起 XAU / NQ 各是一族（DS_SYMBOL 为空），
+     * 这里恒等于 id；留着这层是给「同族第二套数据」留的口子：
+     * 那种情况下历史记录 / 收藏夹 / 备注 / 日期记忆要两边共用一份。 */
+    loadData(srcRows, DS_SYMBOL[id] || id);
+    /* 原始 [t,o,h,l,c,v] 数组已经变成 state.rawData 里的对象，这里立刻松手：
+     * 百万级根数的数组层单独就占上百 MB，和对象同时驻留纯属浪费。切回来时重新注入脚本即可
+     * （浏览器走磁盘缓存，只花解析时间）。只有大表才卸 —— 测试桩那几百行没必要玩这套。 */
+    if (Array.isArray(srcRows[0]) && srcRows.length >= 200000) d.rows = null;
     state.datasetId = id;   // 当前标的（只有它才能被「设为默认」）
     var sel = $('selDataset');
     if (sel) sel.value = id;
     syncDefaultBtn();
+    /* loadData() 内部那次 updateDataInfo() 跑在 datasetId 赋值**之前**，
+     * 顶栏简称会停在上一套数据集上（切 NQ 却还显示 XAU）。这里补一次。 */
+    updateDataInfo();
     /* 开启页面 / 切换品种：载入后自动进行一次随机跳转（随机起点） */
     if (!opts || opts.random !== false) randomStart();
+    /* 载入完成后的回调（切标的 / 按需加载后要继续做原来的定位）。
+     * 按需加载那条路径也会再走一遍本函数，回调随之带过去，不会丢。 */
+    if (opts && typeof opts.done === 'function') { try { opts.done(); } catch (e) { } }
     /* 2026-09-19：切换数据不再弹文字提示 —— 顶栏数据信息行已经写明
      * 「标的 · 周期 · 根数 · 跳空日界 …」，再弹一次属于重复打扰。 */
     return true;
   }
-  /* 启动默认数据集：读 localStorage 里的「默认数据」，从未设置过用 BTCUSDT。
+  /* 启动默认数据集：读 localStorage 里的「默认数据」，从未设置过用列表第一个（XAU）。
    * 全程不询问、不弹窗 —— 默认项由顶栏「标的」旁的「设为默认」按钮指定。 */
   function loadDefault() {
     var ds = loadDatasets();
     var ids = datasetIds();
     if (!ids.length) return false;
     var want = rememberedDataset();
-    var id = (want && ids.indexOf(want) >= 0) ? want : (ds.BTCUSDT ? 'BTCUSDT' : ids[0]);
+    var id = (want && ids.indexOf(want) >= 0) ? want : ids[0];
     /* 默认项指向已被移除的标的（SP500 / ETH 于 2026-09-20 移除）→ 顺手改写成本次真正载入的那个，
      * 免得按钮永远停在「设为默认」态、让人以为默认设置丢了。 */
     if (want && ids.indexOf(want) < 0) rememberDataset(id);
@@ -1116,7 +1530,7 @@
    *   · 「标的」下拉框        → 切当前标的（本次会话有效，**不影响默认**）；
    *   · 「设为默认」按钮（★） → 把当前标的写成默认，存 localStorage；
    *   · 启动时 loadSample → loadDefault 直接读默认项，不弹窗、不询问。
-   * 只有内置数据集（BTC / XAU / NQ100）可以设为默认；导入的 CSV、示例数据不行。 */
+   * 只有内置数据集（XAU / NQ）可以设为默认；导入的 CSV、示例数据不行。 */
   function setDefaultDataset(id) {
     var ids = datasetIds();
     var target = id || state.datasetId;
@@ -1226,6 +1640,10 @@
   function toggleDrawingsVisible() {
     var visible = drawings.toggleVisible();      // true = 切换后可见
     if (!visible) { pending = null; drawArm = null; }
+    /* 框选进行中被 Tab 打断（G104）：选择框是画在画线层里的，层一藏就看不见了 ——
+     * 若还让这次拖动继续，松手时会「看不见框却照样删一片」，跟隐藏态的整条原则相悖。
+     * 直接把拖拽终止，松手什么都不会发生。 */
+    if (drag && drag.mode === 'boxSel') { drag = null; state.snap = null; }
     requestRender();
     toast(visible ? '已显示全部画线' : '已隐藏全部画线（再按 Tab 可恢复）', visible ? 'ok' : '');
     return visible;
@@ -1299,10 +1717,23 @@
    * 做法：进全屏时把它们临时 appendChild 到 #chartWrap 里，退出时按「原父节点 + 原下标」
    *   插回。浮层全是 position:fixed，搬进来不参与 .chart-wrap 的 flex 布局，定位仍以
    *   视口为基准，坐标与尺寸都不用重算。（.chart-wrap 上没有 transform / filter，
-   *   不会把 fixed 变成相对祖先定位 —— 这一点别随手加，加了浮层就会跑位。） */
+   *   不会把 fixed 变成相对祖先定位 —— 这一点别随手加，加了浮层就会跑位。）
+   * ★ G147（2026-11-23 修「全屏时无法调整指标」）：换挂只解决「弹窗能不能被渲染」，
+   *   不解决「点不点得到」。#indModal 早就在下面的清单里，可打开它的**唯一入口**
+   *   #btnIndicator 挂在顶栏（#chartWrap 之外）—— 全屏后浏览器根本不渲染顶栏，
+   *   于是面板永远打不开，看着就像「全屏后指标调不了」。
+   *   修法：工具栏里加一个同功能的备用入口 #btnIndicatorFs（class="tool fs-only"，
+   *   只在全屏态显示，见 css 的 :fullscreen / .fs 两条规则），绑定与顶栏那颗共用 openPop。
+   *   ★ 别把「全屏入口」也塞进下面这份换挂清单 —— 它必须**常驻在 #chartWrap 里**，
+   *   搬来搬去反而会在某些时序下失踪。 */
   var FS_OVERLAY_IDS = [
-    'fibModal', 'indModal', 'themeModal', 'randModal',
+    'fibModal', 'indModal', 'themeModal',
     'favModal', 'favDelModal', 'favRmModal', 'histWipeModal',
+    /* G188（2026-12-01）：qtyModal 是 G187 新加的第 10 个 .modal-overlay，
+     * 当时漏在这份清单外 —— 全屏下右键止盈线 / Ctrl+C 面板明明 hidden=false，
+     * 却被浏览器整个丢弃（不在 fullscreen 子树里），表现就是「点了没反应」。
+     * ★ 以后再新增 .modal-overlay，必须同步加进这里，否则只在全屏下失灵、极难发现。 */
+    'qtyModal',
     'palPop', 'histMenu', 'toast'
   ];
   /* 记录「原父节点 + 原下一个兄弟」。★ 别用下标：搬走第一个之后，后面元素的「实时
@@ -1355,28 +1786,68 @@
     return !!(document.fullscreenElement || document.webkitFullscreenElement) ||
       $('chartWrap').classList.contains('fs');
   }
+  /* G103（2026-11-06）：**改回浏览器原生全屏**，G102 的「纯 CSS 全屏」作废。
+   *
+   * 经过：G102 为了消掉浏览器那条「按 Esc 退出全屏」气泡，把全屏降级成 .fs（CSS 铺满窗口），
+   * 结果地址栏 / 标签栏还在 —— 用户看到实际画面后明确要求「要无浏览器边框的全屏，
+   * 如果必须保留 Esc 提示那就保留」。那条气泡是浏览器自己画的 UI，网页既改不了文案也藏不掉，
+   * 所以只能选一头：要真全屏，就得接受气泡。结论 = 原生全屏 + 气泡留着。
+   *
+   * 现在的策略：
+   *   · 优先 requestFullscreen（真全屏、零浏览器边框）；
+   *   · **只在** API 不存在 / 同步抛错 / Promise reject（file:// 协议、iframe 权限策略等）时
+   *     才降级为 CSS 全屏 .fs —— 这条降级路径必须保留，删了会在这些环境里按 F 毫无反应；
+   *   · Esc：原生全屏下由浏览器先吃掉（页面收不到 keydown，第一下只退全屏）；
+   *     降级成 CSS 全屏时才由主 keydown 里那条 Escape 分支接管，两种状态手感一致。
+   *   · 浮层换挂 syncOverlaysForFullscreen 随之恢复生效：原生全屏时浮层必须挂进 #chartWrap，
+   *     否则调色板 / 弹窗在 fullscreen 元素外，浏览器直接不渲染。 */
+  function exitFullscreen() {
+    var el = $('chartWrap');
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
+    else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
+    if (el.classList.contains('fs')) { el.classList.remove('fs'); afterLayoutChange(); }
+    /* ★ G188：退出同样不能只靠 fullscreenchange —— 事件不派发时浮层会留在 #chartWrap
+     * 里插不回去（视觉上看不出来，但节点位置已经脏了）。afterLayoutChange 幂等，
+     * 退出路径上多跑两次没有副作用。 */
+    setTimeout(afterLayoutChange, 60);
+    setTimeout(afterLayoutChange, 260);
+  }
   function toggleFullscreen() {
     var el = $('chartWrap');
-    if (isFullscreen()) {
-      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
-      else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
-      else { el.classList.remove('fs'); afterLayoutChange(); }
-      return;
-    }
+    if (isFullscreen()) { exitFullscreen(); return; }
     var req = el.requestFullscreen || el.webkitRequestFullscreen;
     if (req) {
       try {
         var r = req.call(el);
-        // 某些浏览器/文件协议下 Promise 会 reject，降级为 CSS 全屏
-        if (r && typeof r.catch === 'function') {
+        /* 某些浏览器 / 文件协议下 Promise 会 reject → 降级为 CSS 全屏，别让 F 键失灵 */
+        if (r && typeof r.then === 'function') {
+          r.then(function () {
+            /* ★★ G188（2026-12-01 修「全屏模式下无法正常使用」）：**不能只等
+             * fullscreenchange**。实测（有头 Chrome + CDP 真实点击）该事件会一次都不派发，
+             * 而 resize / 浮层换挂 / 按钮状态全挂在它上面 —— 结果就是进全屏后
+             *   · 画布停在旧尺寸，图表挤在左上角、右边一大片空白；
+             *   · 所有弹窗（含右键止盈线的数量面板）在 fullscreen 子树外，浏览器直接不渲染。
+             * Promise resolve 即说明已进全屏，这里主动跑一遍布局；事件来了也只是再跑一次
+             * （afterLayoutChange 幂等，重复调用逐字节等价）。 */
+            afterLayoutChange();
+          }).catch(function () { el.classList.add('fs'); afterLayoutChange(); });
+        } else if (r && typeof r.catch === 'function') {
+          /* 兼容只带 catch 的返回值（老实现 / 某些 polyfill）：G103 当初就是按这条测的，
+           * 别因为换成 then 判断就把这条降级路径弄丢。 */
           r.catch(function () { el.classList.add('fs'); afterLayoutChange(); });
+          setTimeout(afterLayoutChange, 60);
+        } else {
+          setTimeout(afterLayoutChange, 60);
         }
       } catch (e) { el.classList.add('fs'); afterLayoutChange(); }
     } else {
       el.classList.add('fs');
       afterLayoutChange();
     }
-    setTimeout(updateFsButton, 50);
+    /* 再兜两道：Promise 与事件都可能迟到（前者 resolve 后再等一帧布局才稳定）。
+     * 500ms 那道是给「全屏动画还没结束就量尺寸」的浏览器留的余量。 */
+    setTimeout(afterLayoutChange, 120);
+    setTimeout(afterLayoutChange, 500);
   }
   function afterLayoutChange() {
     /* ★ 先换挂浮层再量尺寸：全屏时浮层必须已经在 fullscreen 元素里，
@@ -1390,12 +1861,19 @@
     var on = isFullscreen();
     $('btnFullscreen').textContent = on ? '退出全屏' : '全屏';
     $('btnFullscreen').classList.toggle('active', on);
+    /* G147：全屏专用入口（#btnIndicatorFs 等 .fs-only）的显示开关。
+     * ★ 为什么不只靠 CSS 的 :fullscreen —— isFullscreen() 还认 webkit 前缀
+     *   （webkitFullscreenElement），而 :fullscreen 在老 WebKit 上并不匹配；
+     *   这里挂一个 class 由 JS 统一维护，两种全屏、各家浏览器都是同一条判据。
+     *   CSS 里 :fullscreen / .fs 两条规则留着兜底（万一 JS 这步被跳过）。 */
+    var w = $('chartWrap');
+    if (w && w.classList) w.classList.toggle('fs-on', on);
   }
 
   /* ================= 回放控制 ================= */
   /* 回放控制条的绑定（2026-09-24 六次调整后只剩一件事）
-   *   · 🎲 btnRandom —— 随机起点（2026-10-20 起右键打开「随机标的」设置面板，
-   *     左键执行：先在勾选的标的里随机挑一个，再在该标的里随机挑一个交易日）
+   *   · 🎲 btnRandom —— 随机起点（2026-11-13 起不再有右键设置：随机恒用顶栏当前标的，
+   *     一次点击 = 在**当前标的**里随机挑一个交易日，落到它开盘那根上）
    * 六次调整（用户圈画后要求）删掉的：▶ 自动播放按钮与整套播放逻辑 ——
    *   play / pause / togglePlay / setPlayVisual、10x 倍速、帧循环里的自动推进分支、
    *   固定快捷键「=」、快捷键设置里的「播放 / 暂停」项。
@@ -1408,22 +1886,26 @@
     var br = $('btnRandom');
     if (br) {
       /* ★ 显式包一层：直接把 randomStart 挂上去的话，点击事件对象会被当成 opts 传进去 */
-      br.onclick = function () { randomStart({ symbolHop: true }); };
-      br.oncontextmenu = function (e) {
-        if (e && e.preventDefault) e.preventDefault();
-        openRandModal();
-        return false;
-      };
-      br.title = '左键：随机的标的 + 随机的交易日重新开始；右键：选择参与随机的标的（可多选）';
+      br.onclick = function () { randomStart(); };
+      br.title = '在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始';
+      /* G192：首帧渲染前先把可用态摆好（持仓中置灰的思路与 #btnRewind 一致） */
+      syncRandomBtn(true);
     }
-    bindRandModal();
+    var bw = $('btnRewind');
+    if (bw) {
+      /* 回退（G161）：点它 = 进待选态，再点一次 = 取消。
+       * 置灰（有持仓 / 无可退的 K 线）时 rewindEnter 自己会拦下并说明原因 ——
+       * 真实按钮 disabled 时点击事件进不来，但程序化触发不会替我们守门。 */
+      bw.onclick = function () { rewindEnter(); };
+      syncRewindBtn(true);                 // 首帧渲染前先把按钮态摆好（title / disabled）
+    }
     bindCalendar();
   }
 
   /* ---------------- 起始日期控件的事件绑定（2026-09-24 四次调整） ----------------
    * 日期选择 = 浏览器原生 <input type=date>（点开就是系统日历，点顶部标题可在
    * 「年 → 月 → 日」之间逐层逐级切换）；原生弹层不可扩展、没有插槽，所以
-   * 「一日 / 全部」做成**随日历一起出现**的浮条：
+   * 「之前 / 全部」做成**随日历一起出现**的浮条：
    *   聚焦（= 系统日历弹出）→ 浮出；选完日期 / 失焦（日历关闭）→ 收起。
    * 点浮条本身不让日期框失焦（mousedown 阻止默认行为），否则系统日历会当场关闭、
    * 按钮点不动 —— 这样它用起来就跟挂在日历弹层上一样。
@@ -1431,7 +1913,7 @@
   function bindCalendar() {
     var di = $('inpDate');
     var sc = $('calScope');
-    /* ★「一日 / 全部」：只改「下次跳转用」的值 + 刷新按钮态，**当前图表纹丝不动** ——
+    /* ★「之前 / 全部」：只改「下次跳转用」的值 + 刷新按钮态，**当前图表纹丝不动** ——
      *   这就是「跳转完成后改选项不再影响现有图表」的落点。 */
     if (sc) {
       sc.onclick = function (e) {
@@ -1456,51 +1938,49 @@
     }
   }
 
-  /* ================= 日期跳转的「可看范围」选项（2026-09-24 · 二次改版） =================
-   * 用户需求：在**日历弹层内部**给出两个选项 —— 「一日」/「全部」，并且：
-   *   ① 只在「通过选择日期触发跳转」时生效 —— 随机起点永远只看前一日，不受它影响；
+  /* ================= 日期跳转的「显示模式」选项（2026-09-24 引入 · 2026-11-22 G134 收敛为两档） =================
+   * 用户需求：在**日历弹层内部**给出两个选项 —— 「之前」/「全部」，并且：
+   *   ① 只在「通过选择日期触发跳转」时生效 —— 随机起点固定走「仅显示之前」，不受它影响；
    *   ② 跳转完成后改它**不影响当前图表**，只决定下一次日期跳转；
-   *   ③ （2026-09-25 追加）日期跳转的**默认档 = 「全部」** —— 不必每次跳转前手动点一下。
+   *   ③ （2026-09-25 定稿沿用）日期跳转的**默认档 = 「全部」** —— 不必每次跳转前手动点一下。
    * 因此拆成两个值（这是「只在日期跳转时生效」与「改它不动当前图表」的唯一实现点）：
-   *   state.dayScope     —— **生效中**的范围模式；只有 dateStart（日期跳转）与复位路径改写它；
-   *   state.dayScopeNext —— 日历里选中的「下次跳转用」的值；点「一日 / 全部」只改它，不碰图表。
-   * 两档语义：
-   *   'prev1' 与「随机起点」完全一致：只看回放起点所在交易日 + 前一个交易日
-   *           （日界按跳空时刻计），右侧照旧只画到回放点、未来 K 线不可见；
-   *   'all'（★ 日期跳转的**默认档**，2026-09-25 起）：不再限制 —— 该日期**之前**的全部历史
-   *           可自由向左翻阅，同时把右侧前沿放开到数据末尾，该日期**之后**的所有 K 线也一并显示。
-   * 只作用于「显示范围」：回放起点、进度条、撮合与盈亏一概不受影响。
-   * 状态不写 localStorage —— 「全部」能看到未来行情，刷新后**生效态**回到受限的 prev1 更安全
+   *   state.dayScope     —— **生效中**的显示模式（'prevAll' / 'all'）；只有 dateStart
+   *                         （日期跳转）、随机起点与复位路径改写它；
+   *   state.dayScopeNext —— 日历里选中的「下次跳转用」的值；点「之前 / 全部」只改它，不碰图表。
+   * 两档语义（2026-11-22 起，第三档 'prev1' 已整条下线，见 state.dayScope 的注释）：
+   *   'prevAll' ：★「仅显示所选日期之前的数据」。过去的所有行情都能往左一直翻到数据开头，
+   *               右侧**仍然只画到回放点**（该日期之后的未来 K 线一根都不给看）；
+   *   'all'     ：（★ 日期跳转的**默认档**）「显示全部数据」：前后都不限 —— 该日期**之前**的全部历史
+   *               可自由向左翻阅，右侧前沿也放开到数据末尾，该日期**之后**的 K 线一并显示。
+   * 两档的唯一区别就在右侧前沿：前者封顶在回放点，后者摊到数据末尾；左侧两档都不设下限。
+   * 只作用于「显示范围」：回放起点、撮合与盈亏一概不受影响。
+   * 状态不写 localStorage —— 「全部」能看到未来行情，刷新后**生效态**回到受限的 prevAll 更安全
    * （待用值仍是默认的 all，下次选日期依旧按「全部」落地）。 */
   function applyDayScope() {
     var all = state.dayScope === 'all';
-    /* viewLimit=false → chart.limitIndex() 恒返回 0：可看下限归零，向左不再被拦 */
-    chart.viewLimit = !all;
-    /* 右侧前沿：受限时只画到回放点（隐藏未来数据）；解除后画到数据末尾。
+    /* viewLimit=false → chart.limitIndex() 恒返回 0：可看下限归零。
+     * 两档的左侧都不设下限（「之前」要能一路往左翻），所以这里恒为 false；
+     * chart.js 里的 prevDay / rolling24h 下限机制随之休眠，不再有应用到它的档位。 */
+    chart.viewLimit = false;
+    /* 右侧前沿：只有 'all' 放开到数据末尾；'prevAll' 只画到回放点（隐藏未来数据）。
      * 注意不能用 chart.setData 的默认值代替 —— 交换周期 / 定位回放点后都要靠这里收回。 */
     chart.maxIndex = all ? Math.max(0, state.data.length - 1) : state.idx;
+    syncChartBaseLimit();            // 均线的取值边界跟随范围模式（见 syncChartBaseLimit）
   }
-  /* 切回受限模式 / 换起点后，把视口从「已不可看」的更早位置显式拉回下限。
-   * 软约束本身只拦「继续往左」、绝不把视口往右推，否则左侧会留一片空白。 */
-  function pullToLimit() {
-    if (state.dayScope === 'all' || !state.data.length) return;
-    var floor = chart.limitCenterFloor();
-    if (floor != null && chart.offset < floor) chart.offset = floor;
-  }
-  /* 日历里「一日 / 全部」两个选项的**唯一**入口：只改「下次跳转用」的值 + 刷新按钮态。
+  /* 日历里「之前 / 全部」两个选项的**唯一**入口：只改「下次跳转用」的值 + 刷新按钮态。
    * 绝不调用 applyDayScope —— 这正是「跳转完成后改选项不影响当前图表」的保证。 */
   function setDayScopeNext(v) {
-    state.dayScopeNext = (v === 'all') ? 'all' : 'prev1';
+    state.dayScopeNext = (v === 'all') ? 'all' : 'prevAll';
     syncCalUI();
   }
   /* 复位：随机起点 / 换数据集时调用。
-   * dayScope → 立刻生效的受限态：这两条路径都不是「日期跳转」，没有理由把「能看到未来行情」的
+   * dayScope → 立刻生效的受限态（prevAll）：这两条路径都不是「日期跳转」，没有理由把「能看到未来行情」的
    *            状态带过去（随机起点更是必须防止偷看未来）。注意 dayScopeNext 是**待用值**，
    *            复位它不需要动图表，所以把 dayScope 收回来是安全的。
    * dayScopeNext → 回到**默认值 'all'**（2026-09-25 定稿）：日期跳转默认就是「全部」，
    *            复位只是把用户手动改过的值清回默认，语义上不再等于「强制收回受限」。 */
   function resetDayScope() {
-    state.dayScope = 'prev1';
+    state.dayScope = 'prevAll';
     state.dayScopeNext = 'all';
     /* 日期框不再无条件清空（2026-10-01）：从「上次跳转日期」记忆里取回本数据集那一天，
      * 于是重新打开页面 / 换回这个标的时，点开日历直接落在那一天。没有记忆、或该日期
@@ -1513,7 +1993,7 @@
    * 用户要求恢复「年 → 月 → 日」逐层逐级的选择方式，故整套自绘弹层撤除：
    * 控件 = 浏览器原生 <input type=date id=inpDate>，可选区间（min/max）随数据集更新，
    * 点顶部标题即可在「年 → 月 → 日」之间逐层切换；选定即 change = 一次日期跳转。
-   * 右侧「一日 / 全部」两个选项只管「下一次」日期跳转的可看范围（见 setDayScopeNext）。 */
+   * 右侧「之前 / 全部」两个选项只管「下一次」日期跳转的显示模式（见 setDayScopeNext）。 */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
   function fmtD(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   /* 数据集时间范围 → 日期控件的可选区间（由 updateDataInfo 调用）。
@@ -1524,7 +2004,9 @@
     di.min = t0 != null ? fmtD(new Date(t0)) : '';
     di.max = t1 != null ? fmtD(new Date(t1)) : '';
   }
-  /* 同步日期框显示与「一日 / 全部」高亮（UI 唯一出口） */
+  /* 展示用的模式名（提示文案与按钮标题共用一份，避免两处写法不一致） */
+  var SCOPE_TEXT = { prevAll: '仅显示所选日期之前的数据', all: '显示全部数据' };
+  /* 同步日期框显示与「之前 / 全部」高亮（UI 唯一出口） */
   function syncCalUI() {
     var di = $('inpDate');
     if (di) {
@@ -1532,13 +2014,56 @@
       if (di.value !== v) di.value = v;
       di.title = '从指定日期开始播放（点开系统日历，点顶部标题可在「年 → 月 → 日」之间逐层切换）'
         + '\n会记住上次跳转的日期：重新打开后点开日历直接定位到那一天'
-        + '\n右侧「一日 / 全部」= 下一次日期跳转的可看范围（本次生效：'
-        + (state.dayScope === 'all' ? '全部' : '一日') + '）';
+        + '\n右侧「之前 / 全部」= 下一次日期跳转的显示模式（本次生效：'
+        + (SCOPE_TEXT[state.dayScope] || SCOPE_TEXT.prevAll) + '）';
     }
-    var p2 = $('calScopePrev1'), al = $('calScopeAll');
+    var p2 = $('calScopePast'), al = $('calScopeAll');
     if (p2) p2.classList.toggle('active', state.dayScopeNext !== 'all');
     if (al) al.classList.toggle('active', state.dayScopeNext === 'all');
   }
+  /* ---------------- 日期有效性判定（G193，2026-12-03）----------------
+   * 用户需求：「选择日期并跳转时，旧年份（如 2021、2022）的日历不应继续残留；休市日期或
+   *   休市时间段，日历区域需显示为空白，不展示任何交易日内容或日期数据；确保切换年份、
+   *   月份和日期后只显示当前选择范围。」
+   * 「日历」= 顶部那个原生 <input type=date>，它的 value 同时是**日历弹层打开时的定位日期**。
+   *   原生的 min/max 只拦「用户在图里点不可选的格子」，**不会**把一个已经写进去的越界值
+   *   清掉 —— 手输 / 记忆恢复 / 数据换短之后都会留下旧年份，弹层下次照样打开在那一年。
+   *   所以「清理」必须由我们自己写回：落点不是「这一天真的有 K 线」就把 value 置空。
+   * 四档判定（唯一判据；dateStart / calDateRestore / updateDataInfo / 对外句柄共用）：
+   *   · 'bad'    不是 YYYY-MM-DD（原生控件给不出，程序化调用可能给）
+   *   · 'out'    落在数据集首尾自然日之外 —— 2021、2022 这类旧年份走这里
+   *   · 'closed' 在范围内，但这一天**一根 K 线都没有**（周末 / 节假日 / 整天数据洞）
+   *   · 'ok'     当天有行情
+   * ★ 「当天有没有 K 线」按**本地自然日**判，不看交易日 ds：一个交易日可能跨自然日
+   *   （内置 XAU 07:00 开盘、次日 05:58 收），跨过来的那半个自然日确实有 K 线，
+   *   若按 ds 判会把周六凌晨误判成休市。
+   * ★ 二分定位 + 只回看一根，百万根数据下 O(log n)，不做全量扫描。 */
+  function dayStartOf(t) {
+    var d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  }
+  function calDayStatus(iso) {
+    var v = String(iso == null ? '' : iso);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'bad';
+    var t0 = new Date(v + 'T00:00:00').getTime();
+    if (isNaN(t0)) return 'bad';
+    var raw = state.rawData || [];
+    if (!raw.length) return 'out';
+    /* ① 数据集首尾（本地自然日）之外 —— 用数据本身判，min/max 还没写上也照样准 */
+    if (t0 < dayStartOf(raw[0].t) || t0 > dayStartOf(raw[raw.length - 1].t)) return 'out';
+    /* ② 原生控件的 min/max 也要认（两者此刻应一致，不一致时以更严的为准） */
+    var di = $('inpDate');
+    if (di && ((di.min && v < di.min) || (di.max && v > di.max))) return 'out';
+    /* ③ 当天有没有 K 线：二分找第一根 t >= 当日 00:00，看它是否仍落在当天之内 */
+    var t1 = t0 + 24 * 3600 * 1000;
+    var lo = 0, hi = raw.length - 1, i = raw.length;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (raw[mid].t >= t0) { i = mid; hi = mid - 1; } else lo = mid + 1;
+    }
+    return (i < raw.length && raw[i].t < t1) ? 'ok' : 'closed';
+  }
+
   /* 选中某一天 = 一次「日期跳转」（唯一入口；原生控件的 change 也走同一个 dateStart）。
    * 不在这里拦范围外的日期 —— 控件本身已按 min/max 限制，这里保持与旧 date 控件同语义
    * （越界交给 dateStart 提示并回退到最后一根）。 */
@@ -1554,7 +2079,7 @@
    * 这也是本功能唯一的实现点（不自绘弹层、不加新控件）。
    * 持久化：localStorage `kline_replay_lastdate_v1`，值形如 { "<标的>": "YYYY-MM-DD" }，
    *   与历史记录 / 收藏夹同一口径 —— **按数据集分别存档**：不同标的的可用日期区间不同，
-   *   共用一份只会互相污染（在 XAU 上选的日期跑到 BTC 上会直接越界）。
+   *   共用一份只会互相污染（在 1 分那套上选的日期跑到 5 分那套上会直接越界）。
    *   日期是 ISO 格式，字符串比较即时间比较，故区间校验可以直接用 `<` / `>`。
    * 生效范围：只决定**日期框显示的值**（= 日历弹层打开时的定位年月）；
    *   不自动跳转回放、不动 dayScope / 起点 / 图表，也没有云端备份（清浏览器数据即丢）。
@@ -1580,169 +2105,46 @@
    * 日期框会显示上次跳转的日期，但回放仍停在默认起点，直到用户再选一次日期）。 */
   function calDateRestore() {
     var v = lastDateFor(state.symbol);
-    var di = $('inpDate');
-    if (v && di && ((di.min && v < di.min) || (di.max && v > di.max))) v = null;
+    /* G193：判据统一走 calDayStatus —— 旧实现只比 [min,max]，落在这两条线之内、但其实是
+     * 休市日（周末 / 节假日）的记忆会被当成有效值塞回控件，日历打开就停在一个空白的一天。
+     * 格式非法 / 越界 / 当天没行情 → 一律视为没有记忆，日期框回到未选。 */
+    if (v && calDayStatus(v) !== 'ok') v = null;
     state.calDate = v || null;
     syncCalUI();
   }
 
-  /* ================= 随机起点设置（2026-10-20）=================
-   * 需求：右键「🎲 随机起点」→ 弹出设置面板，面板里给出四个标的的勾选项（可同时多选）；
-   * 点一次随机起点时：**先从勾选的标的中随机挑一个标的**（当前就在别的内置标的 → 切过去），
-   * 再**在该标的里随机挑一个交易日**，把起点落到那一天的开盘那根上。
-   *
-   * 三条边界（都与既有口径对齐）：
-   *   1) **只作用于「🎲 随机起点」按钮**。启动载入默认数据、下拉切换标的、点历史记录这些
-   *      路径上的随机跳转一律留在当前标的 —— 否则「设为默认」会被随机跨标的一脚踏空。
-   *   2) **当前数据不是内置标的时（导入的 CSV / 示例数据）不跨标的**：面板里只有四个内置标的，
-   *      没有你的 CSV，跨过去等于把你刚导入的数据顶掉。
-   *   3) 选择结果**至少保留一项**；存档里出现已下线的标的 id 时自动剔除，全空则回落默认（四项全选）。
-   * 存档键 kline_random_pick_v1 = `{ ids: ['BTCUSDT', ...] }`（数组形式，便于手工查看）。 */
-  var RAND_KEY = 'kline_random_pick_v1';
-  var randPick = { ids: [] };            // 当前勾选（已按可用标的过滤）
-  /* 面板上的四项固定条目：id ↔ 复选框。顺序即界面顺序（与顶栏标的顺序一致）。 */
-  var RAND_ROWS = ['BTCUSDT', 'XAU', 'NQ100'];
-  function randRowId(id) { return 'randSym' + id; }
-  /* 默认 = 面板上这四项里当前可用的那些（与「四个标的都在候选里」这条需求一致） */
-  function randPickDefaults() {
-    var avail = datasetIds(), out = [];
-    for (var i = 0; i < RAND_ROWS.length; i++) {
-      if (avail.indexOf(RAND_ROWS[i]) >= 0) out.push(RAND_ROWS[i]);
-    }
-    return out;
-  }
-  /* 过滤成「当前真的可用」的一组 id（去重 + 保留勾选顺序）；空则回落默认 */
-  function randPickedIds() {
-    var avail = datasetIds(), out = [];
-    for (var i = 0; i < randPick.ids.length; i++) {
-      var id = randPick.ids[i];
-      if (avail.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
-    }
-    return out.length ? out : randPickDefaults();
-  }
-  function randPickPersist() {
-    try { localStorage.setItem(RAND_KEY, JSON.stringify({ ids: randPick.ids })); } catch (e) { }
-  }
-  function randPickLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(RAND_KEY); } catch (e) { }
-    var o = null;
-    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    var ids = (o && Array.isArray(o.ids)) ? o.ids : null;
-    randPick.ids = [];
-    if (ids) {
-      for (var i = 0; i < ids.length; i++) {
-        var id = String(ids[i] || '');
-        if (id && randPick.ids.indexOf(id) < 0) randPick.ids.push(id);
-      }
-    }
-    /* 存档损坏 / 全空 / 全是已下线标的 → 回到「四项全选」。这里只把内存态归一，
-     * **不顺手回写**（读档保持只读，与 themeLoad 同一口径）。 */
-    randPick.ids = randPickedIds();
-    syncRandUI();
-  }
-  /* 勾选 / 取消勾选。取消最后一项会被拒绝（返回 false），保证「至少有一个候选」。 */
-  function randPickToggle(id, on) {
-    if (!id) return false;
-    var i = randPick.ids.indexOf(id);
-    if (on) {
-      if (i < 0) randPick.ids.push(id);
-    } else {
-      if (i < 0) return true;
-      if (randPick.ids.length <= 1) return false;      // 至少留一个
-      randPick.ids.splice(i, 1);
-    }
-    randPick.ids = randPickedIds();                    // 顺手剔除已下线的 id
-    randPickPersist();
-    syncRandUI();
-    return true;
-  }
-  function randPickSet(ids) {
-    randPick.ids = [];
-    (ids || []).forEach(function (id) {
-      if (id && randPick.ids.indexOf(id) < 0) randPick.ids.push(id);
-    });
-    if (!randPickedIds().length) randPick.ids = randPickDefaults();
-    randPickPersist();
-    syncRandUI();
-    return randPick.ids.slice();
-  }
-  function randPickReset() {
-    randPick.ids = randPickDefaults();
-    randPickPersist();
-    syncRandUI();
-    return randPick.ids.slice();
-  }
-  /* 从勾选的标的里随机挑一个（纯函数式，不碰界面 —— 供 randomStart 与自动化共用） */
-  function randPickChoose() {
-    var ids = randPickedIds();
-    if (!ids.length) return null;
-    return ids[Math.floor(Math.random() * ids.length)];
-  }
-  /* 把当前勾选写回面板控件（打开面板 / 勾选后 / 恢复默认时都调） */
-  function syncRandUI() {
-    if (!$('randModal')) return;
-    var ids = randPickedIds();
-    for (var i = 0; i < RAND_ROWS.length; i++) {
-      var id = RAND_ROWS[i], el = $(randRowId(id));
-      if (el) {
-        el.checked = ids.indexOf(id) >= 0;
-        el.disabled = datasetIds().indexOf(id) < 0;   // 该标的数据没注册 → 置灰
-      }
-    }
-    var n = $('randPickCount');
-    if (n) {
-      /* 分母 = 面板上真正可用的行数（不是注册表里的全部数据集 —— 导入的 CSV 不在面板里） */
-      var rows = 0, availAll = datasetIds();
-      for (var r = 0; r < RAND_ROWS.length; r++) if (availAll.indexOf(RAND_ROWS[r]) >= 0) rows++;
-      n.textContent = '已选 ' + ids.length + ' / ' + rows + '：' + ids.map(dsShort).join(' / ');
-    }
-  }
-  function openRandModal() {
-    syncRandUI();
-    var p = $('randModal');
-    if (p) p.hidden = false;
-  }
-  function closeRandModal() {
-    var p = $('randModal');
-    if (p) p.hidden = true;
-  }
-  function bindRandModal() {
-    randPickLoad();                                 // 先恢复已保存的勾选
-    var pop = $('randModal');
-    if ($('btnRandClose')) $('btnRandClose').onclick = closeRandModal;
-    if ($('btnRandOk')) $('btnRandOk').onclick = closeRandModal;
-    if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closeRandModal(); });
-    for (var i = 0; i < RAND_ROWS.length; i++) {
-      (function (id) {
-        var el = $(randRowId(id));
-        if (!el) return;
-        el.addEventListener('change', function () {
-          if (!randPickToggle(id, !!this.checked)) {
-            /* 拒绝取消最后一项：把控件拨回去，别让界面与内存状态分叉 */
-            this.checked = true;
-            toast('至少要保留一个标的', 'err');
-          }
-        });
-      })(RAND_ROWS[i]);
-    }
-    if ($('btnRandReset')) {
-      $('btnRandReset').onclick = function () {
-        randPickReset();
-        toast('随机起点已恢复默认（四个标的全部参与）', 'ok');
-      };
-    }
-  }
+  /* 随机起点只随机「顶栏当前选中的那个标的」（2026-11-13 定稿）
+   * 沿革：2026-10-20 给「🎲 随机起点」加过右键设置面板，可在多个标的之间勾选参与随机的
+   * 标的（多选、写 localStorage 的 kline_random_pick_v1、至少要留一项）。用户随后定稿：
+   * **随机就随机顶栏当前那一个标的**，不要再单独提供品种勾选项 —— 于是面板、勾选清单、
+   * 跨标的跳转与那份存档一并移除（见 bindReplay / randomStart）。
+   * 好处很直接：下拉里选的是哪个标的，随机落点就在哪个标的，不会出现「点一下随机，
+   * 标的被悄悄换掉」这种意外；导入的 CSV / 示例数据本来也只在自身范围内随机。 */
 
-  /* 随机起点：清空画线并跳到随机位置重新开始。
-   * 2026-10-19 需求：**每次随机都从一个交易日的开盘开始**，不再落在某一根随机的盘中K线上。
-   * 2026-10-20 需求：先在**勾选的标的**里随机挑一个标的（opts.symbolHop），再在该标的里
-   *   **随机挑一个交易日**落到它的开盘那根上。
-   *   「开盘那根」= 当前周期里所属交易日发生切换的第一根（数据每根都带 d / ds，
-   *   由 DataUtil.markSessions 打标：有跳空按跳空时刻分日，7×24 的标的退回自然日 00:00）。
-   *   起点下限沿用原来的 60 根，保证左侧留得下一段历史；某个周期下 60 根里凑不出一个日界
-   *   （例如 5 分钟线一天就有几百根）就放开下限重新找；完全没有分日信息的裸数据
-   *   才退回纯随机 —— 宁可随机，也不要「起点永远贴在某一根」的死板行为。 */
+  /* 随机起点：清空画线并跳到随机位置重新开始（只在**顶栏当前标的内**跳，2026-11-13 定稿）。
+   * 2026-10-19 需求：每次随机都从一个交易日的开盘开始，不落在盘中的随机一根上。
+   * 2026-11-13 需求：删掉「勾选随机品种」那一套 —— 顶栏选哪个标的就随机哪个标的。
+   * 2026-11-16 需求（★ 本条推翻 2026-10-19 那条）：**起点不再固定从开盘开始**，
+   *   改为在**交易时段内完全随机**，开盘只是众多可能落点之一。口径如下，别再改回去：
+   *   · 取值范围 = 候选区间 [lo, hi] 里的**每一根真实存在的 K 线**：
+   *       hi = 倒数第二根（至少留 1 根可前进）；
+   *       lo = min(60, hi) —— 左侧留 60 根起步的历史即可（G129 起不再抬到第二个交易日：
+   *            随机起点已改为「过去全部可看」，起点落在首个交易日里也能往左翻，
+   *            那个限制的原由已经不存在）。
+   *     数据里没有的时段（周末、每日休市、跳空）天然抽不到 —— 那些位置本来就没有 K 线，
+   *     所以「随机」= 只在**有效交易时段**内均匀抽，绝不会抽进空档。
+   *   · 随机精度 = **一根基础 K 线**：内置的 XAU / NQ 都是 1 分数据，落点即分钟级；
+   *     导入的 CSV 若别的周期，就按它的基础周期走。不引入秒级 —— 数据没有秒级时间戳，
+   *     落在「秒」上等于仍落在那一分钟里。
+   *   · 分布 = 候选区间内**等概率**（每根 K 线概率相同），不再按交易日均分。按天均分会让
+   *     短交易时段与长交易时段等权，落点密度被拉平（同一个 1 分钟标的下，一个 22 小时的
+   *     交易日与一个 4 小时的半日会被同等看待），不符合「完全随机」。
+   *   · 高周期（1时/1天…）下落点仍是「包含那根基础K 的高级K 收盘」—— 由 setStart →
+   *     arriveBase 统一处理，与逐根步进到该处完全等价，不是随机起点的额外规则。
+   *   · 分日信息缺失的裸数据（无 d 标记）退回 [lo, hi] 纯随机，与旧版兜底一致。 */
+  /* 交易日切换处的下标集合（= 每个交易日的开盘那根）。
+   * 2026-11-16 起随机落点不再从这里挑，只用来找「第二个交易日的第一根」（见 randomStartRange）；
+   * 对外句柄 app.sessionOpens() 保留，测试与探针仍在用它核对分日是否成立。 */
   function sessionOpenIndices() {
     var a = state.data, out = [];
     for (var i = 1; i < a.length; i++) {
@@ -1751,52 +2153,44 @@
     }
     return out;
   }
-  /* 「随机挑一天」= 在交易日开盘下标集合里均匀抽一个（每个交易日至多一项，天然按天均分） */
-  function randomStartIndex() {
+  /* 随机起点的候选区间 [lo, hi]（口径见 randomStart 上方注释）。数据太短返回 null */
+  function randomStartRange() {
     var n = state.data.length;
     var hi = n - 2;                                  // 至少留 1 根可前进
-    if (hi < 1) return 0;
-    var lo = Math.min(60, hi);
-    var opens = sessionOpenIndices();
-    var pick = opens.filter(function (i) { return i >= lo && i <= hi; });
-    if (!pick.length) pick = opens.filter(function (i) { return i >= 1 && i <= hi; });
-    if (pick.length) return pick[Math.floor(Math.random() * pick.length)];
-    var base = Math.min(lo, hi);
-    return base + Math.floor(Math.random() * (hi - base + 1));
+    if (hi < 1) return null;
+    var lo = Math.min(60, hi);                       // 左侧历史下限（沿用旧规则）
+    /* G129（2026-11-20）：不再把下限抬到「第二个交易日的第一根」。
+     * 那条限制是为了凑出「前一日可看」（prev1 只放行 d-1）；随机起点现在改为可看
+     * **过去全部行情**，起点落在首个交易日里同样能往左翻，限制没有存在理由了。
+     * sessionOpenIndices 保留（对外句柄 sessionOpens 仍在用）。 */
+    return { lo: lo, hi: hi };
   }
-  /* 跨标的：当前是内置标的、且抽到的不是自己 → 切过去。
-   * 周期按**K 线时长**保留（用户看的是 15 分的 K 线，换标的后还得是 15 分的 K 线）：
-   * loadData 的老口径会把周期复位成初始周期，这里按「倍数 × 基础周期」换算回去；
-   * 新标的基础周期不同、换算不出整数倍时保持初始周期（不强凑）。 */
-  function randHopTo(id) {
-    if (!id || id === state.datasetId) return false;
-    if (!state.datasetId) return false;              // 导入的 CSV / 示例数据：不跨标的
-    var keepMs = state.periodMul * state.baseKInterval;
-    if (loadDatasetById(id, { random: false }) === false) return false;
-    if (keepMs > 0 && state.baseKInterval > 0) {
-      var m = Math.round(keepMs / state.baseKInterval);
-      if (m > 1 && Math.abs(m * state.baseKInterval - keepMs) < 1) {
-        switchPeriod(m);                             // 聚合后根数不够时会自己回滚
-      }
-    }
-    return true;
+  /* 「随机挑一根」= 候选区间内**均匀**抽一根 K 线（每根等概率，落在哪根都是合法交易时段） */
+  function randomStartIndex() {
+    var rg = randomStartRange();
+    if (!rg) return 0;
+    return rg.lo + Math.floor(Math.random() * (rg.hi - rg.lo + 1));
   }
   function randomStart(opts) {
-    if (opts && opts.symbolHop) randHopTo(randPickChoose());
     var n = state.data.length;
+    /* 持仓中一律不跳（G192，2026-12-02）：这条必须排在**任何**状态改动之前 ——
+     * resetReplay 会重建引擎、把持仓和浮动盈亏直接抹掉且不归档，
+     * 一旦先停了定时器/清了画线再拦，就成了「拦住了但东西已经没了」。
+     * 按钮那侧已经 disabled，这里守的是程序化入口（app.randomStart / 换标的后自动随机）。 */
+    if (hasOpenPosition()) { toast('持仓中不能随机起点，请先平仓', 'err'); return; }
     if (n < 10) { toast('数据不足', 'err'); return; }
     var idx = randomStartIndex();
     pending = null; drawArm = null;
     drawings.clear();
     replayTrade = null;          // 开启新起点复盘时清除旧交易标记
-    /* 「随机起点」按用户定稿始终只看前一日 —— 这里只把**生效**模式强制复位为受限态，
-     * 避免上一个「全部」状态悄悄延续到新的随机起点上、让回放能偷看未来行情。
-     * ★ 刻意不碰 dayScopeNext（日历里「一日 / 全部」那个值）：它是「下次日期跳转用」
+    /* 2026-11-20（G129）用户要求：随机起点**过去所有行情都能看**，不再只给一天。
+     * 落地档位 = 'prevAll'：左侧不设下限（往左一直翻到数据开头），
+     * 右侧前沿仍是回放点 —— 不能借这个口子偷看未来行情。
+     * ★ 刻意不碰 dayScopeNext（日历里「之前 / 全部」那个值）：它是「下次日期跳转用」
      *   的设置，随机起点不是日期跳转，无权改写它 —— 否则就等于让该选项对随机起点生效了。 */
-    state.dayScope = 'prev1';
+    state.dayScope = 'prevAll';
     syncCalUI();
     setStart(idx);
-    pullToLimit();
     chart.clampOffset();
     /* 2026-09-19：随机跳转不再弹文字提示（位置由回放进度条 / 图表直接体现）。 */
   }
@@ -1811,12 +2205,17 @@
     var ts = new Date(v + 'T00:00:00').getTime();
     if (isNaN(ts)) { toast('日期格式无效', 'err'); return; }
 
-    /* ★ 可看范围只在**这一次日期跳转**上落地：把日历里选中的「下次跳转用」值提交为生效值。
+    /* ★ 显示模式只在**这一次日期跳转**上落地：把日历里选中的「下次跳转用」值提交为生效值。
      *   其它任何入口（随机起点 / 切周期 / 换数据集 / 点那两个选项）都不会改 state.dayScope，
-     *   所以跳转完成后再去改「一日 / 全部」，当前图表不会有任何变化 —— 只影响下次跳转。
+     *   所以跳转完成后再去改「之前 / 全部」，当前图表不会有任何变化 —— 只影响下次跳转。
      *   必须在 setStartBase 之前赋值：它内部的 resetReplay → applyDayScope 会读这个值。 */
     state.dayScope = state.dayScopeNext;
-    state.calDate = v;
+    /* ★ G193（2026-12-03）：日期框只显示「当天真有行情」的那一天。
+     *   越界（旧年份）与休市日一律**清空** —— 不清的话原生控件会把旧值留着，
+     *   下次点开日历仍然定位在 2021/2022 那种没有数据的年份上（本次要修的正是这个）。
+     *   注意这里只是「显示」不同：下面的跳转分支照旧执行，图上该定格到哪一根还是哪一根。 */
+    var daySt = calDayStatus(v);
+    state.calDate = (daySt === 'ok') ? v : null;
     syncCalUI();
 
     var marked = raw[0].ds != null;            // 是否已按跳空分日标记
@@ -1824,6 +2223,16 @@
     if (ts > last) {                           // 超出数据末尾：落到最后一根
       toast('该日期之后没有数据，已跳到最后一根K线', 'err');
       setStart(Math.max(0, state.data.length - 2));
+      return;
+    }
+    /* 早于数据起点：落到第一根（与旧行为一致），但**不再把这个日期留着**、也不写记忆 ——
+     * 旧实现直接走下面的正常路径，于是 2021-03-15 既写进了 localStorage、又留在日期框上，
+     * 刷新后日历永远开在那一年（真机复现 → 本次修复）。 */
+    if (daySt === 'out' && dayStartOf(ts) < dayStartOf(raw[0].t)) {
+      toast('所选日期早于数据起点（' + fmtDayKey(raw[0].t) + '），这一天没有数据，日历已清空', 'err');
+      setStartBase(1);
+      chart.clampOffset();
+      requestRender();
       return;
     }
     var lo = 0, hi = raw.length - 1, b = -1;
@@ -1836,24 +2245,49 @@
     if (b < 0) b = 0;
     b = Math.min(b, raw.length - 2);           // 起点至少保留 1 根基础K可前进
     /* 记住这一天（2026-10-01）：写进本数据集的「上次跳转日期」存档，下次打开日历直接定位。
-     * 放在这里而不是函数开头 —— 越界回退（上面那条 early return，如手输 2099 年）不算一次
-     * 有效跳转，不该覆盖记忆。 */
-    lastDateSave(v);
+     * 放在这里而不是函数开头 —— 越界回退（上面两条 early return，如手输 2099 年 / 2021 年）
+     * 不算一次有效跳转，不该覆盖记忆。
+     * G193：休市日（daySt==='closed'）同样不写 —— 存进去只会让日历下次又开在一个没有交易的日子。 */
+    if (daySt === 'ok') lastDateSave(v);
     setStartBase(b + 1);
-    /* 受限模式下把视口从「已不可看」的更早位置拉回下限（软约束只拦向左、绝不往右推） */
-    pullToLimit();
     chart.clampOffset();
     requestRender();
     var t = state.data[state.idx].t;
     var dayTxt = marked ? '（交易日 ' + fmtDayKey(raw[Math.min(b, raw.length - 1)].ds) + '）' : '';
-    /* 「不限制」模式下补一句范围说明：此时前后全部 K 线都可查看（见 applyDayScope）。 */
-    var scopeTxt = state.dayScope === 'all' ? ' · 范围不限（前后全部可看）' : '';
-    toast('已从 ' + fmtFull(t) + ' 开始' + dayTxt + scopeTxt, 'ok');
+    /* 提示里如实带上本次落在哪一档（见 applyDayScope）：
+     *   「之前」= 该日期之后的行情仍封顶在回放点；「全部」= 前后全部可看。 */
+    var scopeTxt = state.dayScope === 'all' ? ' · 范围不限（前后全部可看）'
+      : ' · 只显示该日期之前的数据（后续行情随回放前进）';
+    /* 休市日：日历框已清空（见上），这里必须说清楚「跳到了哪一天」，否则用户会以为没反应 */
+    var closedTxt = daySt === 'closed'
+      ? '（' + v + ' 休市、没有交易数据，日历已清空，跳到最近的交易日）' : '';
+    toast('已从 ' + fmtFull(t) + ' 开始' + dayTxt + scopeTxt + closedTxt, 'ok');
   }
   /* 交易日起点的日期文本（YYYY-MM-DD） */
   function fmtDayKey(t) {
     var d = new Date(t), p = function (n) { return n < 10 ? '0' + n : '' + n; };
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  /* ================= Enter：回到「当前最新一根K线」（G134，2026-11-22） =================
+   * 用户需求：新增 Enter 快捷键，按下后直接快速定位并回到当前最新一根 K 线的位置。
+   * 口径（与日期跳转 / 显示模式共用同一套「最新」定义，别再引入第二个）：
+   *   「最新一根」= 回放已经走到的那一根，即 state.idx（图上的回放前沿）。
+   *   在「仅显示所选日期之前」档下它就是右端那根；在「显示全部数据」档下右侧虽然摊开了
+   *   未来 K 线，但「当前最新」仍指回放点 —— Enter 是**定位**动作，不替用户推进回放，
+   *   更不把视口甩到数据末尾去（那等于替用户看完了未来，破坏回放语义）。
+   * 只做三件事：把视口滚回那一根（右侧留 12% 呼吸位，与 fitRange 同一口径）、
+   *   state.follow 复位成 true（之后逐根前进继续自动跟随）、重绘。
+   * 绝不改：回放点 / 起点 / 周期 / 显示模式 / dayScopeNext / 画线 —— 与任何既有交互互不干扰。 */
+  function gotoLatestBar() {
+    if (!chart || !state.data.length) return false;
+    var n = state.data.length;
+    var i = clamp(Math.round(state.idx), 0, n - 1);
+    if (!(i >= 0)) return false;
+    state.follow = true;                       // 手动平移后按一下 Enter，跟随关系重新接上
+    chart.scrollToIndex(i, 0.12);              // 内部会 clampOffset()，不会越界
+    requestRender();
+    return true;
   }
 
   /* 设置起点（以已播放基础K根数表达，允许落在“未走完”周期桶内）并重置回放 */
@@ -1870,14 +2304,347 @@
     setStartBase(arriveBase(clamp(Math.round(idx), 0, maxStart)));
   }
 
+  /* ================= 回退（G161，2026-11-26） =================
+   * 用户要求：「在现有回放功能中增加"回退"选项：仅在无持仓状态下允许使用，用户选择后进入
+   *   回退回放模式，鼠标光标变为竖线；用户可通过竖线在图表上选定回放节点或K线，并以该K线
+   *   作为新的起点重新开始回放。」
+   *
+   * 状态机只有三态，全部状态收敛在 rewindOn（布尔）+ chart.rewindIdx（索引）两个量上：
+   *   空闲 ──点「回退」──▶ 待选：rewindOn=true，光标变竖线，图上一根白竖线随指针吸附到最近的一根 K 线；
+   *   待选 ──左键点某根──▶ 落点：以那根为新起点重新开始，退回空闲；
+   *   待选 ──Esc / 右键 / 再点一次按钮──▶ 取消：数据一个字不动，退回空闲。
+   *
+   * 三条硬口径：
+   *   ① **只在无持仓时可用**：有持仓时按钮置灰、title 写明原因，点也进不来 —— 回退要 reset
+   *      引擎（持仓 / 挂单 / 本段成交全部清空），持仓在手还倒退起点等于凭空抹掉一笔还没结束
+   *      的交易。与 G140（没设止损不许播）、G146（持仓不许连播）是同一条脉络上的第三道闸。
+   *   ② **只能往更早处退**：可选范围 = [0, 当前回放点 − 1]。落在当前点或更右边一律拒绝 ——
+   *      那是「前进」不是「回退」，而且等于把未来行情提前喂给用户。
+   *   ③ **取消 = 零副作用**：进入 → 移动 → 取消这一整条路径里，回放点 / 起点 / 引擎 / 画线 /
+   *      显示范围一个字都不动，只回收光标与那条竖线。
+   *
+   * ★ 画线**不清空**：回退是「把这一段重新走一遍」，用户在这一段上做的标注正是他要复盘的东西；
+   *   randomStart 清空画线，是因为它跳到别的场次去了，两者刻意不同。
+   * ★ 但半成品要清：pending / drawArm / 测量标注 / 选中态 / 右键菜单全部在进入前收掉，
+   *   否则竖线会跟残留的预览线抢同一只鼠标。
+   * ★ 进入时顺手把画线工具复位成 select：待画态与「挑起点」是互斥的两种手，退出后也停在这里
+   *   （不去还原进入前的工具 —— 还原一个已经解除武装的工具，只会让人以为触发了上一件事）。
+   * ★ **回退态不出任何文字**（2026-11-26 凭用户要求）：进入 / 落点都不弹 toast，图例里也不追
+   *   加提示语，画布上的竖线只画线不写字。状态全靠「光标变竖线 + 按钮常亮 + 图上一根白线」表达
+   *   ——与 G7（随机起点静默）同一口径。失败路径（持仓中 / 选了未来那根）仍留在 toast：
+   *   那是"点了为什么没反应"的答复，不是引导文案。 */
+  var rewindOn = false;          // 是否处于「待选起点」态
+  var rewindBtnLast = '';        // 上一次写进 DOM 的按钮态签名（每帧同步、变化才碰 DOM）
+  var randomBtnLast = '';        // 随机起点的同一套签名（G192：持仓中置灰）
+  /* 回退模式的鼠标光标：自绘一根竖线（SVG data URI），后面跟系统竖线光标兜底。
+   * 单靠 CSS 的 col-resize 只是一根细线，压在密集 K 线上不够醒目；自绘可以画成
+   * 「整根竖线 + 上下小箭头」，一眼看出这一下是竖着挑一根。
+   * ★ 颜色里的 # 必须写成 %23 —— data URI 里裸 # 会被当成片段标识符，整条声明作废。
+   * ★ 2026-11-26：跟随画布上的回退竖线一起改成纯白（原为琥珀），两者同一套视觉语言。 */
+  var REWIND_CURSOR = 'url("data:image/svg+xml;charset=utf-8,' +
+    '<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'16\' height=\'20\'>' +
+    '<path d=\'M8 1v18\' stroke=\'%23ffffff\' stroke-width=\'1.4\'/>' +
+    '<path d=\'M4 4.5L8 1l4 3.5M4 15.5L8 19l4-3.5\' stroke=\'%23ffffff\' ' +
+    'stroke-width=\'1.2\' fill=\'none\'/></svg>") 8 10, col-resize';
+
+  /* 光标切换的唯一出口：进入 = 竖线；退出 = 回到当前工具该有的光标（select → 默认箭头） */
+  function rewindCursor(on) {
+    if (!canvas) return;
+    canvas.style.cursor = on ? REWIND_CURSOR
+      : (state.tool === 'select' ? 'default' : 'crosshair');
+  }
+  /* 指针 x → 这一下的落点索引，只取 [0, 当前回放点 − 1]。
+   * 用 chart.barAt 而不是自己算：它已经把「左侧留白区 / 超出前沿」这些边界处理过了。 */
+  function rewindTargetAt(x) {
+    if (!state.data.length || state.idx <= 0) return null;
+    var pl = chart.plot;
+    var xx = clamp(x, pl.x + 0.5, pl.x + pl.w - 0.5);
+    var i = chart.barAt(xx);
+    if (i < 0) return null;
+    var lim = state.idx - 1;
+    return i > lim ? lim : i;      // 指着前沿/未来时，竖线停在最后一根可退的 K 线上（所见即所得）
+  }
+  /* 进入待选态。已经在该模式里再调一次 = 取消（按钮是同一个：点它一次进、再点一次出）。 */
+  function rewindEnter() {
+    if (rewindOn) { rewindExit(); return false; }
+    if (!state.data.length) { toast('请先载入数据', 'err'); return false; }
+    if (hasOpenPosition()) { toast('持仓中不能回退，请先平仓', 'err'); return false; }
+    if (state.idx <= 0) { toast('已经在数据开头，没有可回退的 K 线', 'err'); return false; }
+    pending = null; drawArm = null;                 // 半成品画线一概丢（原因见上方注释）
+    closeCtxMenu();
+    hoverOverlay = null; state.snap = null;
+    if (drawings && drawings.removeMeasure) drawings.removeMeasure();
+    drawings.selectedId = null;
+    setTool('select');                              // 画线工具复位（顺带把光标打回默认，下面再改成竖线）
+    rewindOn = true;
+    chart.mouse = null;                             // 回退态只画竖线：两种光标不同时出现
+    chart.rewindIdx = null;
+    rewindCursor(true);
+    syncRewindBtn(true);
+    requestRender();
+    /* ★ 2026-11-26 起进入不再弹 toast（凭用户要求「不显示任何提示性文案」）：
+     *   光标变竖线 + 按钮常亮 + 图上跟着指针走的那根白线，已经足够说明"现在在挑一根"。
+     *   这条静默口径与 G7「随机起点不再弹文字提示」一致。 */
+    return true;
+  }
+  /* 取消：恢复光标与临时态，回放数据一动不动。返回是否真的退出过 */
+  function rewindExit() {
+    if (!rewindOn) return false;
+    rewindOn = false;
+    if (chart) chart.rewindIdx = null;
+    rewindCursor(false);
+    syncRewindBtn(true);
+    requestRender();
+    return true;
+  }
+  /* 落点：以这根为新起点重新开始回放。返回是否真的退成了。
+   * 请求值不做"往上钳到 cur-1"的处理 —— 该拒绝就拒绝：界面上竖线本来就被
+   * rewindTargetAt 钳在 [0, idx−1] 里，走到这里的值天然合法；而程序化传入一个
+   * 当前点 / 未来点时必须明确失败，否则「点了一下没反应却把回放倒退了 1 根」这种
+   * 静默副作用最难查。 */
+  function rewindPick(idx) {
+    if (!rewindOn) return false;
+    if (hasOpenPosition()) { rewindExit(); toast('持仓中不能回退，请先平仓', 'err'); return false; }
+    var cur = clamp(Math.round(state.idx), 0, state.data.length - 1);
+    var t = Math.round(idx);
+    if (!(t >= 0) || t >= cur) { toast('请选择当前回放点之前的一根 K 线'); return false; }
+    rewindExit();                    // 先复位模式（光标 / 竖线 / 按钮态），再动回放
+    replayTrade = null;              // 旧复盘标记指着的是"后面"那一笔，回退后必须清掉
+    /* ★ 2026-11-28（G166 一并修的 bug）：落点后必须回到**受限**显示模式。
+     *   用户报的现象：「选择时间跳转时选了【全部】，之后用回退挑一个更早的点，
+     *   白线后边的行情仍然显示而不是隐藏等待播放」。
+     *   根因：dayScope='all' 时 applyDayScope 把 chart.maxIndex 摊到数据末尾，
+     *   回放点后退了、右侧前沿却还摊在两年后 —— 这一段"重新播放"就白挑了。
+     *   回退的语义本来就是"从这一根重新开始播"，所以落点一律切回 prevAll，
+     *   右侧前沿重新封顶在新回放点上。
+     *   ★ 只动 dayScope（生效值）；dayScopeNext（下次日期跳转用什么）不碰 ——
+     *     那是日历里那颗按钮的设置，回退无权替用户改。 */
+    if (state.dayScope !== 'prevAll') { state.dayScope = 'prevAll'; syncCalUI(); }
+    setStart(t);                     // 新起点 + resetReplay（引擎清空、快照从新起点重播）
+    chart.clampOffset();
+    requestRender();
+    /* ★ 2026-11-26 起落点也不再弹 toast：新起点本身就是最终结果，
+     *   图例的时间与「当前」标记会立刻跳过去 —— 再多一句横幅只是噪音。 */
+    return true;
+  }
+  /* 按钮态同步（每帧一次，变了才碰 DOM）：
+   *   有持仓 / 没有数据 / 已经在数据开头 ⇒ 置灰并换 title 说明原因；
+   *   待选态 ⇒ 常亮（.on），让"现在正等着你点一根"一眼可见。 */
+  function syncRewindBtn(force) {
+    var b = $('btnRewind');
+    if (!b) return;
+    /* 兜底：真在模式里却被开了仓（挂单成交这类路径理论上进不来，闸要守两道） */
+    if (rewindOn && hasOpenPosition()) { rewindOn = false; if (chart) chart.rewindIdx = null; rewindCursor(false); }
+    var pos = hasOpenPosition();
+    var okNow = !pos && state.data.length > 1 && state.idx > 0;
+    var sig = (okNow ? '1' : '0') + (rewindOn ? '1' : '0');
+    if (!force && sig === rewindBtnLast) return;
+    rewindBtnLast = sig;
+    if (b.classList) {
+      b.classList.toggle('disabled', !okNow);
+      b.classList.toggle('on', rewindOn);
+    }
+    b.disabled = !okNow;
+    b.title = okNow
+      ? (rewindOn ? '回退中：在图表上点一根更早的 K 线作为新的起点（Esc / 右键取消）'
+        : '回退：选一根更早的 K 线作为新的起点，从那里重新开始回放')
+      : (pos ? '回退：持仓中不可用（请先平仓）' : '回退：没有可回退的 K 线');
+  }
+
+  /* ============ 随机起点的可用态（G192，2026-12-02）============
+   * 用户要求：「当用户有持仓时，禁用『随机起点』触发，避免误触；无持仓时保持原逻辑可用」。
+   * 为什么必须有这条闸：随机起点 → setStart → resetReplay → resetEngineKeepFee
+   *   **会把引擎整个重建**（持仓 / 挂单 / 浮动盈亏一起没了），而且**不会归档**那笔交易 ——
+   *   持仓还在的时候误触一下，等于把正在做的单子连根拔掉、还查不到记录。
+   * 闸门做法与 #btnRewind（G161）完全一致，两处不要各写一套：
+   *   ① disabled + .disabled 类 + 说明性 title —— 真按钮点不动；
+   *   ② randomStart() 内部再守一道 —— 程序化入口（快捷键 / 控制台 / 自动化）同样拦住。
+   * 同步点挂在 frame() 的渲染节拍上：持仓出现在撮合、跳转、换数据各条路径上，
+   *   与其挨个接线，不如按签名比对（没变就不碰 DOM）。 */
+  function randomStartBlockReason() {
+    if (hasOpenPosition()) return 'position';
+    if (state.data.length < 10) return 'nodata';
+    return null;
+  }
+  function syncRandomBtn(force) {
+    var b = $('btnRandom');
+    if (!b) return;
+    var why = randomStartBlockReason();
+    var okNow = !why;
+    var sig = (okNow ? '1' : '0') + (why || '');
+    if (!force && sig === randomBtnLast) return;
+    randomBtnLast = sig;
+    if (b.classList) b.classList.toggle('disabled', !okNow);
+    b.disabled = !okNow;
+    b.title = okNow
+      ? '在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始'
+      : (why === 'position' ? '随机起点：持仓中不可用（请先平仓）' : '随机起点：数据不足');
+  }
+
+  /* ============ 播放前的止损守卫（G140，2026-11-22）============
+   * 用户要求：「开仓后，必须设置止损后才能进行播放，否则无法播放」。
+   * 判定口径：**任一未平仓的持仓组**只要没有有效止损（sl 为空或 ≤ 0）就拦住推进。
+   *   组级 sl 由 engine.positionGroups() 汇总 —— 同一 groupId 的成员共用一条止损
+   *   （modifyPosition 是合并组口径，逐笔 positions 上的值也一致），所以查组就够。
+   *   挂单不算「已开仓」，不参与判定。
+   * 拦截点选在 step()：它是**唯一**的「往前推进一根」入口（空格单击 + 长按连播都走它）；
+   *   日期跳转 / 复盘跳转 / 对外 seek 句柄都不经过这里，因此不会连坐。
+   *   ★ 只拦正向（n > 0）：往回退不拦 —— 否则连回头看一眼之前的行情都不行。
+   * ★ 必须给一条 toast：静默阻断最容易让人以为空格键坏了（这与 G102「间隔不足不提示」不同，
+   *   那条是「按太快」，这条是「缺前置条件」，不说用户根本无从知道差什么）。 */
+  function missingStopGroup() {
+    var gs = engine.positionGroups();
+    for (var i = 0; i < gs.length; i++) {
+      if (!(gs[i].sl != null && gs[i].sl > 0)) return gs[i];
+    }
+    return null;
+  }
+  function stopGuardBlock() {
+    toast('请先设置止损后再播放（拖动均价线即可设置止损）');
+    return true;
+  }
+
+  /* ============ 持仓中禁止长按连播（G146，2026-11-23）============
+   * 用户要求：「当我持仓时，不允许长按快速播放」。
+   * 与 G140 是两道**互不取代**的闸：G140 管「能不能往前推」（缺止损就一步都不许走），
+   * 本闸管「能不能连推」（持仓期间只许逐根单击，不许按住刷屏）。
+   * ★ 只管长按通道：单击是「看下一根」的基本操作，持仓时照样能用（受 0.5 秒闸约束）。
+   * ★ 判定只看「有没有未平仓持仓」，与 sl / tp 设没设无关 —— 设了止损也照样不给连播。 */
+  function hasOpenPosition() {
+    return engine.positionGroups().length > 0;
+  }
+
   /* 2026-09-24 六次调整（用户要求）：togglePlay / play / pause / setPlayVisual 四个函数
      连同 ▶ 按钮、10x 倍速、帧循环自动推进一起整体删除，回放不再有「自动播放」。
      回放只能逐根前进 —— step()（空格 / 长按空格）是唯一的推进入口。 */
   function step(n) {
-    if (n > 0) state.follow = true;   // 手动向前推进时自动跟随最新K线
+    if (n > 0) {
+      if (missingStopGroup()) return stopGuardBlock();   // 持仓没设止损：不推进（G140）
+      state.follow = true;   // 手动向前推进时自动跟随最新K线
+      /* ★ G189（2026-12-01）切到大周期后「下一步先补完当前K线」：
+       * 切周期时 basePos 原样保留，落点常常在某个大周期桶的**中间**
+       * （例：5 分播到 10:37 切 1 时 → 当前那根 10:00 的 1 时 K 只走了 38/60）。
+       * 此时 seek(idx+1) 会走 forwardSeek → 先 completePartial() 补完当前桶，
+       * 再顺带前进一步 —— 用户按一次空格，看到的是「当前K线瞬间完成 + 又跳出一根」。
+       * 按需求：这一步只把当前 K 线播完、停在这一根上，再按一次才进下一根。
+       * 判据用 capIdx（当前桶是否被截断），与 applyCapAtCurrent / seek(idx) 同一口径。 */
+      if (state.capIdx >= 0 && state.capIdx === state.idx) {
+        seek(state.idx);   // target === idx → 内部走 completePartial()，只补完不前进
+        return;
+      }
+    }
     seek(state.idx + n);
   }
+
+  /* ============ 空格：单击一步 / 长按连播（G101，2026-11-06）============
+   * 用户要求（2026-11-23 最新口径）：单击空格 = 播放一次，**两次单击之间至少隔 0.5 秒**；
+   * 长按空格 = 连续播放；两种交互互不干扰。
+   * 间隔沿革：G101 五秒 → G105 四秒 → G109 一秒 → G128 半秒 → G129 全撤（0）→
+   *   G145 恢复 0.2 秒 → **G146 改 0.5 秒**（用户 2026-11-23：「改为0.5s，且当我持仓时，不允许长按快速播放」）。
+   *   ★ 只动了「单击闸」，长按门槛 350ms 与连播节拍 100ms 一律不变 —— 那两条是「长按多快」，
+   *     跟两次单击之间隔多久没半点关系，别顺手一起动。
+   *   ★ 0.5 秒是**下限**不是节拍：慢于此爱怎么点怎么点，快于此的那一下直接作废
+   *     （不推进、也不吭声，见 G102）。想连着推就按住长按，或等这 0.5 秒过去。
+   *
+   * 判定方式（只看「按住多久」，不猜意图）：
+   *   · 空格 keydown = 一次按下的开始，当场按**单击**处理（立即 step 一根并记下时刻）
+   *     —— 「点一下就走一根」是绝大多数操作，不能让它干等长按判定；
+   *   · 按住不松、到 SPACE_HOLD_MS 还没收到 keyup → 升级为**长按**：立刻补一根，
+   *     之后每 SPACE_REPEAT_MS 一根，走的是连播通道，**完全不受 0.5 秒限制**；
+   *   · keyup / 窗口失焦 = 本次按下结束；若这次已是长按，**把单击冷却清零** ——
+   *     长按不占用单击额度，松手后想单点立刻就能点（互不干扰①）；
+   *   · 冷却期内的按下（G146 起默认就有 0.5 秒冷却；SPACE_GAP_MS = 0 时才不存在）：
+   *     这一下不算单击（不推进、也不吭声），但**照样可以升级成长按**（互不干扰②；G146 持仓时不升级）。
+   * · **G146 起持仓不连播**：到长按门槛时若还有未平仓持仓，本次按住就地收摊
+   *   （spaceDownAt 归零、holding() 立刻 false），只留 keydown 那一下单击；缺止损时
+   *   step() 那条提示已经说过原因，不叠第二条；单击通道完全不受影响。
+   *   G140 管「能不能推」，G146 管「能不能连推」，两道闸各管一段、别互相顶替。
+   * · 浏览器自带的按键自动重复（e.repeat）一律忽略：连播节拍只由本文件驱动，
+   *   否则系统 repeat 会和这里的节拍叠成双倍速，且不同系统的 repeat 频率还不一样。
+   * · 节拍挂在 frame() 的 rAF 上（不另开 setTimeout）：页面切到后台 rAF 停摆，
+   *   回放不会在后台偷偷推进；测试里 pump(n) 一帧一帧推，长短按都能精确复现。 */
+  var SPACE_GAP_MS = 500;        // 两次「单击」之间的最小间隔（毫秒）｜G145：0→200，G146：200→500（G129 曾取消）
+  var SPACE_HOLD_MS = 350;       // 按住超过它就判定为长按
+  var SPACE_REPEAT_MS = 100;     // 长按连播的步进节拍（≈ 10 根/秒）
+  var spaceDownAt = 0;           // 本次按下的时刻（0 = 没按住）
+  var spaceLong = false;         // 本次按下是否已升级为长按
+  var spaceLastTick = 0;         // 连播上一次步进的时刻
+  var spaceSingleAt = 0;         // 上一次被接受的单击时刻（冷却基准；0 = 没有冷却）
+
+  /* 单调时钟：优先 performance.now（与 rAF 同源，不受系统改时间影响） */
+  function spaceNow() {
+    return (typeof performance !== 'undefined' && performance && performance.now)
+      ? performance.now() : Date.now();
+  }
+  /* 还能不能往前推一根：停在数据末尾、或**持仓还没设止损**（G140）就没得推。
+   * 长按连播的节拍也查这里 —— 缺止损时按住不放会在原地停住，不会每 100ms 刷一次提示。
+   * ★ 这里**不**管「持仓不给连播」（G146）：本函数是 G140「能不能推」的共用口径，
+   *   把「能不能连推」混进来会让两种语义纠缠，长按也会停得没有理由（不弹提示）。 */
+  function spaceCanStep() {
+    if (!state.data.length || state.idx >= state.data.length - 1) return false;
+    return !missingStopGroup();
+  }
+
+  function spaceKeyDown(e) {
+    if (e && e.repeat) return;                       // 系统自动重复：不听，节拍交给 spaceTick
+    var now = spaceNow();
+    /* 同一次按住的重复事件（个别环境丢了 keyup 也能自愈）：2 秒内的再次按下不算新的一次 */
+    if (spaceDownAt && now - spaceDownAt < 2000) return;
+    spaceDownAt = now;
+    spaceLong = false;
+    spaceLastTick = now;
+    /* 距上一次被接受的单击已满 SPACE_GAP_MS（G146：500ms；若改回 0，条件恒真 = 不设上限） */
+    if (!spaceSingleAt || now - spaceSingleAt >= SPACE_GAP_MS) {
+      spaceSingleAt = now;
+      step(1);
+      return;
+    }
+    /* 2026-11-06（G102）：这一下**作废但不弹提示** —— 用户要求去掉「间隔不足」那条轻提示条。
+     * 行为完全不变（idx 不动、也不吃额度），只是不再说话；想连续推进就按住不放。 */
+  }
+  function spaceKeyUp() {
+    if (!spaceDownAt) return;
+    var wasLong = spaceLong;
+    spaceDownAt = 0;
+    spaceLong = false;
+    if (wasLong) spaceSingleAt = 0;                  // 长按不占单击额度
+  }
+  /* 每帧调用：判定「按住 → 长按」，并按节拍连播 */
+  function spaceTick() {
+    if (!spaceDownAt) return;
+    /* 回退待选态（G161）：正在挑起点，任何"往前推一根"都不能发生 ——
+     * 连播状态一并收摊（spaceDownAt 归零），退出回退后要重新按空格才继续。 */
+    if (rewindOn) { spaceDownAt = 0; spaceLong = false; return; }
+    var now = spaceNow();
+    if (!spaceLong) {
+      if (now - spaceDownAt < SPACE_HOLD_MS) return; // 还没到长按门槛
+      /* G146：持仓中不给连播。keydown 那一下单击已经走过了，这里到门槛就直接收摊 ——
+       * spaceDownAt 归零 ⇒ holding() 立刻 false，不会每帧空转重判。
+       * ★ 缺止损时 step() 那条 toast 已经把原因说清了，这里别再叠第二条。 */
+      if (hasOpenPosition()) {
+        spaceDownAt = 0;
+        spaceLong = false;
+        if (!missingStopGroup()) toast('持仓中不支持长按连播，请逐根单击播放');
+        return;
+      }
+      spaceLong = true;
+      spaceLastTick = now;
+      if (spaceCanStep()) step(1);                   // 长按的第一根
+      return;
+    }
+    if (now - spaceLastTick < SPACE_REPEAT_MS) return;
+    spaceLastTick = now;
+    /* G146 兜底：连播途中开了仓（面板挂着的单成交等），立刻停手、不吭声 */
+    if (hasOpenPosition()) { spaceDownAt = 0; spaceLong = false; return; }
+    if (spaceCanStep()) step(1);
+    else { spaceDownAt = 0; spaceLong = false; spaceSingleAt = 0; }   // 到底就停，别空转
+  }
   function resetReplay() {
+    /* 回退待选态（G161）：任何"换起点 / 换数据 / 换周期"的复位都意味着原先那根竖线指的
+     * 已经不是同一根 K 线了，模式必须先退干净。resetReplay 是这些路径的唯一汇合点
+     * （随机起点 / 起始日期 / 点历史记录 / 导入数据 / 切周期 / app.reset 都要过它），
+     * 所以守在这里一处就够。 */
+    if (rewindOn) rewindExit();
     /* 兼容直接改写 state.startIdx（测试/调试入口）：若与起点镜像不一致，视为指定新起点 */
     if (state.startIdx !== displayIndexFor(state.startBase)) {
       state.startBase = clamp(arriveBase(state.startIdx), 1, state.rawData.length);
@@ -2061,7 +2828,7 @@
     var sn = (state.tool !== 'select') ? snapPriceAt(x, y) : null;
     var py = sn ? sn.y : y;
     var pr = chart.priceAt(py);
-    // Shift 锁定水平：线段/趋势线/射线的后续点价格对齐首个点
+    // Shift 锁定水平：线段/趋势线的后续点价格对齐首个点
     if (shiftHeld && baseP != null && isHorizType(baseType)) pr = baseP;
     // K线中央竖轴吸附：锚点索引取整到最近K线中心（与十字光标 Math.round 吸附一致），
     // 保证箭头/端点/文字等落点精确落在K线的竖直中心轴线上，而非两根K线之间的位置
@@ -2213,6 +2980,21 @@
     requestRender();
   }
 
+  /* 放弃当前这次画线，回到普通光标（G152，2026-11-24）
+   * 右键（画线待画状态）与 Esc（有半成品时）共用这一套：
+   *   · 清 pending / drawArm —— 半成品不落地；state.tool 复位后 setTool 也会再清一次；
+   *   · setTool('select') 负责按钮高亮、光标形状、重绘；
+   *   · **不碰 drawings.items、不碰 selectedId** —— 已经画好的线一条都不动。
+   * 提示语与 Esc 原话一致（「已取消画线」），两条退出口径统一。 */
+  function cancelDrawTool() {
+    pending = null;
+    drawArm = null;
+    setTool('select');
+    closeCtxMenu();
+    requestRender();
+    toast('已取消画线');
+  }
+
   /* ================= 画图光标弱磁吸（OHLC） ================= */
   var SNAP_PX = 7;   // 弱磁吸阈值（像素）：仅在该范围内轻微吸附，超出则自由定位
   /* 返回光标附近最近的 K 线 开/收/低/高 价吸附点 {i,p,y,dist}，否则 null */
@@ -2236,7 +3018,25 @@
     return null;
   }
 
+  /* ================= 蘑菇箭头的横轴吸附（G120，2026-11-15） =================
+   * 箭头是「指着某一根 K 线」的单点图标，横轴（时间轴）落在哪根 K 线上就是它
+   * 全部的语义。所以它的索引**必须是整数**：
+   *   · 首次落点 —— drawPointAt 里的 Math.round（一直如此）；
+   *   · 二次交互 —— 拖锚点手柄 / 拖箭身同样取整（本函数），
+   *     目标位置永远吸附到最近一根 K 线的**中央竖轴**，不会停在两根 K 线之间的空隙。
+   * 两个方向的口径是分开的：横轴「必须对齐」（硬吸附，整根跳格），
+   * 纵轴仍是原来的 7px 弱磁吸（OHLC，超过阈值就自由），互不干涉。
+   * 夹到 [0, maxIndex]：吸附的前提是「那根 K 线真的存在」，
+   * 拖到数据两端之外的留白区时停在最边上那根，而不是吸出一个不存在的索引。 */
+  function arrowSnapIndex(x) {
+    var i = Math.round(chart.idxAt(x));
+    var hi = chart.maxIndex < 0 ? 0 : chart.maxIndex;
+    return clamp(i, 0, hi);
+  }
+
   /* ================= 图表内文字输入（替代 prompt，全屏下不退出） ================= */
+  /* 定位按 #canvasHost 算；锚点带周期无关的 bi，切周期后不漂。
+   * （2026-11-29：G169 为分屏右图加的 side / 时刻 t 两个参数已随分屏功能删除。） */
   function openTextEditor(sx, sy, i, pr, initial, item, bi) {
     var inp = $('drawTextInput');
     if (!inp) return;
@@ -2296,28 +3096,123 @@
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
-  /* 副图区（RSI 与 MACD 共用主图下方那一块，含它与主图之间的留缝）——
-   * 这里不参与任何**主图**交互：落笔、拖画线/挂单、右键下单、滚轮缩放、双击复位全部跳过，
-   * 与 TradingView 把副图当独立窗格的口径一致。十字光标与指标读数不受影响（chart 自己画的）。
-   * ★ 判定基准取「副图区 paneZone」而不是「RSI 副图」：只开 MACD 时同样要挡住 ——
-   *   否则鼠标停在 MACD 副图里滚轮会去缩放主图、右键会弹出下单菜单。 */
-  function inRsiPane(p) {
-    var z = chart.paneZone;
-    return !!(z && p.y >= z.y - chart.RSI_PANE_GAP / 2);
+  /* ================= 框选删除的选择框（G104） =================
+   * boxRect()：当前拖动中的选择框（屏幕坐标，已归一为 x0 ≤ x1 / y0 ≤ y1）。
+   *   拖动中与松手判定**共用这一个函数** —— 画出来的框与真正参与判定的框永远同一个。
+   * drawBoxSel()：把框画到画布上。挂在 drawingsRender 里（画线层之后、十字光标之前），
+   *   于是框压在 K 线与所有画线之上，不会被任何图形盖住 —— 这是「拖动时可见」的保证。
+   *   框本身也钳在主图区域内（起点/终点在 onDown/onMove 里已 clamp），并再套一层
+   *   plot 裁剪：即便将来有人放开 clamp，框也不会溢到右侧价格轴或副图上。 */
+  function boxRect() {
+    if (!drag || drag.mode !== 'boxSel') return null;
+    return {
+      x0: Math.min(drag.x0, drag.x1), y0: Math.min(drag.y0, drag.y1),
+      x1: Math.max(drag.x0, drag.x1), y1: Math.max(drag.y0, drag.y1)
+    };
+  }
+  function drawBoxSel(ctx, c) {
+    var r = boxRect();
+    if (!r) return;
+    var pl = c.plot;
+    var w = r.x1 - r.x0, h = r.y1 - r.y0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pl.x, pl.y, pl.w, pl.h);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255,90,90,.12)';
+    ctx.fillRect(r.x0, r.y0, w, h);
+    ctx.strokeStyle = '#ff5a5a';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    /* +0.5 让 1px 虚线压在设备像素中心（与 _knob / 测量框同一手法），否则虚线发虚 */
+    ctx.strokeRect(Math.round(r.x0) + 0.5, Math.round(r.y0) + 0.5, Math.round(w), Math.round(h));
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  /* ================= 触摸拖动（G182，2026-11-30） =================
+   * 需求原话：「请处理鼠标与触摸拖动」。
+   * 背景：整条画线交互链（onDown / onMove / onUp）原本只绑了 mouse 事件 ——
+   *   触屏上点一下还能靠浏览器合成的 mousedown / mouseup 蒙过去，但**拖动过程中
+   *   不会有 mousemove**（手指一移动就被浏览器当成滚动），于是「拖手柄」在手机上
+   *   要么纹丝不动、要么把整个页面滚走。这里把触摸翻译成同一套 onDown / onMove / onUp，
+   *   **不复制任何业务逻辑** —— 命中判定、边界钳制、增量模型全走原路，
+   *   以后改拖拽只改一处，鼠标和触摸同时生效。
+   *
+   * 三条口径：
+   *   ① **只有真的开始了一次拖拽才接管手势**（onDown 跑完 drag 非空才 preventDefault）。
+   *      没命中任何东西的手指滑动照旧留给浏览器 —— 不能让「在图上划一下」变成
+   *      「页面从此再也滚不动」。
+   *   ② 只认单指：多指（捏合）不接管，交给浏览器，免得和系统手势打架。
+   *   ③ touchend / touchcancel 一律收尾，哪怕中途冒出第二根手指 —— 否则拖拽态会
+   *      卡在 drag 上，之后随便一晃就继续拖（现实里最常见的一类「幽灵拖拽」）。
+   * 已知边界：只做「单指模拟鼠标」，不做双指缩放 / 惯性滑动 —— 本项目其余交互
+   *   （滚轮缩放、双击复位纵轴）本来就是桌面口径，移动端这边只要拖得动即可。 */
+  function bindTouchGestures() {
+    if (!canvas || !canvas.addEventListener) return;
+    var touchId = null;
+    var active = false;
+    function synth(t) {
+      return {
+        clientX: t.clientX, clientY: t.clientY,
+        button: 0, shiftKey: false, target: canvas,
+        preventDefault: function () { }, stopPropagation: function () { }
+      };
+    }
+    function findTouch(list, id) {
+      if (!list) return null;
+      for (var i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
+      return null;
+    }
+    function endTouch(t) {
+      if (!active) return;
+      active = false; touchId = null;
+      onUp(synth(t || { clientX: 0, clientY: 0 }));
+    }
+    canvas.addEventListener('touchstart', function (e) {
+      if (e.touches && e.touches.length > 1) { endTouch(e.changedTouches[0]); return; }
+      var t = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
+      if (!t) return;
+      onDown(synth(t));
+      if (drag) {                        // 真的进入了某个拖拽 / 画线态才接管手势
+        active = true; touchId = t.identifier;
+        if (e.preventDefault) e.preventDefault();
+      }
+    }, { passive: false });
+    canvas.addEventListener('touchmove', function (e) {
+      if (!active) return;
+      var t = findTouch(e.touches, touchId) || (e.changedTouches && e.changedTouches[0]);
+      if (!t) return;
+      if (e.preventDefault) e.preventDefault();
+      onMove(synth(t));
+    }, { passive: false });
+    canvas.addEventListener('touchend', function (e) {
+      if (!active) return;
+      var t = findTouch(e.changedTouches, touchId) || (e.changedTouches && e.changedTouches[0]);
+      if (e.preventDefault) e.preventDefault();
+      endTouch(t);
+    }, { passive: false });
+    canvas.addEventListener('touchcancel', function () {
+      endTouch(null);
+    }, { passive: false });
   }
 
   function bindChart() {
     canvas.addEventListener('mousedown', onDown);
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    bindTouchGestures();
     canvas.addEventListener('mouseleave', function () {
       cancelDrawArm();                       // 按下后移出图表：取消本次画线操作
-      chart.mouse = null; hoverOverlay = null; state.snap = null; requestRender(); updateLegend();
+      chart.mouse = null; hoverOverlay = null; state.snap = null;
+      /* 回退竖线跟着指针走，指针离场就没有"指着的那一根"了 —— 一并撤掉，
+       * 免得鼠标移到侧栏/顶栏后图表上还留着一根不知指向何处的线（模式本身不退）。 */
+      if (rewindOn) chart.rewindIdx = null;
+      requestRender(); updateLegend();
     });
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
       var p = mousePos(e);
-      if (inRsiPane(p)) return;              // 副图区滚轮不缩放主图
       chart.zoomAt(p.x, e.deltaY < 0 ? 1.12 : 1 / 1.12);
       // 滚轮缩放后的回卷跟随：复用 followLatest 的判断——
       // 只有当最新K线已越过「固定位置」右侧时才回卷到该位置；
@@ -2326,8 +3221,10 @@
       requestRender();
     }, { passive: false });
     canvas.addEventListener('dblclick', function (e) {
+      /* 回退待选态（G161）：双击不打开文字编辑 / 斐波那契比例面板 ——
+       * 挑起点时双击多半只是手抖，弹出编辑器会把竖线抢掉。 */
+      if (rewindOn) return;
       var p = mousePos(e);
-      if (inRsiPane(p)) return;              // 副图区双击无操作（复位纵轴只针对价格轴）
       // 双击价格轴：纵轴复位（缩放与平移一起清零，并恢复「固定」= 区间交回自动计算）
       if (chart.hitAxisY(p.x)) {
         chart.resetPriceZoom();
@@ -2336,7 +3233,13 @@
         toast('纵轴已复位（恢复自动区间）');
         return;
       }
-      var hit = drawings.hitTest(chart, p.x, p.y);
+      /* 双击止盈线 = 只删这一条（G192，2026-12-02）。
+       * 位置必须排在画线 hitTest **之前**：止盈线是持仓浮层，压在 K 线与画线之上
+       * （与右键菜单同一优先级）—— 双击它的人要的是「删这条线」，
+       * 不该被下面那条画线的编辑器接走。 */
+      var ovH = overlayHitTest(p.x, p.y);
+      if (ovH && ovH.kind === 'position' && ovH.part === 'tp') { removeTpLineAt(ovH); return; }
+      var hit = drawings.hitTest(chart, p.x, p.y, 'L');
       if (!hit) return;
       var it = drawings.getById(hit.id);
       if (!it) return;
@@ -2350,14 +3253,40 @@
     });
     canvas.addEventListener('contextmenu', function (e) {
       e.preventDefault();
+      /* 回退待选态（G161）：右键 = 放弃这次回退，回到普通光标（与 Esc 同一条出口）。
+       * 位置必须在「画线待画 → 取消画线」和「弹下单菜单」之前：抢在弹出
+       * 「限价 xx / 突破 xx」之前收掉，想取消的人才不会顺手点成挂单。 */
+      if (rewindOn) { rewindExit(); return; }
+      /* 画线「待画」状态下，右键 = 放弃当前画线、回到普通光标（G152，2026-11-24）
+       * 需求（用户原话）：「当用户选择某种画线工具并进入待画状态后，点击右键应取消当前画线
+       *   待画状态并恢复到普通光标/选择状态，而不是执行设置挂单逻辑。」
+       * 判据只看 state.tool：既含「刚点工具、还没落第一个点」，也含「落了一个点、没画完」。
+       * ★ 拦截点必须在 openCtxMenu 之前：否则会先弹出「限价 xx / 突破 xx」，
+       *   想放弃画线的人很容易顺手点成挂单。
+       * ★ select 状态下这段完全不进 —— 空白处右键照旧弹挂单菜单、命中画线照旧弹锁定菜单，
+       *   已有画线一条都不动（cancelDrawTool 只清 pending / drawArm，不碰 drawings.items）。 */
+      if (state.tool !== 'select') { cancelDrawTool(); return; }
       var p = mousePos(e);
-      if (inRsiPane(p)) return;              // 副图区不出下单菜单（那里的 y 换算不出有意义的价格）
+      /* MACD 副图区（G155）：右键不弹任何菜单。那里的一条横线换算不出主图价格 ——
+       * 若照旧弹「限价 xx / 突破 xx」，用户会拿着一个越界价下单；画线也不该落在副图里。 */
+      if (typeof chart.inMacdPane === 'function' && chart.inMacdPane(p.x, p.y)) {
+        closeCtxMenu();
+        return;
+      }
       // 命中挂单线 → 菜单仅「撤销此挂单」；命中空白图表 → 菜单仅「限价/突破」下单（均不显示价格）
       var hit = overlayHitTest(p.x, p.y);
+      /* 命中止盈线（G187，2026-12-01）→ 直接弹「平仓数量」面板，改的是**这一条**线的减仓量。
+       * 排在挂单 / 画线之前：止盈线是持仓上的浮层，右键它的人的预期就是「改它」，
+       * 不该再套一层「限价做多」的菜单。 */
+      if (hit && hit.kind === 'position' && hit.part === 'tp') {
+        closeCtxMenu();
+        openTpQtyModal(hit.gid, hit.tier == null ? 0 : hit.tier);
+        return;
+      }
       var orderId = (hit && hit.kind === 'order') ? hit.id : null;
       /* 命中画线 → 菜单变成「锁定 / 解除锁定」一项（2026-11-01）。
        * 挂单线仍排在最前：它只有 6px 的命中带，被画线抢走的话「撤销此挂单」就没法用了。 */
-      var dh = (orderId == null) ? drawings.hitTest(chart, p.x, p.y) : null;
+      var dh = (orderId == null) ? drawings.hitTest(chart, p.x, p.y, 'L') : null;
       openCtxMenu(p.x, p.y, chart.priceAt(p.y), orderId, dh ? dh.id : null);
     });
     // 图表内文字输入框：回车仅换行（textarea 默认行为，不拦截）；Esc 取消；点击输入框外（失焦）提交确认
@@ -2496,6 +3425,15 @@
     submitCtxOrder(parts[0], parts[1]);
   }
 
+  /* 突破单方向判定（右键下单用）：买入价高于现价 = 向上突破（stop），低于现价 = 回踩限价（limit）；
+   * 卖出反之。与精简前「开仓条件」面板里的判定**逐字一致**，保证右键下单的成交类型不变。 */
+  function ctxOrderType(side, price) {
+    var cur = engine.price();
+    if (cur == null || !(price > 0)) return 'stop';
+    if (side === 'buy') return price > cur ? 'stop' : 'limit';
+    return price < cur ? 'stop' : 'limit';
+  }
+
   function submitCtxOrder(type, side) {
     /* 2026-11-04 精简版：不再过「开仓条件」面板，直接按右键点中的那一档提交。
      * 单型沿用原判定（价位与现价的高低关系定 stop / limit），成交口径与精简前一致。 */
@@ -2510,17 +3448,64 @@
 
   function onDown(e) {
     if (e.button !== 0) return;
+    /* 每次按下先撤掉拉伸柄高亮：万一上一次松手走的是非常规路径，这里兜底（G182） */
+    drawings.pnlEdgeActive = false;
     // 文字编辑器打开时，先提交/关闭，避免重复触发
     if ($('drawTextInput') && $('drawTextInput').classList.contains('on')) { commitText(); return; }
     shiftHeld = e.shiftKey;
     var p = mousePos(e);
     lastMouse = { x: p.x, y: p.y };
 
+    /* 回退待选态（G161）：这一下左键就是「选定这根」，其余一切操作都不参与 ——
+     * 不选画线、不拖挂单线、不平移、不缩放纵轴。放在最前面是必须的：
+     * 竖线压在哪根 K 线上往往正好也压着某条均线/画线，若让下面的命中分支先跑，
+     * 用户在"挑起点"时会把画线拖走。 */
+    if (rewindOn) {
+      var rwI = rewindTargetAt(p.x);
+      if (rwI == null) { toast('这里没有可选的 K 线'); return; }
+      rewindPick(rwI);
+      return;
+    }
+
     // 右侧价格轴：上下拖动缩放纵轴
     if (chart.hitAxisY(p.x)) { drag = { mode: 'axisY', lastY: p.y }; return; }
 
-    // RSI 副图区不落笔（画线 / 拖挂单 / 平移都在主图里进行）
-    if (inRsiPane(p)) return;
+    /* MACD 副图区（G155）：只接受「拖拽平移屏幕」这一种操作。
+     * 副图的纵轴是 MACD 读数，和主图价格不是同一个坐标系 —— 在这里落笔、选中画线、
+     * 拖挂单线、框选全都该无效，否则会拿一个越界的 y 去反算价格（算出几千点的胡话）。
+     * 位置在框选判定**之前**：CAPS 拉着框划过副图也不该把主图的画线删掉。 */
+    if (typeof chart.inMacdPane === 'function' && chart.inMacdPane(p.x, p.y)) {
+      drawings.selectedId = null;
+      state.snap = null;
+      drag = { mode: 'pan', lastX: p.x, lastY: p.y };
+      state.follow = false;
+      requestRender();
+      return;
+    }
+
+    /* ---------- 框选删除（G104）：CapsLock 按住 + 左键拖动 ----------
+     * 位置必须在「绘画线 / 选中画线 / 平移屏幕」三条分支**之前** —— 这是显式修饰键动作，
+     * 按下 CAPS 就等于声明「这一下我在框选」，于是：
+     *   · 画线工具激活时不会落笔（两段式的起点被跳过）；
+     *   · 按在一条画线上不会拖动它、也不改选中态；
+     *   · 在空白处按下也不平移屏幕。
+     * 两个「不抢」的例外都在上面已经返回：右侧价格轴（纵轴缩放）、
+     * 文字编辑器打开（先提交文字，避免重复触发）。
+     * 另外**画线层被 Tab 隐藏时不进框选**：「看不见的线条既看不见也点不中」这条老规矩优先，
+     * 盲删比盲拖危险得多 —— 隐藏态下 CAPS + 拖动退回原来的平移。
+     * 两段式画到一半的 pending 在这里丢弃（与按 Tab 隐藏时的处理同一口径）：
+     * 框选优先，半成品留着只会让「框」和「预览线」抢同一只鼠标。 */
+    if (capsHeld && !drawings.hidden) {
+      var plB = chart.plot;
+      pending = null;
+      drawArm = null;
+      state.snap = null;
+      var bx0 = clamp(p.x, plB.x, plB.x + plB.w);
+      var by0 = clamp(p.y, plB.y, plB.y + plB.h);
+      drag = { mode: 'boxSel', x0: bx0, y0: by0, x1: bx0, y1: by0 };
+      requestRender();
+      return;
+    }
 
     // 画线模式：两段式点击交互（第一次点击开始 → 再次点击确认）
     if (state.tool !== 'select') {
@@ -2537,7 +3522,7 @@
     if (oh) { drawings.removeMeasure(); drag = { mode: 'overlay', hit: oh, startY: p.y, moved: false, price: null }; return; }
 
     // 选中画线
-    var hit = drawings.hitTest(chart, p.x, p.y);
+    var hit = drawings.hitTest(chart, p.x, p.y, 'L');
     if (hit) {
       if (drawings.getById(hit.id).type !== 'measure' && drawings.removeMeasure()) requestRender();
       drawings.selectedId = hit.id;
@@ -2570,15 +3555,31 @@
        * 不会缩放/平移，用起始量算比例才不会有漂移；且**不读 state.snap**，
        * 文字缩放是纯几何缩放，磁吸到 K 线价位只会让框抖。 */
       var tmode = (it.type === 'text' && hit.handle === drawings.TEXT_SCALE_HANDLE) ? 'textScale' : null;
+      /* 盈亏工具右边界水平拉伸柄（G182，2026-11-30）：handle = -8。
+       * 与 handle 1/2（拖止盈/止损端点，横纵通吃）分开：这一枚**只改水平**，
+       * 价格的写入一个字节都没有 —— 用户要求「保持上下界数值不变」。 */
+      var pmode = (isPnlType(it.type) && hit.handle === drawings.PNL_EDGE_HANDLE) ? 'pnlEdge' : null;
       /* 2026-09-20 晚：旧版在这里会顺手把历史遗留的小数索引取整回 K 线中心——
        * 那是「二次交互锁中心」机制的一部分。现在二次交互完全自由（小数索引合法），
        * 该规范化随之删除；历史数据里的小数索引原样保留、拖动如常。 */
       drag = {
-        mode: rmode || tmode || (hit.handle >= 0 ? 'handle' : 'body'),
+        mode: rmode || tmode || pmode || (hit.handle >= 0 ? 'handle' : 'body'),
         id: hit.id, handle: hit.handle,
+        /* 蘑菇箭头标记（G120）：拖动中横轴要硬吸附到 K 线中央，光标也跟着锁，
+         * 见 arrowSnapIndex。按下时判一次类型即可，拖动过程中类型不会变。 */
+        arrow: isArrowType(it.type),
         start: { x: p.x, y: p.y },
         orig: JSON.parse(JSON.stringify({ p1: it.p1, p2: it.p2, p3: it.p3 }))
       };
+      if (pmode) {
+        /* 拉伸柄的起始几何一次量好：
+         *   edgePx —— 按下那一刻右边界的像素位置（增量模型用，见 G174 的抓取偏移）；
+         *   gapI   —— 右边界与左边界的最小间隔（1 根；起始就很窄时不超过它本身，
+         *             否则第一次移动就会被反向撑开、看着像「一按下边就跳」）。 */
+        drag.edgePx = chart.x(it.p2.i);
+        drag.gapI = Math.min(1, Math.abs(it.p2.i - it.p1.i));
+        drawings.pnlEdgeActive = true;      // 视觉反馈：拖动中柄填半透明同色 + 描边加粗
+      }
       if (tmode) {
         var tr0 = drawings._textRect(chart, it);
         drag.scale0 = drawings.textScale(it);              // 本次拖拽的基准倍数（不累乘）
@@ -2603,6 +3604,17 @@
     lastMouse = { x: p.x, y: p.y };
     if (e.clientX != null) lastMoveEvt = { clientX: e.clientX, clientY: e.clientY };
     var inside = p.x >= 0 && p.y >= 0 && p.x <= chart.w && p.y <= chart.h;
+    /* 回退待选态（G161）：这一格只做一件事 —— 让竖线吸附到指针最近的那一根 K 线。
+     * 下面那一整套十字光标 / 磁吸 / 命中 / 拖动分支一概不进：回退态的鼠标只有一个含义
+     * （挑一根），两种光标叠在一起只会让人猜自己在干什么。 */
+    if (rewindOn) {
+      chart.mouse = null;
+      chart.rewindIdx = inside ? rewindTargetAt(p.x) : null;
+      hoverOverlay = null; drawings.hoverId = null; state.snap = null;
+      updateLegend();
+      requestRender();
+      return;
+    }
     /* 光标横向吸附：**仅在未拖动时生效** —— 十字光标 x 对齐最近K线的中央竖轴
      * （最小步进 = 一根K线宽），游标不会落在K线之间的空隙；纵向 y 始终自由。
      *
@@ -2611,21 +3623,59 @@
      *   手上就是一卡一卡的顿挫。拖动是鼠标的直接延伸，必须逐像素连续跟随。
      * 2026-09-20 晚：松手也不再吸附回 K 线中心（用户要求二次交互完全自由），
      *   早先的「松手吸附 + 金色提示线」机制已整体删除；拖动中与松手后的锚点
-     *   都可以落在两根K线之间。松手后 drag 清空，十字光标恢复横向吸附。 */
+     *   都可以落在两根K线之间。松手后 drag 清空，十字光标恢复横向吸附。
+     * 2026-11-15（G120）：**唯一例外是蘑菇箭头** —— 用户要求「箭头二次交互仍然保持
+     *   横轴磁吸」。箭头是单点图标，压在哪根 K 线上就是它指着哪根，横轴必须对齐，
+     *   跳格带来的顿挫在这里是预期手感（它的语义就是「一格一根 K 线」）。
+     *   其余图形（线段 / 测量 / 斐波 / 矩形 / 文字）仍按上面那条规矩自由拖动。 */
     var mx = p.x;
-    var snapX = !drag && state.snapCursor;
+    /* 正在二次交互一枚蘑菇箭头时（拖锚点手柄 / 拖箭身），下面那段拖动分支的
+     * 横轴是**硬吸附**的（arrowSnapIndex，整根 K 线跳格）。光标必须跟着落到同一根
+     * K 线中心，否则「箭头踩着格子、光标浮在格子之间」，看着就像根本没吸上。 */
+    var arrowDrag = !!(drag && drag.arrow && (drag.mode === 'handle' || drag.mode === 'body'));
+    var snapX = arrowDrag || (!drag && state.snapCursor);
     if (inside && snapX) {
       var pl0 = chart.plot;
-      if (p.x >= pl0.x && p.x <= pl0.x + pl0.w) mx = chart.x(Math.round(chart.idxAt(p.x)));
+      if (p.x >= pl0.x && p.x <= pl0.x + pl0.w) {
+        mx = chart.x(arrowDrag ? arrowSnapIndex(p.x) : Math.round(chart.idxAt(p.x)));
+      }
     }
+    /* MACD 副图区（G155）：这一格只做两件事 —— 平移屏幕、看读数。
+     * 悬停不再去 hitTest 主图的画线 / 挂单（副图里的 y 换算不出主图价格），
+     * 画线预览也走不到这里；十字光标的右轴读数由 chart._crosshair 按区域切换。 */
+    var inMacdPaneNow = (typeof chart.inMacdPane === 'function') && chart.inMacdPane(p.x, p.y);
     chart.mouse = inside ? { x: mx, y: p.y } : null;
     updateLegend();
+
+    /* ---------- 框选删除（G104）：拖动中的选择框 ----------
+     * 只更新框的两个角，**别的一概不做** —— 不平移、不磁吸、不命中、不碰 pending；
+     * 删除动作一律留到 mouseup（onUp 的 boxSel 分支），拖动过程零副作用，
+     * 于是「拖到一半反悔」仍有退路：把鼠标拖回起点附近再松开，框小于阈值即按点击处理、什么都不删。
+     * 终点同样钳在主图区域内：拖到画布外时框贴着主图边缘停住，
+     * 不会因为坐标跑到价格轴/副图上而让「框」和「实际判定范围」对不上。 */
+    if (drag && drag.mode === 'boxSel') {
+      var plBx = chart.plot;
+      drag.x1 = clamp(p.x, plBx.x, plBx.x + plBx.w);
+      drag.y1 = clamp(p.y, plBx.y, plBx.y + plBx.h);
+      state.snap = null;
+      requestRender();
+      return;
+    }
 
     // 弱磁吸：画图工具激活 或 正在拖动图形/挂单线（二次编辑）时，
     // 光标价格轻微吸附到该 K 线 开/收/低/高 价（阈值内，不强制对齐）
     state.snap = null;
-    var editDrag = drag && (drag.mode === 'handle' || drag.mode === 'body' || drag.mode === 'overlay');
-    if (inside && !inRsiPane(p) && (state.tool !== 'select' || editDrag)) {
+    /* 二次交互 = 已经画好的图形再拖一次。**白名单必须与 onDown 里真正派生的
+     * drag.mode 一一对应** —— 漏一个，那一类图形就整类失去磁吸。
+     * 矩形正是这样丢的（2026-11-15 修）：rectMove / rectSide / rectCorner 三条
+     * 路径都是「选中后拖」，当时只有 handle / body / overlay 在册，于是矩形的整体
+     * 拖动与四角缩放全程 state.snap = null；而下面那些分支又老老实实读 state.snap，
+     * 读到的永远是 null，表现就是「矩形怎么拖都不吸」。
+     * pan / axisY / boxSel / textScale 不在此列：前三个不编辑图形；文字缩放是纯几何
+     * 缩放，吸到 K 线价位只会让框抖（onDown 里已写明它不读 snap）。 */
+    var editDrag = drag && (drag.mode === 'handle' || drag.mode === 'body' || drag.mode === 'overlay' ||
+      drag.mode === 'rectMove' || drag.mode === 'rectSide' || drag.mode === 'rectCorner');
+    if (inside && (state.tool !== 'select' || editDrag)) {
       var sn0 = snapPriceAt(p.x, p.y);
       if (sn0) {
         state.snap = sn0;
@@ -2633,8 +3683,8 @@
       }
     }
 
-    // 画线预览：跟随鼠标
-    if (pending) {
+    // 画线预览：跟随鼠标（MACD 副图里不给预览 —— 那里的 y 换算不出有效价格）
+    if (pending && !inMacdPaneNow) {
       var curP = chart.priceAt(p.y);
       if (state.snap) curP = state.snap.p;
       if (shiftHeld && pending.pts.length >= 1 && isHorizType(pending.type)) curP = pending.pts[0].p;
@@ -2644,13 +3694,20 @@
     }
 
     if (!drag) {
-      /* RSI 副图区不参与主图的 hover 命中（那里没有画线/挂单，光标也给默认箭头） */
-      if (inside && state.tool === 'select' && !inRsiPane(p)) {
+      if (inMacdPaneNow) {
+        /* 副图里既不悬停画线、也不给移动光标 —— 它不承接任何主图编辑 */
+        hoverOverlay = null;
+        drawings.hoverId = null;
+        canvas.style.cursor = 'default';
+        requestRender();
+        return;
+      }
+      if (inside && state.tool === 'select') {
         // 价格轴 / 挂单持仓线 / 画线 的光标反馈
         var onAxis = chart.hitAxisY(p.x);
         var oh = onAxis ? null : overlayHitTest(p.x, p.y);
         hoverOverlay = oh;
-        var hh = oh ? null : drawings.hitTest(chart, p.x, p.y);
+        var hh = oh ? null : drawings.hitTest(chart, p.x, p.y, 'L');
         drawings.hoverId = hh ? hh.id : null;
         /* ⚠ 光标语义必须按「命中的是什么图形」分开（2026-10-24 修）：
          * hitTest 里 body（整体）命中的编码同样是 -1，与矩形左上角 -1 撞车 ——
@@ -2659,12 +3716,15 @@
          * 缩放手柄淹没了。现在矩形专属的三种箭头先查出图形类型再判，其余一律 move。 */
         var hType = hh ? (drawings.getById(hh.id) || {}).type : null;
         var isRectHit = hType === 'rect';
+        var isPnlHit = hType === 'longpnl' || hType === 'shortpnl';
         /* 锁定的画线不给「可拖」光标（2026-11-01）：形状类光标一律退回默认箭头，
          * 鼠标扫过时一眼就知道这条动不了（但点得中 —— 能选中才有办法解锁）。 */
         var hLocked = !!(hh && drawings.isLocked(hh.id));
         if (onAxis) canvas.style.cursor = 'ns-resize';
         else if (hLocked) canvas.style.cursor = 'default';
         else if (hh && isRectHit && hh.handle === -5) canvas.style.cursor = 'ew-resize';   // 矩形左右拉伸区
+        /* 盈亏工具右边界拉伸柄（G182）：左右双向光标 —— 与矩形左右拉伸同一套语义 */
+        else if (hh && isPnlHit && hh.handle === drawings.PNL_EDGE_HANDLE) canvas.style.cursor = 'ew-resize';
         /* 矩形四角缩放：左上/右下 = 斜向光标，右上/左下 = 另一斜向（与左右拉伸区分） */
         else if (hh && isRectHit && (hh.handle === -1 || hh.handle === -3)) canvas.style.cursor = 'nwse-resize';
         else if (hh && isRectHit && (hh.handle === -2 || hh.handle === -4)) canvas.style.cursor = 'nesw-resize';
@@ -2672,6 +3732,9 @@
         else if (hh && hh.handle === drawings.TEXT_SCALE_HANDLE) canvas.style.cursor = 'nwse-resize';
         /* 其余命中（含已选中矩形的整块拖动区 -6、所有图形的本体）统一为 move */
         else canvas.style.cursor = (oh || hh) ? (oh ? 'ns-resize' : 'move') : 'default';
+        /* 框选模式（G104）：CAPS 按住时左键一律是框选，光标统一成十字 ——
+         * 否则悬停到某条画线上还会给 move / 缩放箭头，让人以为这一下是拖它。 */
+        if (capsHeld) canvas.style.cursor = 'crosshair';
       } else {
         hoverOverlay = null;
         drawings.hoverId = null;
@@ -2718,10 +3781,12 @@
             /* 拖端点（二次交互）：**全程自由**——索引不取整、松手也不吸附
              * （2026-09-20 晚用户要求：二次交互不需要锁定 K 线中心）。
              * 拖动中逐帧取整会导致最小步进=一整根 K 线（一卡一卡），早已废除；
-             * 现在连松手吸附也一并撤销，锚点落在哪就是哪，只受 7px 弱磁吸影响。 */
-            pt.i = chart.idxAt(p.x);
+             * 现在连松手吸附也一并撤销，锚点落在哪就是哪，只受 7px 弱磁吸影响。
+             * 2026-11-15（G120）：**蘑菇箭头除外** —— 它的横轴是硬吸附
+             * （arrowSnapIndex，落到最近一根 K 线的中央竖轴），理由见该函数。 */
+            pt.i = isArrowType(dh.type) ? arrowSnapIndex(p.x) : chart.idxAt(p.x);
             syncAnchorBi(pt);                      // 索引变更后同步规范坐标（周期无关）
-            /* Shift 水平约束：线段/趋势线/射线拖端点时，把「被拖端」的价格对齐「静止端」，
+            /* Shift 水平约束：线段/趋势线拖端点时，把「被拖端」的价格对齐「静止端」，
              * 两端等高 → 线段立即被拉平（无论原线段是否倾斜）。
              * 旧逻辑取的是被拖端自身的原价（价格不变），斜线段拖完仍然是斜的，故改为对齐静止端。
              * 静止端在拖动中不会被修改，因此直接读 dh 上的实时值即为它的原始价格。 */
@@ -2735,6 +3800,37 @@
             }
           }
         }
+      }
+    } else if (drag.mode === 'pnlEdge') {
+      /* 盈亏工具：右边界**水平拉伸**（G182，2026-11-30）
+       * ------------------------------------------------------------------
+       * 用户原话：「请在盈亏比工具当前指定的位置新增一个可左右拖拽的拉伸控件……
+       *   仅沿水平方向拉伸或调整区域位置，保持上下界数值不变，不影响纵向刻度、
+       *   已有数据和相关计算逻辑。」
+       *
+       * 只做一件事：把右边界索引改写为「起点像素 + 指针水平位移」反算出的索引。
+       *   · **p 一个都不写** —— 止盈价 / 止损价（上下界数值）恒定，于是
+       *     盈亏比 pnlRatio、右轴刻度、离场判定 pnlExit 的价位判断全都不受影响；
+       *   · 纵向位移**完全忽略** —— 拖歪了也不会改变矩形的上下宽度；
+       *   · 增量模型（同 G174 的矩形左右拉伸）：按下时记下边界的像素位置，之后
+       *     edgePx = 起点 + 指针位移。两者差的就是抓取偏移 —— 用户点在方头内侧几像素处，
+       *     旧式「把边界拽到光标上」会瞬移那几像素，增量模型则严格跟着手走。
+       *   · 边界：右侧最多到数据最后一根（再往右没有 K 线可算离场），
+       *     左侧至少留 gapI 根（与左边界重合时矩形退化、也算不出盈亏）；
+       *     在索引空间直接钳，不在像素里换算回来，免得带出 1e-15 级浮点尾巴。 */
+      var dpe = drawings.getById(drag.id);
+      if (dpe && dpe.p1 && dpe.p2) {
+        var edgePxE = drag.edgePx + (p.x - drag.start.x);
+        var loE = dpe.p1.i + drag.gapI;
+        var hiE = Math.max(loE, state.data.length - 1);
+        var tiE = chart.idxAt(edgePxE);
+        if (!(tiE > loE)) tiE = loE;
+        if (tiE > hiE) tiE = hiE;
+        dpe.p2.i = tiE;
+        if (dpe.p3) dpe.p3.i = tiE;
+        var biE = anchorBaseIndex(tiE);          // 周期无关坐标同步（切周期后复盘位置仍成立）
+        dpe.p2.bi = biE;
+        if (dpe.p3) dpe.p3.bi = biE;
       }
     } else if (drag.mode === 'textScale') {
       /* 文字框缩放：围绕**左上角定点**的等比缩放（拖右下角，左上角不动）。
@@ -2764,9 +3860,12 @@
           /* 盈亏工具：开仓/左边界固定，禁止整体平移（只能调整右边界） */
         } else if (isArrowType(db.type)) {
           /* 箭头是单点标记（图形整体以 p1 为中心）：拖动箭身时直接把箭头中心绑定到光标上，
-           * 横向**自由跟手**（不取整、松手也不吸附）、纵向取光标所在价位（磁吸优先）——
-           * 忽略抓取点偏移，箭头中心与十字光标逐帧重合、零滞后不错位。 */
-          db.p1.i = chart.idxAt(p.x);
+           * 忽略抓取点偏移，箭头中心与十字光标逐帧重合、零滞后不错位。
+           * 横轴（G120，2026-11-15 用户要求）：**硬吸附到最近一根 K 线的中央竖轴**
+           *   —— 箭头指着哪根 K 线就是它全部语义，落在两根 K 线之间等于指着空气；
+           *   与首次落点（drawPointAt 的 Math.round）同一口径，见 arrowSnapIndex。
+           * 纵轴：取光标所在价位（7px 内弱磁吸 OHLC，超出自由）。 */
+          db.p1.i = arrowSnapIndex(p.x);
           db.p1.p = state.snap ? state.snap.p : chart.priceAt(p.y);
           syncAnchorBi(db.p1);                 // 索引变更后同步规范坐标（周期无关）
         } else {
@@ -2803,9 +3902,23 @@
       if (rb) {
         var o1 = drag.orig.p1, o2 = drag.orig.p2;
         /* 抓取边在按下时一次性判定（用原始锚点位置），拖动过程中不再翻转，
-         * 否则边界互相越过会导致「抓的那条边」跳变 */
+         * 否则边界互相越过会导致「抓的那条边」跳变。
+         * ★ 2026-11-30（G174）修复：判据必须是**几何左右**，不能是「离 p1 近不近」——
+         *   p1 只是第一个落下的锚点。从右下往左上画出来的矩形，p1 就是**右边**那条边；
+         *   旧版这时抓右边会被判成「抓左边」，随后又照着「抓左就写 p1」去赋值，
+         *   于是把 p1（真正的右边缘）按最小宽度钳到左边界再加一根的位置
+         *   ⇒ 一按下右边缘就整条跳到左边缘、矩形塌成一条竖线（用户报的错位）。
+         *   现在同时记下「被抓那条竖边落在哪个锚点上」（grabIsP1），赋值只写它。 */
         if (drag.grabLeft == null) {
-          drag.grabLeft = Math.abs(drag.start.x - chart.x(o1.i)) <= Math.abs(drag.start.x - chart.x(o2.i));
+          var xL0 = chart.x(o1.i), xR0 = chart.x(o2.i);
+          var p1IsLeft = xL0 <= xR0;
+          drag.grabLeft = Math.abs(drag.start.x - Math.min(xL0, xR0)) <=
+                          Math.abs(drag.start.x - Math.max(xL0, xR0));
+          drag.grabIsP1 = (drag.grabLeft === p1IsLeft);       // 被抓竖边的锚点归属
+          /* 最小间距：1 根 K 线；但**绝不比矩形的起始宽度更宽** ——
+           * 窄矩形（起始宽度已不足 1 根）若还按 1 根钳，第一次 mousemove 就会被
+           * 反向撑开到 1 根、看着像「边缘凭空跳了一下」。 */
+          drag.gapI = Math.min(1, Math.abs(o2.i - o1.i));
         }
         if (drag.mode === 'rectMove') {
           var mdi = chart.idxAt(p.x) - chart.idxAt(drag.start.x);
@@ -2815,17 +3928,34 @@
           syncAnchorBi(rb.p1); syncAnchorBi(rb.p2);
         } else if (drag.mode === 'rectSide') {
           /* 左右拉伸：只更新被抓边界的索引，两端价格恒定（o1.p / o2.p 原样保留）。
-           * 尺寸下限 + 定向钳制：被抓边与对边至少相距 1 根 K 线，且只停在对边
-           * 的己侧——拖过对边时停在对边内侧一根处，不翻转、不缩成竖线。 */
-          var tx = chart.idxAt(p.x);
-          var fixI5 = drag.grabLeft ? o2.i : o1.i;          // 对边（固定侧）索引
-          if (drag.grabLeft ? tx > fixI5 - 1 : tx < fixI5 + 1) tx = drag.grabLeft ? fixI5 - 1 : fixI5 + 1;
-          if (drag.grabLeft) {
-            rb.p2.i = o2.i; rb.p2.p = o2.p;      // 右边界固定
-            rb.p1.i = tx; rb.p1.p = o1.p; syncAnchorBi(rb.p1);
+           * ★ G174：**增量模型**，不是「把边缘拽到光标上」—— 按下时记下被抓边的像素位置，
+           *   之后 edgePx = 起点 + 指针位移。两者差的就是**抓取偏移**：边线有 8px 宽的
+           *   拉伸带，用户点到边线内侧 3px 处，旧版第一次 mousemove 会让边线瞬移 3px 到
+           *   光标上；增量模型下边线严格跟着手的位移走，一像素都不跳。 */
+          var startEdgePx = chart.x(drag.grabIsP1 ? o1.i : o2.i);
+          var fixI5 = drag.grabIsP1 ? o2.i : o1.i;                 // 对边（固定侧）索引
+          var fixPx5 = chart.x(fixI5);                             // 对边（固定侧）像素
+          var edgePx = startEdgePx + (p.x - drag.start.x);
+          /* 尺寸下限 + 定向钳制：被抓边与对边至少相距 drag.gapI 根 K 线，且只停在对边
+           * 的己侧——拖过对边时停在对边内侧，不翻转、不缩成竖线。
+           * ★ 触到下限时**在索引空间直接取 fixI ± gapI**（不在像素里再换回来）：
+           *   下限是一个精确的索引值（1 根整），换算一圈会带出 1e-15 级的浮点尾巴，
+           *   断言「正好 1 根」的用例会红。 */
+          var tx;
+          if (drag.grabLeft ? edgePx > fixPx5 - drag.gapI * chart.cw
+                            : edgePx < fixPx5 + drag.gapI * chart.cw) {
+            tx = drag.grabLeft ? fixI5 - drag.gapI : fixI5 + drag.gapI;
           } else {
-            rb.p1.i = o1.i; rb.p1.p = o1.p;      // 左边界固定
+            tx = chart.idxAt(edgePx);      // x() 与 idxAt() 互为逆运算：不产生漂移
+          }
+          /* 固定侧原样写回（索引 + 价格），被抓侧只换索引 ——
+           * 写哪个锚点由 grabIsP1 决定，与「p1 是不是左边」彻底解耦。 */
+          if (drag.grabIsP1) {
+            rb.p1.i = tx; rb.p1.p = o1.p; syncAnchorBi(rb.p1);
+            rb.p2.i = o2.i; rb.p2.p = o2.p;
+          } else {
             rb.p2.i = tx; rb.p2.p = o2.p; syncAnchorBi(rb.p2);
+            rb.p1.i = o1.i; rb.p1.p = o1.p;
           }
         } else {
           /* 四角缩放：handle 按「外接盒几何方位」编码（-1 左上 / -2 右上 / -3 右下 / -4 左下）。
@@ -2854,12 +3984,15 @@
           }
           var fixI = drag.idxIsP1 ? o2.i : o1.i;            // 对角锚点：索引固定
           var fixP = drag.prcIsP1 ? o2.p : o1.p;            // 对角锚点：价格固定
-          /* 尺寸下限 + 定向钳制：宽度 ≥ 1 根 K 线、高度 ≥ 4px，且被拖边只停在对角的
-           * **己侧**——光标即使甩到对角另一边也不会翻转矩形、更不会缩成线/点。
+          /* 尺寸下限 + 定向钳制：宽度 ≥ drag.gapI 根 K 线（默认 1 根，窄矩形不撑开）、
+           * 高度 ≥ 4px，且被拖边只停在对角的**己侧**——光标即使甩到对角另一边也不会
+           * 翻转矩形、更不会缩成线/点。
            * ⚠ 方向必须来自被抓角的方位（drag.idxLeft / drag.prcTop），不能看光标
            * 在对角哪一侧——否则甩过对角的瞬间钳制方向反转，矩形会翻转。 */
           var cix = chart.idxAt(p.x);
-          if (drag.idxLeft ? cix > fixI - 1 : cix < fixI + 1) cix = drag.idxLeft ? fixI - 1 : fixI + 1;
+          if (drag.idxLeft ? cix > fixI - drag.gapI : cix < fixI + drag.gapI) {
+            cix = drag.idxLeft ? fixI - drag.gapI : fixI + drag.gapI;
+          }
           /* 价格钳制在像素空间做（priceAt↔y 互逆且单调）：弱磁吸价先转回像素，
            * 离对边不足 4px 就推到己侧 4px 处，再换算回价格 */
           var cpy = chart.y(state.snap ? state.snap.p : chart.priceAt(p.y));
@@ -2882,7 +4015,9 @@
       if (price > 0) {
         if (drag.hit.kind === 'order') engine.modifyOrder(drag.hit.id, { price: price });
         else if (drag.hit.part === 'sl') engine.modifyPosition(drag.hit.id, { sl: price });
-        else if (drag.hit.part === 'tp') engine.modifyPosition(drag.hit.id, { tp: price });
+        /* G187：拖的是**第几条**止盈线就改第几条 —— 不能走 modifyPosition，
+         * 那条路写的是第一档，拖第 2/3 条时会把第一条挪走（图上看着没动、实际改错档）。 */
+        else if (drag.hit.part === 'tp') engine.setTierPrice(drag.hit.gid, drag.hit.tier == null ? 0 : drag.hit.tier, price);
         else if (drag.hit.part === 'entry') {
           // 拖均价线：不立即生效，先记录预览价；超过阈值才算有意拖动
           if (Math.abs(p.y - drag.startY) > 4) drag.moved = true;
@@ -2894,6 +4029,9 @@
   }
 
   function onUp(e) {
+    /* 拉伸柄的高亮在任何 return 之前就要撤掉 —— 下面好几条分支会提前返回，
+     * 放在末尾会留下「松手了柄还亮着」的残影（G182）。 */
+    drawings.pnlEdgeActive = false;
     /* 用松开瞬间的鼠标坐标刷新 lastMouse：
      * 快速甩动/快速拖拽画线时，最后一次 mousemove 可能未及时送达，导致
      * onToolUp 里读到的 lastMouse 仍停留在起点附近，造成终点与起点几乎重合
@@ -2905,6 +4043,38 @@
     // 画线：松开鼠标 = 确认（未在按下状态则忽略，不影响拖拽逻辑）
     if (drawArm) { onToolUp(); }
     if (!drag) return;
+
+    /* ---------- 框选删除（G104）：删除只在这一处、只发生一次 ----------
+     * 顺序说明（每一句都有用）：
+     *   ① 先取框、先把 drag 清空 —— 本帧就要把选择框擦掉，不能等到函数末尾；
+     *   ② 框的宽高**都**小于 BOX_MIN → 视为「点了一下」，直接返回（不删、不报）；
+     *   ③ drawings.boxDelete 只做几何判定，锁定项单独计数、不进 ids；
+     *   ④ removeIds 负责真删 + 清掉指向已删项的 selectedId；
+     *   ⑤ 提示语区分三种结果：删了 N 条 / 只碰到锁定项 / 框里干干净净。
+     * 这里**不做任何"框选后自动改工具或选中态"的动作** —— 与「清空」按钮同一手感：
+     * 删完留在原来那个工具上，用户继续下一步。 */
+    if (drag.mode === 'boxSel') {
+      var rBox = boxRect();
+      drag = null;
+      state.snap = null;
+      requestRender();
+      if (!rBox) return;
+      /* 兜底：拖动途中按 Tab 把画线层藏了（正常情况下 toggleDrawingsVisible 已经把拖拽终止，
+       * 走不到这里）—— 隐藏态一律不删，绝不盲删。 */
+      if (drawings.hidden) return;
+      if ((rBox.x1 - rBox.x0) < BOX_MIN && (rBox.y1 - rBox.y0) < BOX_MIN) return;   // 只点了一下
+      var resBox = drawings.boxDelete(chart, rBox, 'L');
+      var nBox = drawings.removeIds(resBox.ids);
+      requestRender();
+      if (nBox) {
+        toast('已删除 ' + nBox + ' 条画线' + (resBox.locked ? '（' + resBox.locked + ' 条已锁定，保留）' : ''), 'ok');
+      } else if (resBox.locked) {
+        toast(resBox.locked + ' 条画线已锁定，需先右键「解除锁定」再删除');
+      } else {
+        toast('框选范围内没有画线');
+      }
+      return;
+    }
     if (drag.mode === 'overlay') {
       // 松手：若拖的是均价线，按拖动方向决定设置止盈还是止损（**整组生效**，2026-10-04）
       if (drag.hit.kind === 'position' && drag.hit.part === 'entry' && drag.moved && drag.price > 0) {
@@ -2913,12 +4083,38 @@
         for (var pi = 0; pi < gs.length; pi++) { if (gs[pi].id === drag.hit.gid) { pos = gs[pi]; break; } }
         if (pos) {
           var isTP = (pos.side === 'buy') === (drag.price > pos.avgEntry);
-          var patch = {};
-          patch[isTP ? 'tp' : 'sl'] = drag.price;
-          engine.modifyPosition(pos.members[0].id, patch);
-          /* 提示语同样只报点数（与图上标签一个口径，2026-10-19） */
-          toast('已设置' + (isTP ? '止盈 ' : '止损 ') + ptsTxt(drag.price, pos.avgEntry) + '点' +
-            (pos.members.length > 1 ? '（合并 ' + pos.members.length + ' 笔）' : ''), 'ok');
+          if (isTP) {
+            /* G187（2026-12-01）：止盈改成「N 条止盈线」——
+             * 该组**已经建过**止盈线、且按现有各档数量扣下来**还剩底仓**，这次拖动就是新建下一条
+             * （第 2、3、4 条）；否则视为修改第一条的价格。
+             * ★ 「建过几条」认 engine.tpTierSeq（只增不复用），不看当前还挂着几条：
+             *   第一条触发后会被移除，只看数组会把它当成「还没建过」，
+             *   第二条默认口径就从「全部剩余」退回「1 手」了（真机测出来的坑）。 */
+            var seqTier = (engine.tpTierSeq && engine.tpTierSeq[pos.id]) || 0;
+            var left = tpRemainAfterTiers(pos);
+            var hasTier = !!(pos.tps && pos.tps.length);
+            if (seqTier > 0 && left > 1e-9 && (hasTier ? pos.tps.length : 0) < 4) {
+              var ar = engine.addTpTier(pos.id, drag.price);
+              if (!ar.ok) { toast(ar.msg, 'err'); }
+              else {
+                toast('已添加止盈线 ' + (ar.idx + 1) + ' · ' + ptsTxt(drag.price, pos.avgEntry) +
+                  '（右键该线可设平仓数量）', 'ok');
+              }
+            } else {
+              if (seqTier > 0 && left <= 1e-9) {
+                toast('底仓已全部安排给现有止盈线，再拖＝改第一条的价格', 'err');
+              }
+              engine.modifyPosition(pos.members[0].id, { tp: drag.price });
+              toast('已设置止盈 ' + ptsTxt(drag.price, pos.avgEntry) +
+                (pos.members.length > 1 ? '（合并 ' + pos.members.length + ' 笔）' : ''), 'ok');
+            }
+          } else {
+            /* 提示语同样只报点数（与图上标签一个口径，2026-10-19）；
+             * 2026-11-22 起不再带「点」字，纯数字 */
+            engine.modifyPosition(pos.members[0].id, { sl: drag.price });
+            toast('已设置止损 ' + ptsTxt(drag.price, pos.avgEntry) +
+              (pos.members.length > 1 ? '（合并 ' + pos.members.length + ' 笔）' : ''), 'ok');
+          }
         }
       }
       saveSnapshot(state.idx);
@@ -2931,9 +4127,81 @@
     requestRender();
   }
 
+  /* ---- 多档止盈的派生计算（G187，2026-12-01）----
+   * 引擎只存「档位 + 数量」，这两件事在 UI 侧现算：
+   *   ① tierQtyOf：某一档实际会平多少 —— **规则必须与 js/trading.js 的 _tierQty 逐字一致**，
+   *      否则「还能不能拖出下一条」的判断会和真实触发对不上（一个说还有底仓、一个已经平完）。
+   *   ② tpRemainAfterTiers：按现有各档数量模拟扣减，还剩多少底仓。
+   *      剩余 > 0 才允许从入场线再拖一条出来。 */
+  function tierQtyOf(t, remain) {
+    var q = (t && t.qty != null && t.qty > 0) ? t.qty : ((t && t.def === 'rest') ? remain : 1);
+    if (q > remain) q = remain;
+    return Math.round(q * 1e6) / 1e6;
+  }
+  function tpRemainAfterTiers(g) {
+    var remain = g.qty, list = (g && g.tps) || [];
+    for (var i = 0; i < list.length; i++) {
+      var q = tierQtyOf(list[i], remain);
+      remain = Math.round((remain - q) * 1e6) / 1e6;
+      if (remain <= 1e-9) return 0;
+    }
+    return remain;
+  }
+  /* 手数文本：去掉浮点尾巴与多余 0（1.00 → "1"、0.30 → "0.3"） */
+  function qtyTxt(q) {
+    if (q == null || !isFinite(q)) return '0';
+    var v = Math.round(q * 100) / 100;
+    var s = String(v);
+    return s.indexOf('.') < 0 ? s : s.replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  /* ---- 双击止盈线：只删被点中的那一条（G192，2026-12-02）----
+   * 用户需求：「拖拽设置止盈线后，双击某条止盈线时仅取消并移除该条止盈线，不影响其他止盈线」。
+   * 口径：
+   *   · 只认止盈线（part='tp'）。入场线 / 止损线 / 挂单线的双击行为一概不变 ——
+   *     入场线双击仍落到画线层（文字编辑 / 斐波那契面板），止损本来就没有双击动作；
+   *   · 删的是**被点中的那一条**：定位用命中带回的 tier 序号，与右键设数量同源。
+   *     ★ 绝不能走 modifyPosition({ tp: 0 }) —— 那条路写的是「第一档」，
+   *       双击第 3 条会把第 1 条清掉（G187 已经踩过一次同款坑）；
+   *   · 组内其余档位一条不动：价位 / 手数 / 已触发标记全保留，仍按由近及远依次触发；
+   *   · 删光最后一条 ⇒ 这一组不再有止盈线（引擎把 members[].tp 镜像成 null），
+   *     **不等于平仓**：持仓、止损、权益都不动，只是不再自动止盈；
+   *   · 越界 / 档位已不存在（例如数量面板开着时那条线刚好被触发掉）→ 不动作，只提示。
+   * ★ 没有二次确认：双击是刻意动作，且删掉后可重新从入场线拖一条出来。
+   * ★ 与「双击价格轴复位」「回退待选态下双击不弹编辑器」都不冲突（那两条各自先 return）。 */
+
+  /* 删一组里的第 idx 条。返回是否真的删掉了（false = 线已不在，调用方不必再重绘） */
+  function removeTpLine(gid, tierIdx) {
+    var list = (engine.tpTiers && engine.tpTiers[gid]) || null;
+    if (!list || !list.length) { toast('该止盈线已不存在', 'err'); return false; }
+    var idx = (tierIdx == null) ? 0 : tierIdx;
+    if (!(idx >= 0) || idx >= list.length || !(list[idx] && list[idx].price > 0)) {
+      toast('该止盈线已不存在', 'err'); return false;
+    }
+    var price = list[idx].price;
+    if (!engine.removeTier(gid, idx)) { toast('该止盈线已不存在', 'err'); return false; }
+    /* 命中的那条已经没了：悬停高亮 / 吸附标记 / 右键菜单三样都要跟着收掉，
+     * 否则鼠标还停在原处时会看到「一条不存在的线」被高亮。 */
+    hoverOverlay = null; state.snap = null;
+    closeCtxMenu();
+    updateLegend();
+    requestRender();
+    var left = (engine.tpTiers[gid] || []).length;
+    toast('已移除止盈线 ' + trimNum(price) +
+      (left ? '（还剩 ' + left + ' 条）' : '（这组已无止盈线）'), 'ok');
+    return true;
+  }
+  /* 命中结构 → 删这一条（双击入口专用） */
+  function removeTpLineAt(hit) {
+    if (!hit || hit.kind !== 'position' || hit.part !== 'tp') return false;
+    return removeTpLine(hit.gid, hit.tier == null ? 0 : hit.tier);
+  }
+
   /* ---- 挂单 / 持仓线命中 ----
    * 持仓部分按**合并组**判定（2026-10-04）：同方向多笔持仓只画一条均价线，
-   * 命中也只认组级的那三条（均价 / 止损 / 止盈），返回 gid 供整组操作。 */
+   * 命中也只认组级的均价 / 止损 / 各条止盈线，返回 gid 供整组操作。
+   * ★ G187（2026-12-01）：止盈从一条变成 N 条 —— 命中最先撞上的那一条，
+   *   并带回 tier（档位序号），右键设置平仓数量时要靠它定位。 */
   function overlayHitTest(x, y) {
     if (!engine || !state.data.length) return null;
     var pl = chart.plot;
@@ -2945,13 +4213,22 @@
     }
     var gs = engine.positionGroups();
     for (i = 0; i < gs.length; i++) {
-      var parts = [['entry', gs[i].avgEntry], ['sl', gs[i].sl], ['tp', gs[i].tp]];
-      for (var k = 0; k < parts.length; k++) {
-        var v = parts[k][1];
-        if (v == null || !(v > 0)) continue;
-        if (Math.abs(chart.y(v) - y) <= tol) {
-          return { kind: 'position', gid: gs[i].id, id: gs[i].members[0].id, part: parts[k][0] };
+      var g = gs[i];
+      if (g.avgEntry > 0 && Math.abs(chart.y(g.avgEntry) - y) <= tol) {
+        return { kind: 'position', gid: g.id, id: g.members[0].id, part: 'entry' };
+      }
+      if (g.sl > 0 && Math.abs(chart.y(g.sl) - y) <= tol) {
+        return { kind: 'position', gid: g.id, id: g.members[0].id, part: 'sl' };
+      }
+      if (g.tps && g.tps.length) {
+        for (var ti = 0; ti < g.tps.length; ti++) {
+          if (!(g.tps[ti].price > 0)) continue;
+          if (Math.abs(chart.y(g.tps[ti].price) - y) <= tol) {
+            return { kind: 'position', gid: g.id, id: g.members[0].id, part: 'tp', tier: ti };
+          }
         }
+      } else if (g.tp > 0 && Math.abs(chart.y(g.tp) - y) <= tol) {
+        return { kind: 'position', gid: g.id, id: g.members[0].id, part: 'tp', tier: 0 };
       }
     }
     return null;
@@ -2963,7 +4240,10 @@
     var pl = c.plot, pp = c.pricePane;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(pl.x, pl.y, pl.w, pl.h);
+    /* 裁剪到价格区（G155）：MACD 副图打开后 plot 里多出一块副图，
+     * 挂单 / 持仓线是按价格算 y 的，越出主图范围的部分不该画到副图上。
+     * 没有副图时 pp 就是 pl 本身，行为与从前逐像素一致。 */
+    ctx.rect(pp.x, pp.y, pp.w, pp.h);
     ctx.clip();
     ctx.font = '10px ' + FONT;
     ctx.textBaseline = 'middle';
@@ -2994,26 +4274,43 @@
     var cur = engine.price();
     engine.positionGroups().forEach(function (g) {
       var hot = drag && drag.mode === 'overlay' && drag.hit.kind === 'position' && drag.hit.gid === g.id;
-      var dir = g.side === 'buy' ? 1 : -1;
-      var fl = (cur - g.avgEntry) * g.qty * dir;
-      /* 浮动盈亏同样只显示百分比，与历史列表 / 收藏夹走同一个 pctTxtOf()，
-       * 名义价值按组合并后的均价 × 组合并后的手数计算。 */
-      var flTxt = pctTxtOf(fl, g.avgEntry, g.qty);
+      /* 浮动盈亏同样按点数显示（2026-11-22）：与历史列表 / 收藏夹共用 ptsOfTrade()，
+       * 基准恒为组合并后的均价 —— 与下面止损 / 止盈标注的「N 点」同一个尺子。 */
+      var flTxt = ptsSignedTxt(ptsOfTrade(g.avgEntry, cur, g.side));
       var nTxt = g.members.length > 1 ? '合并' + g.members.length + '笔 ' : '';
       var base = (g.side === 'buy' ? '多 ' : '空 ') + nTxt + trimNum(g.qty) + ' @' + fmt(g.avgEntry) + '均价';
       // 悬停均价线时提示可拖动设置止盈止损
       var hov = hoverOverlay && hoverOverlay.kind === 'position' && hoverOverlay.gid === g.id && hoverOverlay.part === 'entry';
       line(g.avgEntry, '#4c8dff', false, base + (flTxt ? '  ' + flTxt : '') + (hov ? '  ↕拖动设止盈/止损' : ''), hot && drag.hit.part === 'entry');
       /* 止损 / 止盈只标「离均价多少点」，不标价格（2026-10-19 需求）。
-       * 拖动这两条线时 engine 会即时改写组级 sl / tp，所以点数逐帧跟着变。 */
-      if (g.sl > 0) line(g.sl, '#fa541c', true, '止损 ' + ptsTxt(g.sl, g.avgEntry) + '点', hot && drag.hit.part === 'sl');
-      if (g.tp > 0) line(g.tp, '#a855f7', true, '止盈 ' + ptsTxt(g.tp, g.avgEntry) + '点', hot && drag.hit.part === 'tp');
+       * 拖动这两条线时 engine 会即时改写组级 sl / tp，所以点数逐帧跟着变。
+       * 2026-11-22（用户：「不要加上点，就写变动的数字…左侧栏也只写数字」）：
+       * 左侧栏的标签**只剩裸数字** —— 「止损 / 止盈」四个字与「点」一并去掉，
+       * 止损认红色虚线、止盈认紫色虚线，靠颜色区分，标签本身不再带任何文字。 */
+      if (g.sl > 0) line(g.sl, '#fa541c', true, ptsTxt(g.sl, g.avgEntry), hot && drag.hit.part === 'sl');
+      /* 止盈线（G187，2026-12-01）：一条或多条。
+       * 标签口径：只有一条且没设过数量 → 仍是裸点数（2026-11-22 的约定一个字不动）；
+       * 多条、或这一档设过数量 → 点数额外带上「×N」，否则用户看不出这条线会平多少。 */
+      var tpList = (g.tps && g.tps.length) ? g.tps : (g.tp > 0 ? [{ price: g.tp, qty: null, def: 'one' }] : null);
+      if (tpList) {
+        var remainSim = g.qty;
+        for (var ti = 0; ti < tpList.length; ti++) {
+          var tt = tpList[ti];
+          if (!(tt.price > 0)) continue;
+          var qSim = tierQtyOf(tt, remainSim);
+          remainSim = Math.round((remainSim - qSim) * 1e6) / 1e6;
+          var lab = ptsTxt(tt.price, g.avgEntry);
+          if (tpList.length > 1 || tt.qty != null) lab += ' ×' + qtyTxt(qSim);
+          line(tt.price, '#a855f7', true, lab,
+            hot && drag.hit.part === 'tp' && ((drag.hit.tier == null ? 0 : drag.hit.tier) === ti));
+        }
+      }
 
-      // 拖均价线的实时预览：按拖到均价线的哪一侧，显示将设置的止盈/止损（同样只给点数）
+      // 拖均价线的实时预览：按拖到均价线的哪一侧，显示将设置的止盈/止损（同样只给裸数字）
       if (hot && drag.hit.part === 'entry' && drag.moved && drag.price > 0) {
         var isTP = (g.side === 'buy') === (drag.price > g.avgEntry);
         line(drag.price, isTP ? '#a855f7' : '#fa541c', true,
-          '松手设置' + (isTP ? '止盈 ' : '止损 ') + ptsTxt(drag.price, g.avgEntry) + '点', true);
+          ptsTxt(drag.price, g.avgEntry), true);
       }
 
       // 组内每笔的成交标记（小三角，叠在均价线上）
@@ -3160,49 +4457,87 @@
      * 虚线上不再画任何中点箭头，连线颜色沿用盈亏色（盈红亏绿） */
     if (replayTrade && replayTrade.entryIdx != null && replayTrade.exitIdx != null) {
       var rx1 = c.x(replayTrade.entryIdx), ry1 = c.y(replayTrade.entry);
-      var rx2 = c.x(replayTrade.exitIdx), ry2 = c.y(replayTrade.exit);
       var rCol = replayTrade.pnl >= 0 ? MK.win : MK.loss;   // 连线/光晕：盈亏色
       var rLong = replayTrade.side === 'buy';
       var eCol = rLong ? MK.buy : MK.sell;                  // 进场箭头：开多=红▲、开空=绿▼
       var xCol = rLong ? MK.sell : MK.buy;                  // 平仓箭头：平多=绿▼、平空=红▲（固定方向色，不随盈亏变）
-      var rv1 = rx1 >= pl.x - 60 && rx1 <= pl.x + pl.w + 60;
-      var rv2 = rx2 >= pl.x - 60 && rx2 <= pl.x + pl.w + 60;
-      var sdX = rx2 - rx1, sdY = ry2 - ry1, sLen = Math.sqrt(sdX * sdX + sdY * sdY);
-      if (rv1 || rv2) {
+      /* 【G154 · 2026-11-25】只在**真正落在绘图区内**时才画这两个箭头。
+       * 原来是 ±60px 的宽容区：入场点滑出左边缘一点点也算「可见」，而下面 arrowX 又会把
+       * x 钳进 pl.x+7 —— 于是箭头被贴到绘图区最左边，**它所在的那根 K 线根本不是入场那一根**。
+       * 用户点历史记录时看到的「入场点定位到别的分钟」，有不少就是这条假箭头。
+       * 长跨度（一屏放不下）时入场点在视野外，此时宁可不画，也不画一个骗人的位置。 */
+      var rv1 = rx1 >= pl.x && rx1 <= pl.x + pl.w;
+      /* ★ G189（2026-12-01）分批离场：一次交易可能分 N 段出场（分批止盈），
+       * 回看时从**同一个入场点**连出 N 条虚线，表达「这笔是怎么一段段减完的」。
+       * 结算记录仍只有一条（见 _settlePosition），连线只是解读它的辅助。
+       * 最后一段沿用原来的平仓箭头；中间各段用小圆点收尾 —— 不用箭头是怕
+       * 短短几根 K 里挤进四五个三角，反而看不清哪条是哪条。 */
+      var pts = [];
+      if (replayTrade.segs && replayTrade.segs.length > 1) {
+        for (var pi2 = 0; pi2 < replayTrade.segs.length; pi2++) {
+          var sg2 = replayTrade.segs[pi2];
+          pts.push({ x: c.x(sg2.idx), y: c.y(sg2.price), last: pi2 === replayTrade.segs.length - 1 });
+        }
+      } else {
+        pts.push({ x: c.x(replayTrade.exitIdx), y: c.y(replayTrade.exit), last: true });
+      }
+      var anySegVis = false;
+      for (var pj = 0; pj < pts.length; pj++) {
+        if (pts[pj].x >= pl.x && pts[pj].x <= pl.x + pl.w) anySegVis = true;
+      }
+      if (rv1 || anySegVis) {
         ctx.save();
-        /* ① 底层柔光光晕：加粗的半透明描边，把整段路径衬出来（过短时省略避免糊成一团） */
-        if (sLen > 10) {
-          ctx.globalAlpha = 0.18;
+        for (var pk = 0; pk < pts.length; pk++) {
+          var pt2 = pts[pk];
+          var sdX = pt2.x - rx1, sdY = pt2.y - ry1, sLen = Math.sqrt(sdX * sdX + sdY * sdY);
+          /* ① 底层柔光光晕：加粗的半透明描边，把整段路径衬出来（过短时省略避免糊成一团） */
+          if (sLen > 10) {
+            ctx.globalAlpha = 0.18;
+            ctx.strokeStyle = rCol;
+            ctx.lineWidth = 9;
+            ctx.lineCap = 'round';
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(rx1, ry1); ctx.lineTo(pt2.x, pt2.y);
+            ctx.stroke();
+          }
+          /* ② 上层亮虚线：主体连线，高对比清晰可辨（线上不再添加任何箭头） */
+          ctx.globalAlpha = 1;
           ctx.strokeStyle = rCol;
-          ctx.lineWidth = 9;
-          ctx.lineCap = 'round';
-          ctx.setLineDash([]);
+          ctx.lineWidth = 2.1;
+          ctx.setLineDash([7, 5]);
           ctx.beginPath();
-          ctx.moveTo(rx1, ry1); ctx.lineTo(rx2, ry2);
+          ctx.moveTo(rx1, ry1); ctx.lineTo(pt2.x, pt2.y);
           ctx.stroke();
         }
-        /* ② 上层亮虚线：主体连线，高对比清晰可辨（线上不再添加任何箭头） */
+        /* ③ 中间各段的收尾小圆点（只有分批离场才有；单段交易走不到这个分支） */
+        ctx.setLineDash([]);
         ctx.globalAlpha = 1;
-        ctx.strokeStyle = rCol;
-        ctx.lineWidth = 2.1;
-        ctx.setLineDash([7, 5]);
-        ctx.beginPath();
-        ctx.moveTo(rx1, ry1); ctx.lineTo(rx2, ry2);
-        ctx.stroke();
+        for (var pm = 0; pm < pts.length - 1; pm++) {
+          if (pts[pm].x < pl.x || pts[pm].x > pl.x + pl.w) continue;
+          ctx.fillStyle = rCol;
+          ctx.beginPath();
+          ctx.arc(pts[pm].x, pts[pm].y, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
-      /* ③ 进场箭头（无文字角标）：买入=红上箭头▲置于开仓K线下影线下方、卖出=绿下箭头▼置于上影线上方（整根K线之外） */
+      /* ④ 进场箭头（无文字角标）：买入=红上箭头▲置于开仓K线下影线下方、卖出=绿下箭头▼置于上影线上方（整根K线之外） */
       if (rv1) {
         var b1 = state.data[replayTrade.entryIdx];
         var ax1 = arrowX(rx1, pl);
         var ay1 = b1 ? pathArrowY(b1, rLong, c, pl) : ry1 + (rLong ? 9 : -9);
         markerArrow(ctx, ax1, ay1, rLong ? 1 : -1, eCol);
       }
-      /* ④ 平仓箭头（无文字角标）：卖出平仓=绿▼置于上影线上方、买入平仓=红▲置于下影线下方（整根K线之外） */
-      if (rv2) {
-        var b2 = state.data[replayTrade.exitIdx];
-        var ax2 = arrowX(rx2, pl);
-        var ay2 = b2 ? pathArrowY(b2, !rLong, c, pl) : ry2 + (rLong ? -9 : 9);
+      /* ⑤ 平仓箭头（无文字角标）：落在**最后一段**离场那根 K 线上。
+       * 卖出平仓=绿▼置于上影线上方、买入平仓=红▲置于下影线下方（整根K线之外） */
+      var lastPt = pts[pts.length - 1];
+      if (lastPt.x >= pl.x && lastPt.x <= pl.x + pl.w) {
+        var lastIdx2 = (replayTrade.segs && replayTrade.segs.length)
+          ? replayTrade.segs[replayTrade.segs.length - 1].idx : replayTrade.exitIdx;
+        var b2 = state.data[lastIdx2];
+        var ax2 = arrowX(lastPt.x, pl);
+        var ay2 = b2 ? pathArrowY(b2, !rLong, c, pl) : lastPt.y + (rLong ? -9 : 9);
         markerArrow(ctx, ax2, ay2, rLong ? -1 : 1, xCol);
       }
     }
@@ -3251,33 +4586,85 @@
     ctx.restore();
   }
 
-  /* ---- 顶部行情信息（仅显示时间） ----
+  /* ---- 顶部行情信息（时间 + 该 K 线的最高 / 最低价）----
    * 2026-09-23：鼠标每动一次 onMove 都会走到这里，旧实现无条件写 innerHTML
    * （每帧一次 HTML 解析 + 子节点重建 + 样式重算），十字光标跟手发飘。先比文本再写。 */
   var lastLegendHtml = null;
+  /* ---- 十字光标左上角标签：K 线最高 / 最低价（2026-11-19）----
+   * 原先时间后面挂的是根数「(#286116)」（1 基），用户要求换成**这根 K 线的最高/最低价**，
+   * 根数不再显示；「指标」面板里要能一键关掉（关掉后标签只剩时间，「(当前)」标记照留）。
+   * 开关是纯显示偏好，所以单独一个存档键，不塞进 EMA 那份 kline_ema_v1 里。 */
+  var CURSOR_HL_KEY = 'kline_cursor_hl_v1';
+  var cursorHL = true;                        // 默认开：换掉根数之后它就是标签的一等公民
+  function cursorHLLoad() {
+    try { cursorHL = (localStorage.getItem(CURSOR_HL_KEY) === '0') ? false : true; }
+    catch (e) { cursorHL = true; }            // 没存过 / 存了坏值 / 隐私模式 → 一律当「开」
+    lastLegendHtml = null;                    // 强制下一帧重写，别让文本守卫以为没变
+    return cursorHL;
+  }
+  function cursorHLPersist() {
+    try { localStorage.setItem(CURSOR_HL_KEY, cursorHL ? '1' : '0'); } catch (e) { }
+  }
+  /* 开关变了：写存档 → 立刻重算标签 → 重绘 → 控件回填（面板开着时也同步） */
+  function cursorHLApply(v) {
+    cursorHL = !!v;
+    cursorHLPersist();
+    lastLegendHtml = null;                    // 同上：不清这个，标签会停在旧内容上
+    updateLegend();
+    requestRender();
+    syncCursorHLUI();
+    return cursorHL;
+  }
+  function syncCursorHLUI() {
+    var c = $('chkCursorHL');
+    if (c) c.checked = cursorHL;
+  }
+
   /* 图表左上角的时间标签。2026-09-24 五次调整起，它同时接管原顶栏时间信息的职责：
    * 「周期未走完」「纵轴×N」「纵轴自由」三类状态提示统一并到这里（那一处文本随
    * 回放条收敛被删，见 updateBarInfo 的注释；提示本身一项没丢）。
    * 回放推进时每帧都会被调用，因此保留「文本真的变了才写 DOM」的守卫 ——
    * 无条件写 innerHTML 会触发样式重算 + 布局 + 合成，十字光标会跟手发飘（2026-09-23）。 */
   function updateLegend() {
-    var idx = chart.mouse ? chart.barAt(chart.mouse.x) : -1;
+    /* 回退待选态（G161）：竖线指着哪一根就报哪一根 —— 这正是用户在挑的那个"节点"，
+     * 报出来才能在不点击的前提下确认「我要退到的是这一根」。 */
+    var idx = rewindOn && chart.rewindIdx != null ? chart.rewindIdx
+      : (chart.mouse ? chart.barAt(chart.mouse.x) : -1);
     if (idx < 0) idx = state.idx;
     var b = state.data[idx];
-    if (!b) { if (lastLegendHtml !== '') { $('legend').innerHTML = ''; lastLegendHtml = ''; } return; }
+    /* ★ 2026-11-29（G171）：图例里现在有两块 —— #legendText（本函数每帧重写的文本）与
+     *   它右边那颗均线快捷开关。以前写的是 $('legend').innerHTML，会把芯片一起冲掉；
+     *   改成只写文本容器（旧结构 / 精简桩没有这个容器时退回 legend 本身）。 */
+    var lgBox = $('legendText') || $('legend');
+    if (!b) { if (lastLegendHtml !== '') { lgBox.innerHTML = ''; lastLegendHtml = ''; } return; }
     /* 纵轴状态：缩放倍数 / 是否已解除「固定」（解除后可上下拖动平移价格区间，
      * 且竖向比例尺冻结、不再随左右平移变化，2026-09-21） */
     var zoom = chart.priceZoom > 1.001 ? ' · 纵轴×' + chart.priceZoom.toFixed(1) : '';
     var yfree = chart.priceFixed ? '' : ' · 纵轴自由';
     var unclosed = state.capIdx >= 0 && state.capIdx === state.idx;   // 周期尚未走完
+    /* 「当前」标记：原来这里挂的是根数「(#286116)」，2026-11-19 凭用户要求改成
+     * **只在正在播的那一根上**留个标记 —— 根数本身不再显示（挑到其它根就不出声）。 */
+    var cur = (idx === state.idx) ? ' <b style="color:#4c8dff">(当前)</b>' : '';
+    /* 这根 K 线的最高 / 最低价。开关关掉就整块不输出，连空 span 都不留 ——
+     * 否则 legend 是 flex 布局，空 span 会白占一个 gap。 */
+    var hl = '';
+    if (cursorHL) {
+      var dg = chart.priceDigits;
+      hl = '<span class="lg-hl">高 <b>' + b.h.toFixed(dg) + '</b> 低 <b>' + b.l.toFixed(dg) + '</b></span>';
+    }
     var html =
-      '<span>' + fmtFull(b.t) + (idx !== state.idx ? ' <i style="color:#8b93a1">(#' + (idx + 1) + ')</i>' : ' <b style="color:#4c8dff">(当前)</b>') + '</span>'
+      '<span>' + fmtFull(b.t) + cur + '</span>' + hl
       + (unclosed ? ' · 周期未走完' : '') + zoom + yfree;
-    if (html !== lastLegendHtml) { $('legend').innerHTML = html; lastLegendHtml = html; }
+    /* ★ 2026-11-26 凭用户要求：回退态**不再往图例里追加任何提示文案**（原「回退中：点这根
+     *   作为新起点」已删）。图例只做它本来的事 —— 报出竖线指着的那一根的时间与高低。 */
+    if (html !== lastLegendHtml) { lgBox.innerHTML = html; lastLegendHtml = html; }
   }
 
   /* ================= 历史成交记录（持久化） ================= */
   var HIST_KEY = 'kline_replay_history_v1';
+  /* 1 分数据的时区换算量（2026-11-15）：源文件是经纪商服务器时间 GMT+2，北京时间要 +6 小时。
+   * 构建侧同一个数在 tools/build_builtin_data.js 的 --shift-hours（默认 6），两处必须一致。 */
+  var TZ_SHIFT_MS = 6 * 3600000;
   var hist = { list: [], seen: {} };
   var replayTrade = null;   // 复盘中的历史交易 {entryIdx,exitIdx,entry,exit,side,pnl,uid}，用于在主图上标注进出场
   /* 整份存储的内存镜像（{ symbol: [记录…] }）。
@@ -3294,7 +4681,7 @@
     histStore = all;
     try {
       var arr = Array.isArray(all[state.symbol]) ? all[state.symbol].slice() : [];
-      /* 键名迁移：数据集 label 变化会让历史记录的存储键漂移（如 "BTCUSDT · 5分" → "BTCUSDT"），
+      /* 键名迁移：数据集 label 变化会让历史记录的存储键漂移（如 "XAU · 5分" → "XAU"），
        * 把所有以当前 symbol 开头的旧键合并回来，避免升级后看起来"丢"了历史。
        * 去重键 = uid 去掉 symbol 前缀后的部分（旧记录的 uid 前缀是旧键名）。 */
       var legacy = [], migrated = false;
@@ -3335,7 +4722,7 @@
           slimmed++;
         }
       }
-      /* 备注机制下线（2026-10-27 G82）：存量记录的 note 统一并进第 6 段「复盘」。
+      /* 备注机制下线（2026-10-27 G82）：存量记录的 note 统一并进第 7 段「复盘」。
        * 用户的旧备注不会丢 —— 并进 review 之后仍可在复盘框里任意修改 / 删掉。
        * 迁完把 note 清空（字段保留以免旧版本回读时报 undefined），之后不再读写它。 */
       var noteMerged = 0;
@@ -3350,7 +4737,67 @@
         noteMerged++;
       }
       hist.list = arr;
-      if (slimmed || noteMerged) migrated = true;
+      /* 时区对账（2026-11-15 引入 → 2026-11-16 改成「以锚点自证」）
+       * ---------------------------------------------------------------
+       * 背景：1 分数据从「经纪商服务器时间（GMT+2）」整体 +6 小时改成北京时间，改造之前
+       *   在这份数据上做的记录，成交时间戳还停在旧口径 —— 不跟着挪就会整体偏 6 小时
+       *   （进场 / 平仓落到 6 小时前的那几根K线上）。只有 1 分数据上的记录涉及这件事 ——
+       *   G133 起 XAU / NQ 两份都是 1 分、都是 +6h 换算后的北京时间口径。
+       *
+       * ★ 2026-11-16 的回归（G122）：原来的判据是「baseMs === 60000 且没有 tz 就 +6h」——
+       *   而改造**之后**归档的新记录同样是 baseMs === 60000、同样没有 tz（archiveTrade 当时
+       *   没写这个字段），于是它们在下次 histLoad 被当成旧记录又挪了 6 小时。
+       *   症状正是用户报的「历史记录定位出错」：时间偏 6 小时 → anchorValid 的时间自证失败
+       *   → 退回按时间戳定位 → 整笔交易被画到 6 小时之后（1 分数据上偏 360 根）。
+       *
+       * 现在的判据不再靠「有没有 tz」猜，而是**拿锚点当唯一真值**：
+       *   锚点 entryBs 指向的那根基础K，它的时间就是这个记录时间的真值 ——
+       *     delta = entryTime − rawData[entryBs].t
+       *     |delta| 极小（≤10 分钟）→ 记录本来就是对的，只补 tz 标记；
+       *     delta ≈ +6h          → 记录时间比锚点晚 6 小时（**被误挪过的新记录**）→ 减回去；
+       *     delta ≈ −6h          → 记录时间比锚点早 6 小时（**改造前的旧记录**）→ 加上去。
+       *   两个方向都能自愈，重复加载也幂等（改完 delta 就是 0，不再命中任何一条）。
+       * 锚点用不了的记录（entryBs 为空 / 越界 / baseMs 对不上）退回「归档时间」判据：
+       *   改造日（2026-11-15）之后归档的本来就是北京时间，只补标记；之前的才挪一次。
+       * 判据窗口取 10 分钟：足够吸收「显示桶起点 vs 基础K起点」的细微差，
+       *   又远小于 6 小时，三个分支不会互相串味。 */
+      var TZ_MOVE = TZ_SHIFT_MS;              // 6 小时
+      var TZ_TOL = 10 * 60000;                // 判据容差：10 分钟
+      var TZ_CUTOVER = 1763136000000;         // 2026-11-15 00:00（+08:00）数据改成北京时间那天
+      var tzMoved = 0;
+      var tzRaw = state.rawData || [];
+      for (var tzi = 0; tzi < arr.length; tzi++) {
+        var tzr = arr[tzi];
+        if (!tzr || typeof tzr !== 'object') continue;
+        if (tzr.baseMs !== 60000) continue;   // 非 1 分数据的记录不涉及时区改造
+        var tzBs = tzr.entryBs;
+        var tzBar = (tzBs != null && tzBs >= 0 && tzBs < tzRaw.length) ? tzRaw[tzBs] : null;
+        var tzDelta = null;
+        if (tzBar && tzr.entryTime != null && isFinite(tzr.entryTime) && isFinite(tzBar.t)) {
+          tzDelta = tzr.entryTime - tzBar.t;
+        }
+        if (tzDelta != null) {
+          if (Math.abs(tzDelta - TZ_MOVE) <= TZ_TOL) {          // 被误挪过 → 减回去
+            tzr.entryTime -= TZ_MOVE;
+            if (tzr.exitTime != null) tzr.exitTime -= TZ_MOVE;
+            tzr.tz = 6; tzMoved++;
+          } else if (Math.abs(tzDelta + TZ_MOVE) <= TZ_TOL) {   // 改造前的旧记录 → 加上去
+            tzr.entryTime += TZ_MOVE;
+            if (tzr.exitTime != null) tzr.exitTime += TZ_MOVE;
+            tzr.tz = 6; tzMoved++;
+          } else if (!tzr.tz) {
+            tzr.tz = 6; tzMoved++;                              // 本来就对，只补标记
+          }
+          continue;
+        }
+        /* 锚点不可用：按归档时间兜底（改造之后归档的一定已经是北京时间） */
+        if (tzr.tz) continue;
+        if (tzr.savedAt && tzr.savedAt >= TZ_CUTOVER) { tzr.tz = 6; tzMoved++; continue; }
+        if (tzr.entryTime != null) tzr.entryTime += TZ_MOVE;
+        if (tzr.exitTime != null) tzr.exitTime += TZ_MOVE;
+        tzr.tz = 6; tzMoved++;
+      }
+      if (slimmed || noteMerged || tzMoved) migrated = true;
       if (migrated) {
         all[state.symbol] = arr;
         localStorage.setItem(HIST_KEY, JSON.stringify(all));
@@ -3450,6 +4897,74 @@
     return pickBarInRange(i0, i1, price, soft, idx);
   }
 
+  /* 【G116 · 2026-11-15】锚点坐标系校验 —— 「换过数据源之后，历史记录点不开 / 跳到别处」的根因
+   * ---------------------------------------------------------
+   * 记录里的 entryBs / entryBe 是**基础K数组的下标**，只在「生成它的那份数据集」里才有意义。
+   * 2026-11-15 内置数据从 5 分钟换成 1 分钟（68.9 万根 → 103.9 万根，起点也从 2020-01 挪到
+   * 2024-11），换源之后旧记录的下标全部指向另一根毫不相干的K线，且**下标本身仍然合法**
+   * （新数组更长，越界检查照样通过），于是 baseRangeIndex 照单全收：
+   *     实测（旧 5 分 → 新 1 分，同一个 bs 在新数组里的时间）
+   *       2023-03-01 那笔  bs=332310  → 2025-07-06   偏 +858 天
+   *       2024-06-15 那笔  bs=468254  → 2025-10-10   偏 +482 天
+   *       2025-01-10 那笔  bs=528410  → 2025-11-21   偏 +315 天
+   *       2025-06-15 那笔  bs=573374  → 2025-12-23   偏 +191 天
+   * 更糟的是「锚点路径返回了非 null」，replayMarkerFor 里那条「按时间戳 + 成交价推断」的
+   * 兜底**永远不会被走到** —— 表现就是点历史记录没反应 / 跳到几个月后的位置、路径全乱。
+   *
+   * 判据两条，先便宜的先判：
+   *   ① 记录自带 baseMs（2026-11-15 起归档）且与当前基础周期不等 → 下标根本不在同一套网格上；
+   *   ② 用时间自证：bs 那一根基础K的起点时间必须落在「记录时间 ± 一根记录周期K」以内。
+   *      老记录没有 baseMs，②就是唯一判据，且它对任何一次换源都成立（不依赖新增字段）。 */
+  function anchorValid(rec, bs, t0, recMul) {
+    if (bs == null) return false;
+    var raw = state.rawData;
+    if (!raw || !raw.length || !(bs >= 0) || bs >= raw.length) return false;
+    var base = state.baseKInterval || 0;
+    if (rec && rec.baseMs != null && base && rec.baseMs !== base) return false;   // ①
+    var t = raw[bs] && raw[bs].t;
+    if (t == null || !isFinite(t)) return false;
+    if (t0 == null || !isFinite(t0)) return true;   // 记录没时间戳 → 无从校验，维持旧行为
+    var tol = base || 60000;                        // ②
+    if (recMul > 0 && base) tol = Math.max(tol, base * recMul);
+    return Math.abs(t - t0) <= tol + 1;
+  }
+
+  /* 记录时间是否落在当前数据集的时间范围内。
+   * G117：不在范围内的时候，`barIndexAtOrBefore` 会把落点**钳到首根 / 尾根**——
+   * 2025 年的记录画在 2020 那份数据的最后一根上，看着像定位成功了，其实是假位置。 */
+  function recordInRange(rec) {
+    var raw = state.rawData;
+    if (!rec || !raw || !raw.length) return false;
+    var base = state.baseKInterval || 60000;
+    var t0 = raw[0].t, t1 = raw[raw.length - 1].t + base;
+    if (rec.entryTime == null) return true;   // 没时间戳 → 无从判断，维持旧行为
+    return rec.entryTime >= t0 && rec.entryTime < t1;
+  }
+
+  /* 记录落在当前数据集时间范围之外时的说明文案（空串 = 在范围内，没别的线索）。
+   * 换源是**不可逆的减法**：新数据只有近 24 个月，2024-11-15 之前做的单在新数据里
+   * 根本不存在 —— 这种情况必须如实告诉用户「找不回来是因为数据里没有」，
+   * 而不是让他以为功能坏了。 */
+  function tradeRangeMiss(rec) {
+    var raw = state.rawData;
+    if (!rec || !raw || !raw.length) return '';
+    var base = state.baseKInterval || 60000;
+    var t0 = raw[0].t;
+    var t1 = raw[raw.length - 1].t + base;
+    var te = rec.entryTime, tx = rec.exitTime;
+    var tMin = (te == null) ? tx : (tx == null ? te : Math.min(te, tx));
+    var tMax = (te == null) ? tx : (tx == null ? te : Math.max(te, tx));
+    if (tMin != null && tMin < t0) {
+      return '这笔交易在 ' + fmtD(new Date(tMin)) + '，早于当前数据范围（'
+        + fmtD(new Date(t0)) + ' 起），数据已换源，无法回看';
+    }
+    if (tMax != null && tMax > t1) {
+      return '这笔交易在 ' + fmtD(new Date(tMax)) + '，晚于当前数据范围（截至 '
+        + fmtD(new Date(t1)) + '）';
+    }
+    return '';
+  }
+
   /* 把一条历史交易记录转换为「主图复盘标记」（定位到当前数据集的进场/平仓K线） */
   /* 周期无关锚点（记录的 entryBs/entryBe/exitBs/exitBe）→ 当前周期的显示索引。
    * 这是 2026-11-02 起的主路径：区间本身与周期无关，换到任何周期都能精确换算，
@@ -3467,25 +4982,59 @@
   function replayMarkerFor(rec) {
     if (!rec) return null;
     var soft = priceIsLevel(rec.reason);
-    /* ① 优先：记录里带了周期无关锚点（2026-11-02 起归档的记录）—— 精确、无歧义 */
-    var eIdx = baseRangeIndex(rec.entryBs, rec.entryBe, rec.entry, soft);
-    var xIdx = baseRangeIndex(rec.exitBs, rec.exitBe, rec.exit, soft);
+    /* G154：开仓与出场各用各的判据 —— 开仓看 orderKind（市价 / 档位价），
+     * 出场才是看 reason（止损止盈 = 档位价、手动平仓 = 当根收盘）。 */
+    var softEntry = entryIsLevel(rec);
+    var recMul = periodMulOfText(rec.period);
+    /* ① 优先：记录里带了周期无关锚点（2026-11-02 起归档的记录）—— 精确、无歧义。
+     *    G116：但锚点必须先通过坐标系校验（anchorValid）—— 换过数据源之后，
+     *    旧下标虽然仍在数组范围内，指的却是另一段行情，用它比不用更糟。 */
+    var eIdx = anchorValid(rec, rec.entryBs, rec.entryTime, recMul)
+      ? baseRangeIndex(rec.entryBs, rec.entryBe, rec.entry, softEntry) : null;
+    var xIdx = anchorValid(rec, rec.exitBs, rec.exitTime, recMul)
+      ? baseRangeIndex(rec.exitBs, rec.exitBe, rec.exit, soft) : null;
     if (eIdx == null || xIdx == null) {
-      /* ② 兜底：老记录（无 bs/be）仍按「时间戳定位 + 成交价桶内二次定位」推断。
+      /* ② 兜底：老记录（无 bs/be）或锚点坐标已失效的记录，按「时间戳定位 + 成交价桶内二次定位」推断。
        *    时间戳精度只有记录当时那一根周期K，这一步天然是推断而不是还原；
-       *    但 pickBarInRange 的收盘价优先规则已经能把它拉回桶尾的真值位置。 */
+       *    但 pickBarInRange 的收盘价优先规则已经能把它拉回桶尾的真值位置。
+       *    ★ 1 分数据上这条兜底比原来更准：记录当时的 5 分桶起点 = 桶内第一根 1 分K 的时间，
+       *      再靠成交价在桶内二次定位，落到分钟级。 */
+      /* ★ 换过数据源（G116/G117）：记录时间不在当前数据集范围内时，`barIndexAtOrBefore`
+       *   会把落点钳到首根 / 尾根 —— 那是假位置，直接判 null 更诚实。 */
+      if (!recordInRange(rec)) return null;
       var e0 = barIndexAtOrBefore(rec.entryTime);
       var x0 = barIndexAtOrBefore(rec.exitTime);
-      if (e0 < 0 && x0 < 0) return null;
+      if (e0 < 0 && x0 < 0) return null;                 // 两头都在数据范围外 → 交给 tradeRangeMiss 解释
       if (e0 < 0) e0 = Math.max(0, x0);
       if (x0 < 0) x0 = Math.min(state.data.length - 1, e0);
-      var recMul = periodMulOfText(rec.period);
-      if (eIdx == null) eIdx = refineIndexByPrice(e0, rec.entry, rec.entryTime, recMul, soft);
+      if (eIdx == null) eIdx = refineIndexByPrice(e0, rec.entry, rec.entryTime, recMul, softEntry);
       if (xIdx == null) xIdx = refineIndexByPrice(x0, rec.exit, rec.exitTime, recMul, soft);
     }
     if (eIdx < 0 || xIdx < 0) return null;
     if (xIdx < eIdx) xIdx = eIdx;
-    return { entryIdx: eIdx, exitIdx: xIdx, entry: rec.entry, exit: rec.exit, side: rec.side, pnl: rec.pnl };
+    /* ★ G189：分批离场的每一段都要能在主图上落点（回看画多条连线）。
+     * 换算口径与主出场完全一致 —— 先走周期无关锚点（bs/be 是基础K区间，
+     * 换任何显示周期都精确），锚点失效再退回「时间戳 + 成交价」二次定位；
+     * 两头都算不出来就重叠到主出场位置：宁可多条线重合，也不漏画或画到别处去。 */
+    var segs = [], segSrc = rec.exitSegs;
+    if (segSrc && segSrc.length > 1) {
+      for (var si = 0; si < segSrc.length; si++) {
+        var sg = segSrc[si];
+        var sSoft = priceIsLevel(sg.reason);
+        var st = sg.time != null ? sg.time : rec.exitTime;
+        var sIdx = anchorValid(rec, sg.bs, st, recMul)
+          ? baseRangeIndex(sg.bs, sg.be, sg.price, sSoft) : null;
+        if (sIdx == null) {
+          var s0 = barIndexAtOrBefore(st);
+          if (s0 >= 0) sIdx = refineIndexByPrice(s0, sg.price, st, recMul, sSoft);
+        }
+        if (sIdx == null || !(sIdx >= 0)) sIdx = xIdx;
+        if (sIdx < eIdx) sIdx = eIdx;
+        segs.push({ idx: sIdx, price: sg.price, qty: sg.qty, reason: sg.reason, tpTier: sg.tpTier });
+      }
+    }
+    return { entryIdx: eIdx, exitIdx: xIdx, entry: rec.entry, exit: rec.exit,
+      side: rec.side, pnl: rec.pnl, segs: segs };
   }
 
   /* 把 engine 新产生的平仓记录归档
@@ -3507,6 +5056,30 @@
    *   将来真要做「复盘 K 线快照」，应当按 entryTime / exitTime 从当前数据集现场重建，
    *   而不是往 localStorage 里存副本。存量记录里遗留的 seg 由 histLoad() 一次性剥离。
    */
+
+  /* G189：离场段白名单洗一遍再入档 —— 只留画线与复盘要用的几项。
+   * 别把整段 gross / closeFee / openFee 塞进记录：它要跟着 histPersist 一起进
+   * localStorage，字段越多每次平仓的序列化越慢（G92 那次 seg 快照的教训）。 */
+  function archiveExitSegs(a) {
+    var out = [];
+    if (!a || typeof a.length !== 'number') return out;
+    for (var i = 0; i < a.length; i++) {
+      var s = a[i];
+      if (!s || typeof s.price !== 'number' || !isFinite(s.price)) continue;
+      out.push({
+        price: s.price,
+        qty: typeof s.qty === 'number' ? s.qty : null,
+        reason: typeof s.reason === 'string' ? s.reason : '',
+        tpTier: s.tpTier == null ? null : s.tpTier,
+        time: s.time == null ? null : s.time,
+        bs: s.bs == null ? null : s.bs,
+        be: s.be == null ? null : s.be,
+        fee: s.fee == null ? null : s.fee
+      });
+    }
+    return out;
+  }
+
   function archiveTrade(t) {
     return {
       uid: state.symbol + '#' + t.id + '#' + t.exitTime + '#' + t.entry,
@@ -3522,21 +5095,46 @@
       entryBe: t.entryBe != null ? t.entryBe : null,
       exitBs: t.exitBs != null ? t.exitBs : null,
       exitBe: t.exitBe != null ? t.exitBe : null,
+      /* G116：归档当时的基础周期（毫秒）。上面两对锚点是**基础K数组下标**，
+       * 只在这套网格里有效；换过数据源（5 分 → 1 分之类）就整批作废。
+       * 有它就能一眼判定，不必靠时间去猜。老记录没有这个字段，走时间自证。 */
+      baseMs: state.baseKInterval || null,
+      /* G122（2026-11-16）：归档时就把「时区已换算」标记写进去。
+       * 现在 1 分数据本身就是北京时间口径，记录的时间戳天然是换算后的值 —— 不写这个字段，
+       * histLoad 的时区对账会把它当成「改造前的旧记录」再挪 6 小时（上一版正是这么回归的）。
+       * 老记录没有这个字段，由 histLoad 拿锚点自证后补上。 */
+      tz: 6,
       pnl: t.pnl, fee: t.fee || 0, reason: t.reason,
+      /* 盈亏比（G148）：亏损 → -1R、持平 → 0R 由归档直接给定（用户要求亏损不手填）；
+       * 盈利 → null，等平仓面板填了才写入（见 rvWriteExit；面板那道闸必填）。 */
+      rMultiple: (typeof t.pnl === 'number' && isFinite(t.pnl))
+        ? (t.pnl < 0 ? -1 : (t.pnl > 0 ? null : 0)) : null,
       bars: t.bars,
-      /* 止损 / 止盈：平仓瞬间的组级档位，null = 当时没设 */
+      /* 2026-11-04 精简版：开仓条件面板整体剥离，新归档不再写交易类型 / 进场理由 /
+       * 止盈止损设置 / 信号K 这些字段；老记录里的值读不出来就不再展示（备注区只剩复盘框）。 */
+      orderKind: typeof t.orderKind === 'string' ? t.orderKind : '',
+      /* 止损 / 止盈（G77 复盘面板自动显示用）：平仓瞬间的档位，null = 当时没设 */
       sl: t.sl != null ? t.sl : null,
       tp: t.tp != null ? t.tp : null,
-      /* 复盘（2026-11-04 精简版）：卡片 ✎ 里手写的文字，空串 = 尚未复盘 */
+      /* 复盘：默认未填；用户在卡片上写完并保存才写入 review。
+       * 精简版已无离场方式面板，这三项只留给存量记录，新归档一律空串。
+       */
       review: '', reviewedAt: 0,
       /* 合并组三字段（2026-10-04）：组被一次性平掉时组内每笔各归档一条，
        * 靠这三个字段标明「这几条同属一组」——**仅作关联留档，不参与展示**：
        * 合并结算在列表里不做任何特殊标注，卡片与普通交易完全一致（2026-10-04 定稿）。
        * 逐笔的 entry / exit / qty / pnl / fee 全部保留 —— 历史记录仍按每一笔分别展示。 */
       groupId: t.groupId, groupIdx: t.groupIdx, groupQty: t.groupQty,
-      /* 平仓批次（2026-10-30）：同一次平仓动作出来的几条记录共用同一个号，
-       * 用于把「一次平掉的那几笔」关联在一起备查。0 = 老数据 / 未标注。 */
+      /* 平仓批次（2026-10-30）：同一次平仓动作出来的几条记录共用同一个号。
+       * 「离场方式」是动作级事实 —— 一次平 3 笔就是同一个离场动作，
+       * 复盘面板保存时按这个号把整批一起写回（见 rvWriteExit）。0 = 老数据，不参与整批写回。 */
       closeBatch: t.closeBatch || 0,
+      /* ★ G189（2026-12-01）延迟结算：分批止盈期间**不落记录**，全部平完才写这一条。
+       * 多次离场的过程存在 exitSegs（价格 / 数量 / 时间 / 基础K锚点），
+       * 历史回看据此从入场点连出多条线，但结算记录永远只有一条。
+       * segCount = 1 的普通交易与老结构完全同构（没有这个字段的记录一律视为 1 段）。 */
+      exitSegs: archiveExitSegs(t.exitSegs),
+      segCount: (t.exitSegs && t.exitSegs.length) ? t.exitSegs.length : 1,
       savedAt: Date.now(),          // 训练发生时刻（真实时钟），历史记录按此日期分组
       period: DataUtil.periodText(chart.interval)
     };
@@ -3575,8 +5173,10 @@
     if (added) {
       histPersist();
       historyDirty = true;
-      /* 新平仓一归档就跑一遍自动收录（「亏损」夹）。
-       * 只在真的新增了记录时执行，不进 seek 的热路径；没有符合的记录 / 已收录 / 已关闭时直接空转。 */
+      /* 新平仓一归档就跑一遍自动收录（2026-10-20「亏损」/ 2026-10-30「提前离场」）。
+       * 只在真的新增了记录时执行，不进 seek 的热路径；没有符合的记录 / 已收录 / 已关闭时直接空转。
+       * 注意：这一轮只做「亏损」夹（pnl < 0），
+       * 判据与复盘内容无关，随时可重算。 */
       autoSyncAll();
     }
   }
@@ -3963,7 +5563,7 @@
   }
 
   /* 复盘入口（2026-10-27 G82）：卡片「✎」展开的内联区，不弹独立窗口。
-   * 内容是「1~5 段只读锁定块 + 第 6 段复盘框」，**只有复盘框可写**（rec.review）。
+   * 内容是「1~6 段只读锁定块 + 第 7 段复盘框」，**只有复盘框可写**（rec.review）。
    * 再次点击同一画笔 = 手动收起；点开任意一条记录时默认自动展开并保持展开。
    * 回车 = 换行（textarea 默认行为，不拦截也不提交），无需点保存（输入停顿自动落账）；
    * Esc / 收起 = 先保存再收；清空复盘保存 = 恢复「未复盘」状态；内容未变则不重复落账。 */
@@ -4029,7 +5629,9 @@
     /* 反向保险：万一收藏夹侧正开着同一笔的复盘框（正常流程下已被互斥挡住），
      * 把它的草稿一并更新，避免它收起时用旧内容覆盖刚保存的复盘。 */
     if (favRvUid === uid) favRvDraft = txt;
-    /* 复盘只有卡片 ✎ / 收藏夹 ✎ 两处入口，写的是同一条 rec.review，天然同步。 */
+    /* 平仓面板（2026-11-02 G93）已不再收集复盘 —— 它只问离场方式，
+     * 复盘只有卡片 ✎ / 收藏夹 ✎ 两处入口，所以这里不再需要「反向同步面板输入框」。
+     * 注意：改动这里**不碰 rec.review**，两件事彻底分家。 */
     return true;
   }
   /* 自动保存并收起编辑器：点击其他记录 / 空白区域 / Esc 时触发，防止内容丢失 */
@@ -4230,15 +5832,23 @@
          * 归类过的显示金色实心 ★，未归类的不渲染星标（既不是空心 ☆、也没有 data-star 可点）。
          * 归类关系一变化就由 syncHistStarFields() 全量重算并重渲染，所以星标永远与收藏夹一致。 */
         var starred = isFavMember(r2.uid);
-        /* 精简：只显示开单方向、盈亏百分比与收藏星标（隐藏价格、时间、备注等冗余信息）
-         * 复盘不直接展示在卡片上：点卡片上的「✎」即展开该笔的复盘入口（1~5 段只读 + 第 6 段
+        /* 精简：只显示开单方向、盈亏点数与收藏星标（隐藏价格、时间、备注等冗余信息）
+         * 复盘不直接展示在卡片上：点卡片上的「✎」即展开该笔的复盘入口（1~6 段只读 + 第 7 段
          * 复盘框）；**已完成复盘的画笔点亮**，没写复盘的保持灰色（2026-10-27 用户定）。 */
-        /* 盈亏**只显示百分比**（2026-09-20 需求）：原先「金额 + (百分比)」两栏合并为一栏，
-         * 与收藏夹成员行 / 移出确认框共用 pnlPctTxt()，两处列表口径完全一致。
-         * 旧记录缺 entry/qty 时留空占位，保持「画笔 / 星标」两列水平对齐。 */
-        var hpct = pnlPctTxt(r2);
-        /* 画笔按钮 = 「复盘」入口（2026-10-27 G82：备注机制取消，这个位子改承载第 6 段复盘）：
-         * · on      = **已完成复盘**（rec.review 非空）——只填了 1~5 段、还没写复盘的**不点亮**；
+        /* 盈亏**只显示点数**（2026-11-22 需求，取代原「百分比」口径）：一栏「+8.2点」，
+         * 与收藏夹成员行 / 移出确认框 / 复盘标题共用 pnlPtsTxt()，几处口径完全一致。
+         * 旧记录缺开 / 平仓价时留空占位，保持「画笔 / 星标」两列水平对齐。 */
+        var hpts = pnlPtsTxt(r2);
+        /* 盈亏比（G148）：紧跟盈亏点数，格式 1R / 2.5R / -1R。
+         * · 已有值 → 带盈亏色的倍数文本（亏损 -1R 是归档自动给的，老记录按 pnl 派生）；
+         * · 盈利但还没填 → 「待填」小字（公开版没有补填入口，恒不可点）——
+         *   一批评仓时面板只弹最后一条，其余几条的 R 就靠这里补。
+         * · 缺开平仓价 → 留空占位（附 none 类，CSS 据此收掉分隔竖线），保持后面的画笔 / 星标两列仍水平对齐。 */
+        var hrMul = rMulOf(r2);
+        var hrTxt = rMulTxt(r2);
+        var hrNeed = rMulNeed(r2) && hrMul == null;
+        /* 画笔按钮 = 「复盘」入口（2026-10-27 G82：备注机制取消，这个位子改承载第 7 段复盘）：
+         * · on      = **已完成复盘**（rec.review 非空）——只填了 1~6 段、还没写复盘的**不点亮**；
          * · editing = 该笔的复盘框正展开（激活态，强提示），与「已复盘」相互独立。 */
         var nbEditing = (rvBoxUid === r2.uid);
         var nbHas = hasReview(r2);
@@ -4247,18 +5857,21 @@
           : (nbHas ? '查看 / 修改复盘' : '填写复盘');
         var nbGlyph = nbEditing ? '&#9999;' : '&#9998;';   // 激活态切换为更醒目的铅笔图标
         /* 合并结算不做任何标注（2026-10-04 定稿）：被一次性平掉的那几笔各自仍按普通交易渲染 ——
-         * 一样的「方向 + 盈亏百分比 + 画笔 + 星标」四件套，没有角标、没有分组框、没有特殊图标。
+         * 一样的「方向 + 盈亏点数 + 画笔 + 星标」四件套，没有角标、没有分组框、没有特殊图标。
          * 记录里的 groupId / groupIdx / groupQty 只为关联留档，不参与展示。 */
         /* 平仓复盘（G77）：不再在卡片上放入口 —— 历史记录样式保持原样。
          * 复盘面板只在平仓归档那一刻自动弹出，「稍后」即本次不记录。 */
         html += '<div class="card hist-card' + (starred ? ' fav' : '') + '" data-uid="' + esc(r2.uid) + '">' +
           '<span class="tag ' + (r2.side === 'buy' ? 'buy' : 'sell') + '">' + (r2.side === 'buy' ? '多' : '空') + '</span>' +
-          '<span class="mono ' + pnlCls(r2.pnl) + ' hist-pnl">' + hpct + '</span>' +
+          '<span class="mono ' + pnlCls(r2.pnl) + ' hist-pnl">' + hpts + '</span>' +
+          (hrNeed
+            ? '<span class="hist-r need" title="盈亏比未填写">待填</span>'
+            : '<span class="hist-r' + (hrTxt === '' ? ' none' : '') + (hrMul == null ? '' : ' ' + pnlCls(hrMul)) + '">' + hrTxt + '</span>') +
           '<button class="' + nbCls + '" data-rv-open="' + esc(r2.uid) + '" title="' + nbTitle + '">' + nbGlyph + '</button>' +
           (starred ? '<span class="hist-star" title="已归入收藏夹">&#9733;</span>' : '') +
           '</div>';
         /* 复盘入口展开区：卡片正下方（右侧栏内，不弹独立窗口），可边看图边写复盘。
-         * 结构 = 1~5 段只读锁定块 + 第 6 段复盘框（唯一可编辑处，见 rvBoxHtml）。
+         * 结构 = 复盘框（唯一可编辑处，见 rvBoxHtml）。
          * 自动保存：输入停顿后自动落账；切换记录 / 再次点画笔 / Esc 收起时也会先保存，
          * 因此没有「保存」按钮。点击图表或列表空白处不会收起（保持展开）。 */
         if (rvBoxUid === r2.uid) {
@@ -4458,7 +6071,7 @@
    *      「按分类查看与管理」由收藏夹分组视图承担（每组 = 一个分类）。
    *
    * 数据存储（localStorage 'kline_replay_favs_v1'）
-   *   { "BTCUSDT": [ { id, name, at, uids: [...] } ], "XAU": [ ... ] }
+   *   { "XAU": [ { id, name, at, uids: [...] } ], "导入的 CSV": [ ... ] }
    *   · 与历史记录同样**按标的存档**（键 = state.symbol）——历史列表只显示当前标的的
    *     记录，收藏夹成员也必然同属一个标的，切标的时各看各的，不会串味；
    *   · 收藏夹**只存 uid、不复制记录内容**：记录本体仍在 HIST_KEY 里，因此不存在
@@ -4485,14 +6098,53 @@
    * ========================================================= */
   var FAV_KEY = 'kline_replay_favs_v1';
   var FAV_NAME_MAX = 20;
-  /* ---- 系统自动收藏夹的定义表 ----
-   * 现在只有「亏损」这一个 —— 它的判据是既成事实（pnl < 0 不会变），与任何面板都无关。
-   * 内核（autoSync）原样保留：将来要再加自动夹，往这张表里加一项即可。 */
+  /* ---- 系统自动收藏夹的定义表（2026-10-20「亏损」→ 2026-11-23 收敛为六类） ----
+   * 所有夹子走的是**同一套内核**（autoSync），差异全部收在这张表里：
+   *   · name ：夹子标题（也是「恢复接管」时认的那个名字）；
+   *   · key  ：旁路状态的存档键，各夹各存各的，互不影响；
+   *   · prune：判据**会变**的夹子置 true —— 判据事后能改的，才需要「撤得掉」；
+   *           交易类型是开仓时定下的事实，一律 false（只增不减）。
+   * ★ 2026-11-25（G159）用户定：**自动收藏夹一共四个** ——
+   *   亏损 / 流动性清扫 / 阻力形态叠加 / 均线策略。
+   *   后三个与开仓面板第一行的三个按钮**一一对应**（G159 把「流动性清扫」的四个子项
+   *   整条下线，面板只剩三个直选档），再加「亏损」这个按盈亏判定的夹子。
+   *   精简版只保留「亏损」，其判据是 pnl < 0，与面板无关。
+   *   同时**整条删掉**这些定义（存量夹子随之降级为普通手动夹：名字与成员原样保留、
+   *   只是不再自动收人，也不会被系统重建 —— 不删用户的夹子数据）：
+   *     · eqhl / gapfail / pullsweep / limitsweep —— G159 下线的四个清扫子项；
+   *     · early「提前离场」（G143 下线）、ma / strong / mtr / flag（G130 下线）。
+   *   口径与 G108 删 refail 时一致：**只删定义，不动老浏览器里的存量夹子**。
+   */
+  /* 自动收藏夹（2026-11-04 精简版）：只保留「亏损」一个。
+   * 原「流动性清扫 / 阻力形态叠加 / 均线策略」三个夹子的判据来自开仓面板的交易类型，
+   * 面板整体剥离后判据不再产生，定义随之下线；老浏览器里的存量夹子降级为普通手动夹
+   * （名字与成员原样保留，只是不再自动收人）。 */
   var AUTO_DEFS = {
     loss: { sys: 'loss', name: '亏损', key: 'kline_replay_favloss_v1', prune: false }
   };
-  /* 顺序 = 收藏夹的初始排列顺序 */
+  /* 顺序 = 收藏夹的初始排列顺序：先「亏损」，再按开仓面板第一行的顺序
+   * （流动性清扫 → 阻力形态叠加 → 均线策略）。存量夹子在本数组里查不到的就不再生效，见 favLoad。 */
   var AUTO_ORDER = ['loss'];
+  /* 类型改名的老夹子**原地改名**（只认旧名白名单，用户自己改过名的一律不动）。
+   * 判据是「name 恰好等于旧名」—— 不靠 id，误伤面最小；改完落盘一次。
+   * 值统一写成**旧名数组**：同一个夹子历史上可能叫过好几个名字（缺口清扫这条线上
+   * 就有「回补缺口失败」→「二次回补失败」两次），一次改名要把每个旧名都认下来。 */
+  var AUTO_LEGACY_NAME = {
+    /* G159：四个清扫子项夹子整条下线（只剩 sweep / resstack / mastrat 三个），
+     * 眼下没有需要原地改名的自动夹 —— gapfail 那条随定义一起删掉（它已经永远不可能命中）。
+     * 变量本身留着：日后新增/改名的档按同样格式补一行即可，autoRenameLegacy 的流程不用动。 */
+  };
+  function autoRenameLegacy() {
+    var changed = false;
+    for (var i = 0; i < fav.folders.length; i++) {
+      var f = fav.folders[i];
+      if (!f || !f.sys) continue;
+      var def = AUTO_DEFS[f.sys], olds = AUTO_LEGACY_NAME[f.sys] || [];
+      if (!def || !olds.length) continue;
+      if (olds.indexOf(f.name) >= 0 && f.name !== def.name) { f.name = def.name; changed = true; }
+    }
+    if (changed) { favPersist(); favDirty = true; }
+  }
   var autoSt = {};
   for (var autoI = 0; autoI < AUTO_ORDER.length; autoI++) autoSt[AUTO_ORDER[autoI]] = { off: false, excl: {} };
   var fav = { folders: [] };    // 当前标的的收藏夹列表
@@ -4643,6 +6295,7 @@
     /* 载入标的后把两个自动夹都补扫一遍（历史记录此时已由 histLoad 读好 ——
      * init 里 histLoad 在 favLoad 之前）。存量亏损单 / 存量提前离场单都在这一步收进来。 */
     autoLoadAll();
+    autoRenameLegacy();   // G106：先给改了名的自动夹换上当前文案，再补扫收录
     autoSyncAll();
     renderFavList();
   }
@@ -4727,7 +6380,8 @@
   function isLossRecord(rec) {
     return !!(rec && typeof rec.pnl === 'number' && isFinite(rec.pnl) && rec.pnl < 0);
   }
-  /* 判据表：sys -> 判定函数。将来新增自动夹，在这里登记一行即可。 */
+  /* 判据表：「亏损」按盈亏判定（pnl < 0），与面板无关。
+   * 精简版只有这一个自动夹，其余交易类型判据随面板一起下线。 */
   var AUTO_TEST = { loss: isLossRecord };
 
   /* 该笔是否以「系统自动收录」的身份挂在这个夹子里（决定星标亮不亮） */
@@ -4821,8 +6475,27 @@
     if (fresh) syncHistStarFields();
     return fresh;
   }
-  /* 「亏损」夹的直呼其名入口（外部与测试都用它） */
+  /* 「亏损」夹留一个直呼其名的入口（外部与测试都用它） */
   function favLossSync() { return autoSync('loss'); }
+  /* 交易类型大类夹的通用入口（G92）：传值 = 'sweep' | 'resstack' | 'mastrat'
+   * （G159 现值域；公开精简版已无交易类型值域表）。
+   * 传 'loss' 这类非类型夹一律返回 0 —— 拦住「拿这个口子去动亏损夹」的误用。
+   * ★ 认的是「这条定义是不是交易类型夹」而不是「有没有 sub 单值」：G159 的 sweep
+   *   用 subs 数组（同时认四个老子项），按老写法 `if (!def.sub)` 会被误判成非类型夹。 */
+  function isTradeTypeDef(def) {
+    return !!(def && (def.sub || (def.subs && def.subs.length)));
+  }
+  function favSubSync(sub) {
+    if (!isTradeTypeDef(AUTO_DEFS[sub])) return 0;
+    return autoSync(sub);
+  }
+  function favSubFolder(sub) {
+    return isTradeTypeDef(AUTO_DEFS[sub]) ? autoFolderOf(sub) : null;
+  }
+  function setFavSubOff(sub, v) {
+    if (!isTradeTypeDef(AUTO_DEFS[sub])) return false;
+    return autoSetOff(sub, v);
+  }
   function autoSyncAll() {
     var n = 0;
     for (var i = 0; i < AUTO_ORDER.length; i++) n += autoSync(AUTO_ORDER[i]);
@@ -4994,8 +6667,8 @@
       if (hist.list[i] && hist.list[i].uid === uid) { rec = hist.list[i]; break; }
     }
     var side = rec ? (rec.side === 'buy' ? '多' : '空') : '';
-    /* 盈亏只显示百分比（2026-09-20 需求）：确认框里也不再出现金额，与列表口径一致 */
-    var pnlTxt = rec ? pnlPctTxt(rec) : '';
+    /* 盈亏只显示点数（2026-11-22 需求）：确认框里也不再出现金额 / 百分比，与列表口径一致 */
+    var pnlTxt = rec ? pnlPtsTxt(rec) : '';
     var t = $('favRmText');
     if (t) {
       t.innerHTML = '将把 ' + (side ? '<b>' + side + ' ' + esc(pnlTxt) + '</b> ' : '') +
@@ -5150,7 +6823,7 @@
   }
   /* 就地更新成员的「✎」状态（不整表重渲染 —— 正在输入的 textarea 会被重建而丢焦点）。
    * 高亮口径（2026-10-27 G82）：**只看有没有复盘** —— 写完复盘才点亮，
-   * 只填了 1~5 段、还没写复盘的保持不亮（与历史卡片同一口径）。 */
+   * 只填了 1~6 段、还没写复盘的保持不亮（与历史卡片同一口径）。 */
   function syncFavRvBtn(uid, txt, editing) {
     var box = $('favList');
     if (!box || !box.querySelector) return;
@@ -5256,8 +6929,10 @@
       var bs = briefStats(mem);
       var rTxt = bs.count ? ('胜率 ' + bs.rate.toFixed(1) + '%') : '胜率 —';
       var open = !!favOpen[f.id];
-      /* 标题行 tooltip：系统自动夹把「系统自动收录 X 单 · 自动收录不点亮星标」这句说明
-       * 并进悬停提示 —— 标题行本身不放任何徽章，名称独占整行（侧栏只有 199px，不塞装饰）。 */
+      /* 标题行 tooltip：系统自动夹（2026-11-02 改版）把「系统自动收录 X 单 · 自动收录不点亮星标」
+       * 这句说明并进来 —— 原本它是标题行里的一块「自动」徽章（G92 前只有两个夹子时够放），
+       * 但八个交易类型子项夹上线后，徽章会挤掉标题：「阻力形态叠加」六个字被截成「阻力形态…」。
+       * 徽章整块删除、名称独占整行，语义改由悬停承载 —— 与「侧栏 199px 不塞装饰」的既定原则一致。 */
       var favTip = f.name + ' · 点击展开 / 收起成员 · 按住上下拖动可调整顺序';
       if (AUTO_DEFS[f.sys]) {
         favTip += ' · 系统自动收录' + AUTO_DEFS[f.sys].name + '单（自动收录不点亮星标）';
@@ -5295,8 +6970,8 @@
           html += '<div class="fav-member" data-uid="' + esc(r.uid) + '">' +
             '<div class="fav-member-row" data-fav-jump="' + esc(r.uid) + '" title="点击定位到该笔交易的平仓位置，并打开该笔复盘区">' +
               '<span class="tag ' + (r.side === 'buy' ? 'buy' : 'sell') + '">' + (r.side === 'buy' ? '多' : '空') + '</span>' +
-              /* 盈亏只显示百分比（2026-09-20 需求）：与历史卡片共用 pnlPctTxt()，两处列表完全一致 */
-              '<span class="fav-pnl ' + pnlCls(r.pnl) + '">' + pnlPctTxt(r) + '</span>' +
+              /* 盈亏只显示点数（2026-11-22 需求）：与历史卡片共用 pnlPtsTxt()，两处列表完全一致 */
+              '<span class="fav-pnl ' + pnlCls(r.pnl) + '">' + pnlPtsTxt(r) + '</span>' +
               '<button class="fav-rv-btn' + (nRv ? ' on' : '') + (nEdit ? ' editing' : '') +
                 '" data-fav-rv-open="' + esc(r.uid) + '" title="' +
                 (nEdit ? '复盘展开中 · 点击收起' : (nRv ? '查看 / 修改复盘' : '填写复盘')) + '">' +
@@ -5368,7 +7043,7 @@
           return;
         }
         /* 成员行「✎」= 就该笔展开复盘入口（与历史里的画笔是同一份数据、双向同步）：
-         * 1~5 段只读锁定 + 第 6 段复盘框。再次点击同一支画笔 = 自动保存并收起。 */
+         * 1~6 段只读锁定 + 第 7 段复盘框。再次点击同一支画笔 = 自动保存并收起。 */
         var ne = e.target.closest('[data-fav-rv-open]');
         if (ne) {
           e.stopPropagation();
@@ -5573,12 +7248,33 @@
   /* ---- 点击历史记录 → 直接在当前图表定位该笔交易 ----
    * 不弹详情、不进额外界面：把回放位置跳到平仓K线，并在主图上以
    * 「进场箭头 + 平仓箭头 + 高亮虚线」标注整段交易路径。 */
-  function jumpToTradeByUid(uid) {
+  function jumpToTradeByUid(uid, noSwitch) {
     var rec = null;
     for (var i = 0; i < hist.list.length; i++) if (hist.list[i] && hist.list[i].uid === uid) { rec = hist.list[i]; break; }
     if (!rec) return;
     var marker = replayMarkerFor(rec);
-    if (!marker) { toast('当前数据中找不到该时间', 'err'); return; }
+    /* G116：定位失败要分得清「数据里没有」和「真的坏了」—— 换源之后旧记录可能整段
+     * 落在当前数据集范围之外（现有数据只有 2024-01 起），如实说明比一句「找不到」有用。
+     * G117：这一笔在当前数据集里找不到、但同族还有另一套数据时自动切过去再定位一次
+     *   （只尝试一次 noSwitch，两套都不覆盖时不会来回弹跳）。G133 起 DS_ALT 为空
+     *   —— XAU 与 NQ 是两个品种，记录各自分档，不存在「这笔在另一个品种的数据里」。 */
+    if (!marker) {
+      var why = tradeRangeMiss(rec);
+      var alt = noSwitch ? null : DS_ALT[state.datasetId];
+      var span = alt ? DS_SPAN[alt] : null;
+      var covered = !span || rec.entryTime == null ||
+        (rec.entryTime >= span[0] && rec.entryTime <= span[1]);
+      if (why && alt && DS_FILES[alt] && covered) {
+        toast('这笔在「' + dsShort(alt) + '」数据里，正在切换…', 'ok');
+        loadDatasetById(alt, {
+          random: false,
+          done: function () { jumpToTradeByUid(uid, true); }
+        });
+        return;
+      }
+      toast(why || '当前数据中找不到该时间', 'err');
+      return;
+    }
     var eI = marker.entryIdx, xI = marker.exitIdx;
     if (xI < 0 || !state.fullData || !state.fullData[xI]) { toast('当前数据中找不到该平仓位', 'err'); return; }
     /* 精准停在平仓K线这一终点：当前回放位置 = 平仓桶的完整闭合终点（已播放基础K根数），
@@ -5596,7 +7292,12 @@
     replayTrade.uid = rec.uid;
     /* 关键：把整段交易滚进可见区域，且平仓点优先落在回放固定位置 */
     revealTrade(eI, xI);
-    toast('已定位平仓处，路径已高亮', 'ok');
+    /* 跨度大、一屏放不下时 revealTrade 优先保证平仓点可见，入场点会被推到视野之外 ——
+     * 此时如实说明，别让用户对着「看不见的箭头」猜（G154）。 */
+    var ep154 = chart.x(eI), pl154 = chart.plot;
+    var eSeen154 = ep154 >= pl154.x && ep154 <= pl154.x + pl154.w;
+    toast(eSeen154 ? '已定位平仓处，路径已高亮'
+      : '已定位平仓处；入场点在左侧视野外，缩小时间轴可同屏查看', 'ok');
   }
 
   /* ================= 右侧面板 ================= */
@@ -5629,21 +7330,17 @@
     requestRender();
   }
 
-  /* ================= 历史记录「复盘」备注位 =================
-   * 2026-11-04 精简版：开仓条件 / 平仓复盘两个面板，连同它们的数据链路
-   * （选项值域、引擎侧强制校验、随单归档的条件字段）已整体移除。
-   * 记录里只剩交易本身：标的 / 方向 / 进出场 / 数量 / 盈亏 / 时间 / 复盘文字。
-   *
-   * 卡片上的 ✎ 展开后就是**一个可任意修改的输入框**（写 rec.review，自动保存）：
-   *   · 历史页签与收藏夹共用同一份结构与同一套草稿变量，两处天然同步；
-   *   · 不带 placeholder（用户要求所有文字框都不要框内提示词）；
-   *   · 「已复盘」判定 = review 非空，卡片 ✎ 据此点亮。 */
-  function rvRec(uid) {
-    for (var i = 0; i < hist.list.length; i++) if (hist.list[i].uid === uid) return hist.list[i];
-    return null;
-  }
-  /* 复盘框 —— 备注位里唯一可编辑的区域。
-   * side='fav' 用收藏夹那一套 id / 草稿变量（两侧共用同一份记录字段，天然同步）。 */
+
+  /* 弹窗拖动 / 复位（bindModalDrag / resetModalOffset）随「开仓条件 / 平仓复盘」两个
+   * 面板一起移除 —— 2026-11-04 精简版里已没有可拖动的交易浮层。 */
+
+
+  /* ================= 复盘框（2026-11-04 精简版） =================
+   * 面板剥离后，复盘只剩「历史 / 收藏夹卡片上就地展开的输入框」这一个入口：
+   *   展开 = 点卡片上的「✎」，写的是记录里的 rec.review（与精简前完全一致，
+   *   落盘键、字段名、自动保存节奏都不动）。
+   *   原「1~6 段只读锁定块」（交易类型 / 进场理由 / 止盈止损设置 / 离场方式）
+   *   随面板一并下线，这里只保留第 7 段那一个 textarea。 */
   function rvEditHtml(rec, side) {
     if (!rec) return '';
     var fav = side === 'fav';
@@ -5656,27 +7353,19 @@
       esc(draft || '') + '</textarea>' +
       '</div>';
   }
-  /* 备注位整块 = 复盘框（保留函数名，让两侧渲染路径零改动） */
+  /* 备注位整块 = 复盘框（恒有） */
   function rvBoxHtml(rec, side) { return rvEditHtml(rec, side); }
-  /* 「已复盘」判定 —— 卡片 ✎ 点亮的唯一条件 */
+  /* 「已复盘」判定 —— 卡片 ✎ 点亮的唯一条件：写了复盘才亮。 */
   function hasReview(rec) {
     return !!rec && rec.review != null && String(rec.review).trim() !== '';
   }
-  /* 一行摘要（收藏夹成员行用）：有复盘才有一行，没有就是空串 */
+  /* 一行摘要（收藏夹成员行用）：精简版只剩复盘一段。 */
   function rvSummary(rec) {
     if (!rec) return '';
     var rv = String(rec.review || '').trim();
     return rv ? '复盘 ' + rv : '';
   }
 
-  /* 突破单方向判定（右键下单用）：买入价高于现价 = 向上突破（stop），低于现价 = 回踩限价（limit）；
-   * 卖出反之。与精简前「开仓条件」面板里的判定**逐字一致**，保证右键下单的成交类型不变。 */
-  function ctxOrderType(side, price) {
-    var cur = engine.price();
-    if (cur == null || !(price > 0)) return 'stop';
-    if (side === 'buy') return price > cur ? 'stop' : 'limit';
-    return price < cur ? 'stop' : 'limit';
-  }
 
   /* 快捷开单：市价买入/卖出，数量固定 1 手（B 键买入、S 键卖出）。
    * 2026-11-04 精简版：不再先过「开仓条件」面板，直接按当前价成交。 */
@@ -5686,7 +7375,6 @@
     afterMutation();
     toast('市价' + (side === 'buy' ? '买入' : '卖出') + ' 1手 #' + r.id + ' @' + fmt(engine.price()), 'ok');
   }
-
   /* 快捷全部平仓（C 键）—— 合并组口径（2026-10-04）：一次平掉所有组，
      返回值是**被平掉的持仓笔数**（组内成员总数），不是组数。 */
   function quickCloseAll() {
@@ -5694,6 +7382,152 @@
     var n = engine.closeAll();
     afterMutation();
     toast('已市价平仓 ' + n + ' 笔持仓', 'ok');
+  }
+
+  /* ================= 数量输入弹窗（G187，2026-12-01） =================
+   * 一套 DOM、两种用途：
+   *   'tp'    右键止盈线 → 设置**这一条**线的平仓数量（留空 = 走默认规则）
+   *   'close' Ctrl+C     → 按数量手动平仓（必填，且不得超过可平数量）
+   * ★ 校验一律在「确定」时做，失败**不关窗** —— 留在原地把数字改对。
+   *   绝不能把非法输入静默当成全平（用户原话：「校验输入数量为正且不超过可平仓数量，
+   *   避免误触全平」）。 */
+  var qtyModalMode = '';
+  var qtyModalGid = null;
+  var qtyModalTier = 0;
+
+  function qtyModalGroup() {
+    var gs = engine.positionGroups();
+    for (var i = 0; i < gs.length; i++) if (gs[i].id === qtyModalGid) return gs[i];
+    return null;
+  }
+  function qtyErr(msg) {
+    var e = $('qtyModalErr');
+    if (e) { e.textContent = msg; e.hidden = false; }
+    toast(msg, 'err');
+    var inp = $('inpQtyVal');
+    if (inp && inp.focus) inp.focus();
+  }
+
+  /* 右键某一条止盈线 → 改它的平仓数量 */
+  function openTpQtyModal(gid, tier) {
+    var g = null, gs = engine.positionGroups();
+    for (var i = 0; i < gs.length; i++) if (gs[i].id === gid) { g = gs[i]; break; }
+    if (!g || !g.tps || !g.tps[tier]) { toast('该止盈线已不存在', 'err'); return; }
+    qtyModalMode = 'tp'; qtyModalGid = gid; qtyModalTier = tier;
+    var t = g.tps[tier];
+    var defQ = tierQtyOf({ qty: null, def: t.def }, g.qty);
+    var ti = $('qtyModalTitle');
+    if (ti) ti.textContent = '止盈线 ' + (tier + 1) + ' · 平仓数量';
+    var inf = $('qtyModalInfo');
+    if (inf) {
+      inf.textContent = '该线在 ' + ptsTxt(t.price, g.avgEntry) + ' · 当前持仓 ' + qtyTxt(g.qty) +
+        ' 手 · 留空 = 默认 ' + qtyTxt(defQ) + ' 手';
+    }
+    var inp = $('inpQtyVal');
+    if (inp) {
+      inp.value = t.qty != null ? qtyTxt(t.qty) : '';
+      inp.max = String(g.qty);
+    }
+    var err = $('qtyModalErr');
+    if (err) err.hidden = true;
+    var m = $('qtyModal');
+    if (m) m.hidden = false;
+    if (inp && inp.focus) inp.focus();
+  }
+
+  /* Ctrl+C → 按数量手动平仓 */
+  function openCloseQty() {
+    if (!engine.positions.length) { toast('当前没有持仓', 'err'); return; }
+    var gs = engine.positionGroups();
+    if (!gs.length) { toast('当前没有持仓', 'err'); return; }
+    /* 多空同时持仓时按**第一组**平（多组同时存在时 Ctrl+C 只作用于一组，
+     * 免得一次操作把两个方向一起砍掉）；面板文案把平的是哪一组写清楚。 */
+    var g = gs[0], remain = 0;
+    for (var i = 0; i < gs.length; i++) remain += gs[i].qty;
+    qtyModalMode = 'close'; qtyModalGid = g.id; qtyModalTier = 0;
+    var ti = $('qtyModalTitle');
+    if (ti) ti.textContent = '平仓数量';
+    var inf = $('qtyModalInfo');
+    if (inf) {
+      inf.textContent = (g.side === 'buy' ? '多 ' : '空 ') + qtyTxt(g.qty) + ' 手 @' + fmt(g.avgEntry) +
+        ' · 可平 ' + qtyTxt(g.qty) + ' 手 · 只按 C 是全部平仓';
+    }
+    var inp = $('inpQtyVal');
+    if (inp) {
+      inp.value = qtyTxt(g.qty);
+      inp.max = String(g.qty);
+    }
+    var err = $('qtyModalErr');
+    if (err) err.hidden = true;
+    var m = $('qtyModal');
+    if (m) m.hidden = false;
+    if (inp && inp.focus) inp.focus();
+    if (inp && inp.select) inp.select();
+  }
+
+  function qtyModalClose() {
+    var m = $('qtyModal');
+    if (m) m.hidden = true;
+    /* ★ 焦点必须还回画布：弹窗只是 hidden，activeElement 还停在 #inpQtyVal 上，
+     *   全局 keydown 的 inField 闸门会把它当「正在输入」而吃掉所有快捷键 ——
+     *   表现为面板关掉后按 C / 空格 / B 全部没反应（真机测出来的坑）。 */
+    var inp = $('inpQtyVal');
+    if (inp && document.activeElement === inp && inp.blur) inp.blur();
+    qtyModalMode = ''; qtyModalGid = null;
+  }
+
+  function qtyModalOk() {
+    var inp = $('inpQtyVal');
+    var raw = inp ? String(inp.value == null ? '' : inp.value).trim() : '';
+    if (qtyModalMode === 'tp') {
+      var g = qtyModalGroup();
+      if (!g) { qtyErr('该持仓已不存在'); return; }
+      var r = engine.setTierQty(qtyModalGid, qtyModalTier, raw === '' ? null : raw);
+      if (!r.ok) { qtyErr(r.msg); return; }
+      qtyModalClose();
+      afterMutation();
+      toast('止盈线 ' + (qtyModalTier + 1) + '：' +
+        (r.qty == null ? '已恢复默认（' + qtyTxt(tierQtyOf({ qty: null, def: g.tps[qtyModalTier].def }, g.qty)) + ' 手）'
+                       : '平仓 ' + qtyTxt(r.qty) + ' 手'), 'ok');
+      return;
+    }
+    if (qtyModalMode === 'close') {
+      /* ★ 这里要的是**持仓 id**（closePositionQty 走 _position 查找），
+       *   qtyModalGid 存的是**组 id** —— 两者是两套自增序号，拿组号去找持仓会
+       *   「找不到持仓」，表现为输入框怎么填都报「当前没有持仓」（真机测出来的坑）。 */
+      var gc = qtyModalGroup();
+      if (!gc || !gc.members.length) { qtyErr('当前没有持仓'); return; }
+      var rr = engine.closePositionQty(gc.members[0].id, raw);
+      if (!rr.ok) { qtyErr(rr.msg); return; }
+      qtyModalClose();
+      afterMutation();
+      toast('已平仓 ' + qtyTxt(rr.qty) + ' 手' +
+        (rr.full ? '（已清空该组持仓）' : '，剩余 ' + qtyTxt(rr.remain) + ' 手'), 'ok');
+      return;
+    }
+    qtyModalClose();
+  }
+
+  function bindQtyModal() {
+    var m = $('qtyModal');
+    if (!m) return;
+    var x = $('btnQtyClose'); if (x) x.addEventListener('click', qtyModalClose);
+    var c = $('btnQtyCancel'); if (c) c.addEventListener('click', qtyModalClose);
+    var o = $('btnQtyOk'); if (o) o.addEventListener('click', qtyModalOk);
+    var inp = $('inpQtyVal');
+    if (inp) {
+      /* 输入即消红框；回车 = 确定、Esc = 取消。
+       * ★ stopPropagation 必须有：否则在框里敲 C / 空格 / Ctrl+C 会漏到全局快捷键，
+       *   一按 C 就把持仓全平了 —— 这正是本次要防的「误触全平」。 */
+      inp.addEventListener('input', function () { var e = $('qtyModalErr'); if (e) e.hidden = true; });
+      inp.addEventListener('keydown', function (e) {
+        var k = e.key || '';
+        if (k === 'Enter') { e.preventDefault(); e.stopPropagation(); qtyModalOk(); return; }
+        if (k === 'Escape' || k === 'Esc') { e.preventDefault(); e.stopPropagation(); qtyModalClose(); return; }
+        e.stopPropagation();
+      });
+    }
+    m.addEventListener('mousedown', function (e) { if (e.target === this) qtyModalClose(); });
   }
 
   /* ---- 面板渲染 ---- */
@@ -5837,30 +7671,335 @@
 
   /* 【2026-10-10 移除】bindKeyModal() / closeKeyModal() —— 「快捷键」设置弹窗已整体删除。 */
 
-  /* ================= 指标面板（EMA + RSI + MACD，2026-10-11 定稿） =================
-   * 入口只有一个：顶栏右上角的「指标」按钮 → 居中弹窗 #indModal。分三组：
-   *   · EMA 均线：显示开关 / 周期 / 颜色；
-   *   · RSI 副图：显示开关 / 周期 / 上下轨 / 三个色槽 / 信号线（开关 + 周期 + 色）；
-   *   · MACD 副图：显示开关 / 快线 / 慢线 / 信号 / 四个色槽（DIF、DEA、柱正、柱负）。
-   * 每一项都**即时生效**并立刻写进 localStorage，下次打开自动恢复：
-   *   RSI  → 'kline_rsi_v1'（整个配置一个 JSON，含副图高度 paneRatio）
-   *   MACD → 'kline_macd_v1'
-   *   EMA  → 'kline_ema_v1'（show / len / color；旧版那个只存颜色的键读回时自动迁移）
-   * 读取时只认白名单字段、非法值一律回落到默认，坏档不会把图表弄坏。
-   *
-   * 副图高度：RSI 与 MACD **共用**主图下方那块副图区（都开时上下排列、各占一半），
-   * 拖副图区上边界的 #rsiSplit 改的是整块高度（松手才写存档，拖动过程不反复写盘），
-   * 双击该分隔条回到默认 25%。副图**没有任何悬停式设置入口** ——
-   * 早先那版「鼠标移到副图左上角浮出图标条」的做法已按用户要求取消。 */
-  var RSI_KEY = 'kline_rsi_v1';
-  var RSI_DEFAULTS = {
-    show: true, len: 14, upper: 70, lower: 30,
-    color: '#7e57c2', upColor: '#787b86', downColor: '#787b86',
-    sigShow: true, sigLen: 14, sigColor: '#ff9800',
-    paneRatio: 0.25
+  /* ================= MACD 副图（2026-11-25，G155 需求）=================
+   * 需求原话：给了一份 TradingView 的 Pine v6 源码（"Moving average convergence divergence"），
+   *   要求照它加进图表。于是参数与口径**逐项对齐**那份脚本，不自作主张：
+   *     快线 12 / 慢线 26 / 信号 9；振荡 MA 与信号 MA 各自可选 EMA / SMA（默认都是 EMA）；
+   *     柱 = MACD − 信号（**不乘 2**，Pine 原式如此）；四档柱色也是 Pine 里那四个值。
+   * 分工与均线一致：**参数 / 读档 / 落盘 / 面板**都在这里，**计算与绘制**在 chart.js
+   *   （chart._macdSeq 算三条序列、chart._macdPaneDraw 画副图）。chart 只认一个 macd 对象：
+   *     { on, fast, slow, sig, osc, sigType }
+   * ★ 只算**当前周期**：MACD 的语义就是「同一级别上两条均线之差」，跨级别混合没有意义，
+   *   所以均线那套「级别 ms」字段在这里刻意不提供。
+   * ★ 存档键 kline_macd_v1：只认白名单字段、坏值一律回落默认 —— 2026-11-19 之前那版
+   *   留下的僵尸档读回来最多是「一组对得上的参数」，不会把图表弄坏。
+   * ★ 默认**关**：加的是能力不是占地。关着时 pricePane 与从前逐像素一致；
+   *   勾上「显示 MACD」才出现副图（主图让出约 24% 的高度），再勾掉就原样收回。 */
+  var MACD_KEY = 'kline_macd_v1';
+  var MACD_DEFAULTS = { on: false, fast: 12, slow: 26, osc: 'ema' };
+  var MACD_INT_MIN = 1;
+  var MACD_FAST_MAX = 400, MACD_SLOW_MAX = 400;
+  /* ---- 两色（G172，2026-11-29）----
+   * 用户口径：「只保留快线和零轴，删掉其他内容」⇒ 副图只剩「零轴 + MACD 线」，
+   * 于是色槽从七个收窄到两个：line 主线 / zero 零轴。
+   * 删掉的五个（sig 信号线、up·upW·dn·dnW 四档柱色）随信号线与柱状图一起下线 ——
+   * 老存档里那几个键读进来会被 macdColNorm 的白名单直接丢掉，不报错、不影响这两色。
+   * line 与 zero 的空串是**合法值**（＝自动：line 跟底色、zero 跟轴线色），
+   * 所以不参加「坏值回落」那条路。 */
+  var MACD_COL_DEFAULTS = { line: '', zero: '' };
+  var MACD_COL_KEYS = ['line', 'zero'];
+  /* key → 面板上那个 <input type="color"> 的 id（回填与绑定共用这一张表，
+   * 加一个色槽只改这里 + index.html 一行） */
+  var MACD_COL_INPUTS = { line: 'colMacdLine', zero: 'colMacdZero' };
+  /* 空串＝自动的两个色槽（值显示「此刻真正画出来的色」，见 syncMacdUI） */
+  var MACD_COL_AUTO = { line: 1, zero: 1 };
+  function macdColNorm(c) {
+    var out = {}, src = (c && typeof c === 'object') ? c : {};
+    for (var i = 0; i < MACD_COL_KEYS.length; i++) {
+      var k = MACD_COL_KEYS[i], def = MACD_COL_DEFAULTS[k];
+      var v = src[k];
+      if (MACD_COL_AUTO[k]) { out[k] = (typeof v === 'string') ? (normHex(v, '') || '') : def; }
+      else { out[k] = normHex(v, def); }
+    }
+    return out;
+  }
+  var macdConf = {
+    on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
+    osc: MACD_DEFAULTS.osc,
+    /* 初值直接写字面量：此刻 HEX6（normHex 依赖的 var）还没赋值，走归一化会炸 ——
+     * 默认值本来全是合法值，不必过一遍校验。 */
+    col: { line: '', zero: '' }
   };
+  /* 周期整数夹取：非法值（NaN / 空串 / 字符串）一律回落 def */
+  function macdInt(v, def, max) {
+    var n = Math.round(Number(v));
+    if (!isFinite(n)) return def;
+    return clampNum(n, MACD_INT_MIN, max);
+  }
+  function macdMA(v, def) { return (v === 'sma') ? 'sma' : (v === 'ema' ? 'ema' : def); }
+  /* 把配置推给图表（切数据 / 切周期后不需要重推：chart 绑的是同一份 macd 对象，
+   * 序列缓存的 key 里带数据引用，换数据会自动重算） */
+  function macdApply() {
+    if (!chart || !chart.setMACD) return macdConf;
+    chart.setMACD({
+      on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
+      osc: macdConf.osc,
+      col: macdConf.col            // 每次传副本语义：chart 侧自己拷进 macd.col，不共享引用
+    });
+    requestRender();
+    return macdConf;
+  }
+  function macdPersist() {
+    try {
+      localStorage.setItem(MACD_KEY, JSON.stringify({
+        on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
+        osc: macdConf.osc,
+        col: macdConf.col
+      }));
+    } catch (e) { }
+  }
+  /* 读档：只认白名单字段；on 必须是 boolean（老档里可能是 1 / 'true'，一律当默认） */
+  function macdLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(MACD_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    if (!o || typeof o !== 'object') o = {};
+    macdConf = {
+      on: (typeof o.on === 'boolean') ? o.on : MACD_DEFAULTS.on,
+      fast: macdInt(o.fast, MACD_DEFAULTS.fast, MACD_FAST_MAX),
+      slow: macdInt(o.slow, MACD_DEFAULTS.slow, MACD_SLOW_MAX),
+      osc: macdMA(o.osc, MACD_DEFAULTS.osc),
+      /* 老存档没有 col 字段 ⇒ 两色都走「自动」；有的话逐键归一化，
+       * 里面残留的 sig / up / dn 等旧键由 macdColNorm 的白名单直接丢掉 */
+      col: macdColNorm(o.col)
+    };
+    macdApply();
+    return macdConf;
+  }
+  /* 改一项：即时生效 + 立刻落盘 + 控件回填（面板开着时三个数字框一起对齐） */
+  function macdPatch(patch) {
+    if (!patch) return macdConf;
+    if (patch.on != null) macdConf.on = !!patch.on;
+    if (patch.fast != null) macdConf.fast = macdInt(patch.fast, macdConf.fast, MACD_FAST_MAX);
+    if (patch.slow != null) macdConf.slow = macdInt(patch.slow, macdConf.slow, MACD_SLOW_MAX);
+    if (patch.osc != null) macdConf.osc = macdMA(patch.osc, macdConf.osc);
+    if (patch.col && typeof patch.col === 'object') {
+      /* 只合并**传进来的那几个键**，其余保持原样（改一个色不能把另一个重置） */
+      var merged = {};
+      for (var ci = 0; ci < MACD_COL_KEYS.length; ci++) {
+        var ck = MACD_COL_KEYS[ci];
+        merged[ck] = (patch.col[ck] !== undefined) ? patch.col[ck] : macdConf.col[ck];
+      }
+      macdConf.col = macdColNorm(merged);
+    }
+    macdApply();
+    macdPersist();
+    syncMacdUI();
+    return macdConf;
+  }
+  /* 把内存里的值写回控件（打开面板 / 改完回填 / 恢复默认） */
+  function syncMacdUI() {
+    if ($('chkMacdOn')) $('chkMacdOn').checked = !!macdConf.on;
+    if ($('inpMacdFast')) $('inpMacdFast').value = String(macdConf.fast);
+    if ($('inpMacdSlow')) $('inpMacdSlow').value = String(macdConf.slow);
+    if ($('selMacdOsc')) $('selMacdOsc').value = macdConf.osc;
+    /* 两个色槽：值一律来自 macdConf.col；line / zero 是「自动」时，色槽显示**此刻真正画出来的那个色**
+     * （line 随底色在 #42a5f5 / #2962ff 之间切，zero 跟随当前中性色的轴线色），
+     * 免得色槽是空的让人以为没上色。 */
+    for (var ci = 0; ci < MACD_COL_KEYS.length; ci++) {
+      var ck = MACD_COL_KEYS[ci], el = $(MACD_COL_INPUTS[ck]);
+      if (!el) continue;
+      if (ck === 'line') el.value = (chart && chart.macdLineColor) ? chart.macdLineColor()
+        : (macdConf.col.line || '#42a5f5');
+      else if (ck === 'zero') el.value = (chart && chart.macdZeroColor) ? chart.macdZeroColor()
+        : (macdConf.col.zero || '#2a2e39');
+      else el.value = macdConf.col[ck];
+    }
+    return macdConf;
+  }
+  function macdResetAll() {
+    macdConf = {
+      on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
+      osc: MACD_DEFAULTS.osc,
+      col: macdColNorm(MACD_COL_DEFAULTS)
+    };
+    macdApply();
+    macdPersist();
+    syncMacdUI();
+    return macdConf;
+  }
+
+  /* ================= ZigZag 结构指标（2026-12-01 G183；同日 G186 按官方库重写）=================
+   * 沿革：G183 移植的是「Market Structure Break & Order Block」（EmreKb）里的 zigzag + MSB；
+   *   2026-12-01 用户贴出 TradingView **官方**脚本（ZigZag/9 + 官方库）并定口：
+   *   「修改为这个指标逻辑，不再设置突破结构」⇒ 算法换成官方 Zig Zag，
+   *   MSB / 结构突破相关的状态机、fib 复核、破坏横线、两色槽**全部撤掉**。
+   *
+   * 参数与官方输入一一对应（名字保持英文语义，中文面板里配中文标签）：
+   *   depth   = Pivot legs（10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根
+   *   dev     = Price deviation for reversals %（5）—— 反向走出这么多百分比才算反转
+   *   project = Calculate projected pivots（true）—— 未确认的候选点用虚线投影过去
+   *   show    = 显示折线本身（true）—— 关掉就只剩投影虚线
+   *
+   * ★ 官方另外那些 display=none 的输入（价格标签 / 累计成交量 / 涨跌幅）**一律不做**：
+   *   2026-12-01 G184 用户明确「移除该指标中的全部文字内容或文字标注」。
+   * ★ 只有一个色槽 zig（折线），空串＝自动跟当前文字色。
+   * 存档键仍是 kline_zigzag_v1：老档里的 len / fib / msb / bull / bear 全当陌生键丢掉，
+   *   depth / dev 缺省补官方默认（10 / 5）—— 升级后不会因为读不到参数就画不出来。
+   * ★ 默认**关**：加的是能力不是占地 —— 关着时主图与从前逐像素一致。 */
+  var ZZ_KEY = 'kline_zigzag_v1';
+  var ZZ_DEFAULTS = { on: false, depth: 10, dev: 5, project: true, show: true };
+  /* depth：官方 minval=2，上限与本应用其它指标同档取 200 */
+  var ZZ_DEPTH_MIN = 2, ZZ_DEPTH_MAX = 200;
+  /* dev：官方 input.float(5.0, "Price deviation for reversals (%)", 0.00001, 100.0, 0.5) */
+  var ZZ_DEV_MIN = 0.00001, ZZ_DEV_MAX = 100;
+  var ZZ_COL_DEFAULTS = { zig: '' };
+  var ZZ_COL_KEYS = ['zig'];
+  var ZZ_COL_INPUTS = { zig: 'colZigLine' };
+  /* zig 例外：空串是**合法值**（＝自动），坏值回落默认 */
+  var ZZ_COL_AUTO = { zig: 1 };
+  function zzColNorm(c) {
+    var out = {}, src = (c && typeof c === 'object') ? c : {};
+    for (var i = 0; i < ZZ_COL_KEYS.length; i++) {
+      var k = ZZ_COL_KEYS[i], def = ZZ_COL_DEFAULTS[k], v = src[k];
+      if (ZZ_COL_AUTO[k]) out[k] = (typeof v === 'string') ? (normHex(v, '') || '') : def;
+      else out[k] = normHex(v, def);
+    }
+    return out;
+  }
+  var zzConf = {
+    on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
+    project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
+    col: { zig: '' }
+  };
+  function zzInt(v, def, min, max) {
+    var n = Math.round(Number(v));
+    if (!isFinite(n)) return def;
+    return clampNum(n, min, max);
+  }
+  /* dev 保留到 5 位小数（官方下限就是 0.00001，收得太狠会让下限失效） */
+  function zzDev(v, def) {
+    var n = Number(v);
+    if (!isFinite(n)) return def;
+    return Math.round(clampNum(n, ZZ_DEV_MIN, ZZ_DEV_MAX) * 100000) / 100000;
+  }
+  function zzApply() {
+    if (!chart || !chart.setZigZag) return zzConf;
+    chart.setZigZag({
+      on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+      project: zzConf.project, show: zzConf.show,
+      col: zzConf.col                     // 传副本语义：chart 侧自己拷进 zz.col，不共享引用
+    });
+    requestRender();
+    return zzConf;
+  }
+  function zzPersist() {
+    try {
+      localStorage.setItem(ZZ_KEY, JSON.stringify({
+        on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+        project: zzConf.project, show: zzConf.show, col: zzConf.col
+      }));
+    } catch (e) { }
+  }
+  function zzLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(ZZ_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    if (!o || typeof o !== 'object') o = {};
+    zzConf = {
+      on: (typeof o.on === 'boolean') ? o.on : ZZ_DEFAULTS.on,
+      /* G186：老档（G183~G185）里没有 depth / dev —— 它们是另一套语义（len 是窗口、fib 是复核），
+       *   不硬映射，直接补官方默认 10 / 5。 */
+      depth: zzInt(o.depth, ZZ_DEFAULTS.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX),
+      dev: zzDev(o.dev, ZZ_DEFAULTS.dev),
+      project: (typeof o.project === 'boolean') ? o.project : ZZ_DEFAULTS.project,
+      show: (typeof o.show === 'boolean') ? o.show : ZZ_DEFAULTS.show,
+      col: zzColNorm(o.col)
+    };
+    zzApply();
+    return zzConf;
+  }
+  /* 改一项：即时生效 + 立刻落盘 + 控件回填（与 macdPatch 同一套手感） */
+  function zzPatch(patch) {
+    if (!patch) return zzConf;
+    if (patch.on != null) zzConf.on = !!patch.on;
+    if (patch.show != null) zzConf.show = !!patch.show;
+    if (patch.project != null) zzConf.project = !!patch.project;
+    if (patch.depth != null) zzConf.depth = zzInt(patch.depth, zzConf.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX);
+    if (patch.dev != null) zzConf.dev = zzDev(patch.dev, zzConf.dev);
+    if (patch.col && typeof patch.col === 'object') {
+      /* 只合并**传进来的那几个键**，其余原样（改一个色不能把别的重置） */
+      var merged = {};
+      for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
+        var ck = ZZ_COL_KEYS[ci];
+        merged[ck] = (patch.col[ck] !== undefined) ? patch.col[ck] : zzConf.col[ck];
+      }
+      zzConf.col = zzColNorm(merged);
+    }
+    zzApply();
+    zzPersist();
+    syncZZUI();
+    return zzConf;
+  }
+  function syncZZUI() {
+    if ($('chkZigOn')) $('chkZigOn').checked = !!zzConf.on;
+    if ($('chkZigShow')) $('chkZigShow').checked = !!zzConf.show;
+    if ($('chkZigProj')) $('chkZigProj').checked = !!zzConf.project;
+    if ($('inpZigDepth')) $('inpZigDepth').value = String(zzConf.depth);
+    if ($('inpZigDev')) $('inpZigDev').value = String(zzConf.dev);
+    for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
+      var ck = ZZ_COL_KEYS[ci], el = $(ZZ_COL_INPUTS[ck]);
+      if (!el) continue;
+      /* zig 是「自动」时色槽显示**此刻真正画出来的那个色**，免得空着让人以为没上色 */
+      if (ck === 'zig') el.value = (chart && chart.zzLineColor) ? chart.zzLineColor()
+        : (zzConf.col.zig || '#d1d4dc');
+      else el.value = zzConf.col[ck];
+    }
+    zigQuickSync();                        // G184：左上角那颗 ZIG 芯片跟着亮 / 暗
+    return zzConf;
+  }
+  function zzResetAll() {
+    zzConf = {
+      on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
+      project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
+      col: zzColNorm(ZZ_COL_DEFAULTS)
+    };
+    zzApply();
+    zzPersist();
+    syncZZUI();
+    return zzConf;
+  }
+
+  /* ================= 指标面板（EMA 均线 + MACD 副图，2026-11-27 定稿） =================
+   * 入口只有一个：顶栏右上角的「指标」按钮 → 居中弹窗 #indModal。
+   * 构成：MACD 副图（2026-11-25 按用户要求加回，见上一段）+ EMA 均线 + 均线交叉 + 十字光标。
+   * 2026-11-19 曾把 RSI / MACD 副图整体下线（面板那两段连同计算、渲染、副图区布局、
+   *   高度拖拽条一并删除）；2026-11-25 用户点名要 MACD，于是副图区重建 —— 但这次只做
+   *   **一种**副图（MACD），高度不再可拖（固定占绘图区的 24%），也不再有 RSI。
+   *   旧存档键 'kline_rsi_v1' 仍在 init 里清掉；'kline_macd_v1' 现在重新启用（见上一段）。
+   * 均线（EMA）每一项都**即时生效**并立刻写进 'kline_ema_v1'，下次打开自动恢复；
+   *   读取时只认白名单字段、非法值一律回落到默认，坏档不会把图表弄坏。
+   *   每行颜色用原生取色控件（点开是方格调色板），值写进 it.color 一个字段。 */
+
   var EMA_KEY = 'kline_ema_v1';
-  var EMA_DEFAULTS = { show: true, len: 20, color: '#ffd700' };
+  var EMA_MAX = 8;                       // 均线条数上限（再多主图就成蜘蛛网了）
+  var EMA_LEN_MIN = 2, EMA_LEN_MAX = 200;
+  /* 线宽（2026-11-22 G138 定稿）：**均线一律 1px 细线，不设任何调整入口**。
+   * G135 曾做过「每条均线可选粗细」（模型字段 w + 面板五档下拉），同日按用户要求撤掉：
+   * 模型里不再有 w，渲染端的 ctx.lineWidth 由 chart._emaOne 固定为 1 ——
+   * 所以老存档里残留的 w（比如调到 4）读回来也不会再生效，刷新即回细线。 */
+  /* ★ 2026-11-30（G178）：show 由 true 改成 false —— **均线出厂默认不显示**。
+   *   模型里第 1 条仍然是「EMA20、跟随当前级别、金色」这一份配置，只是 on 默认关着；
+   *   要看得自己打开（面板 #chkEmaAll 或左上角 EMA 芯片），打开后照旧写进 kline_ema_v1。
+   *   参数一个字没动：周期 20、级别跟随、颜色 #ffd700 都还是原值，打开就是一键复位。 */
+  var EMA_DEFAULTS = { show: false, len: 20, ms: 0, color: '#ffd700' };
+  /* 存档版本（G178 / G180，2026-11-30）：
+   * v2 = 均线出厂默认由「显示」改成「隐藏」；
+   * v3 = 第二轮修正（用户「刷新后还是显示」）—— 老档一律关掉；
+   * v4 = 第三轮修正（用户「进入网页还是自动打开」）—— **总闸也落盘**。
+   * ★★ v4 之前的老问题：只把每条 `on` 落了盘，**总闸 `emaAllOn` 从来没落盘**。
+   *   于是「点芯片 / 面板总闸把它关掉」只改了内存，档里各条 `on` 仍是 true，
+   *   下次进页面 `emaAllOn = some(on)` ⇒ 又变成 true ⇒ 均线自己回来了。
+   *   现在 `kline_ema_v1` 里多存一个 `all` 字段（总闸状态），开关一拨就落盘。
+   * ★ 老档（没有 v，或 v < 4）读到就做一次性迁移（emaMigrate）：
+   *   **每条的 on 关掉、总闸 all 也关掉**，周期 / 级别 / 颜色 / 条数原样保留，然后写 v。
+   * 写过 v 之后再也不会干预：自己拨开就一直是开着的（关着也一直是关着的）。 */
+  var EMA_VER = 4;
+  /* 新加一条时的配色轮换：第 1 条沿用原来的金，往后依次蓝 / 橙 / 紫 / 青 …，
+   * 保证任意两条颜色都拉得开（用户仍可逐条改色）。 */
+  var EMA_COLORS = ['#ffd700', '#42a5f5', '#ff9800', '#ab47bc', '#26c6da', '#ec407a', '#8bc34a', '#b0bec5'];
   var EMA_COLOR_LEGACY_KEY = 'kline_ema_color_v1';   // 旧版只存了一个裸颜色，读回时迁移
   var HEX6 = /^#[0-9a-fA-F]{6}$/;
   /* 颜色规范化：<input type=color> 只认小写 #rrggbb，所以 #abc → #aabbcc、大写转小写；
@@ -5871,322 +8010,869 @@
     return HEX6.test(v) ? v.toLowerCase() : def;
   }
 
-  /* ---------------- RSI：读 / 写 / 回填 ---------------- */
-  function rsiRead() {
-    return {
-      show: !!chart.showRSI, len: chart.rsiLen, upper: chart.rsiUpper, lower: chart.rsiLower,
-      color: chart.rsiColor, upColor: chart.rsiUpColor, downColor: chart.rsiDownColor,
-      sigShow: chart.showRSISig, sigLen: chart.rsiSigLen, sigColor: chart.rsiSigColor,
-      paneRatio: chart.rsiPaneRatio
-    };
-  }
-  function rsiPersist() {
-    try { localStorage.setItem(RSI_KEY, JSON.stringify(rsiRead())); } catch (e) { }
-  }
-  function rsiLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(RSI_KEY); } catch (e) { }
-    var o = null;
-    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    if (!o || typeof o !== 'object') return;
-    chart.setRSI({
-      show: (typeof o.show === 'boolean') ? o.show : RSI_DEFAULTS.show,
-      len: isFinite(o.len) ? o.len : RSI_DEFAULTS.len,
-      upper: isFinite(o.upper) ? o.upper : RSI_DEFAULTS.upper,
-      lower: isFinite(o.lower) ? o.lower : RSI_DEFAULTS.lower,
-      color: normHex(o.color, RSI_DEFAULTS.color),
-      upColor: normHex(o.upColor, RSI_DEFAULTS.upColor),
-      downColor: normHex(o.downColor, RSI_DEFAULTS.downColor),
-      sigShow: (typeof o.sigShow === 'boolean') ? o.sigShow : RSI_DEFAULTS.sigShow,
-      sigLen: isFinite(o.sigLen) ? o.sigLen : RSI_DEFAULTS.sigLen,
-      sigColor: normHex(o.sigColor, RSI_DEFAULTS.sigColor),
-      /* 副图高度：缺失 / 非法时回落默认 0.25；setRSI 内部还会再钳制一次上下限 */
-      paneRatio: isFinite(o.paneRatio) ? o.paneRatio : RSI_DEFAULTS.paneRatio
-    });
-  }
-  /* 把 chart 的当前值写回面板控件（打开面板 / 恢复默认 / 输入框失焦时调用） */
-  function syncRsiUI() {
-    if (!$('indModal')) return;
-    if ($('chkRsiOn')) $('chkRsiOn').checked = !!chart.showRSI;
-    if ($('inpRsiLen')) $('inpRsiLen').value = String(chart.rsiLen);
-    if ($('inpRsiUp')) $('inpRsiUp').value = String(chart.rsiUpper);
-    if ($('inpRsiDn')) $('inpRsiDn').value = String(chart.rsiLower);
-    if ($('colRsiLine')) $('colRsiLine').value = normHex(chart.rsiColor, RSI_DEFAULTS.color);
-    if ($('colRsiUp')) $('colRsiUp').value = normHex(chart.rsiUpColor, RSI_DEFAULTS.upColor);
-    if ($('colRsiDn')) $('colRsiDn').value = normHex(chart.rsiDownColor, RSI_DEFAULTS.downColor);
-    if ($('chkRsiSig')) $('chkRsiSig').checked = !!chart.showRSISig;
-    if ($('inpRsiSigLen')) $('inpRsiSigLen').value = String(chart.rsiSigLen);
-    if ($('colRsiSig')) $('colRsiSig').value = normHex(chart.rsiSigColor, RSI_DEFAULTS.sigColor);
-  }
-  function applyRsi(patch) {
-    chart.setRSI(patch);
-    rsiPersist();
+  /* ================= EMA 均线：多条 + 每条独立级别（2026-11-13 需求）=================
+   * 要求原话：支持配置多条均线，每条可独立设置周期和所属级别，例如在一分钟K线图上查看
+   *   五分钟级别的 EMA20；不同级别的均线都要正确计算与显示，配置的生效互不干扰。
+   *
+   * 模型（一条 = 面板上的一行，第 1 行是 index.html 里的静态控件）：
+   *   { on, len, ms, color }
+   *     on    该条是否显示（关掉只是不画，参数照旧留着）
+   *     len   周期（2~200）
+   *     ms    级别 = **绝对毫秒**，0 = 跟随图表当前周期
+   *     color 颜色
+   *   为什么存毫秒而不是「基础K倍数」：换数据集时基础周期会变（内置两份都是 1 分，
+   *   导入的 CSV 可能是任意周期），存倍数会让「15 分级别的均线」在换数据后悄悄漂成别的级别。
+   *
+   * 计算（每条均线只看自己的级别，所以互不干扰）：
+   *   ① 把基础K聚合到目标级别（DataUtil.specOf → aggNatural，目标级别等于当前周期时
+   *     直接复用 state.fullData，等于基础周期时就是 rawData 本身）；
+   *   ② 在该级别的**收盘价序列**上按标准 EMA 递推（前 p−1 根 null，首值用 p 根简单平均做种子，
+   *     与 chart._emaArr / TradingView 的 ta.ema 同一口径）；
+   *   ③ 落成 { starts, vals, ends }：starts/ends[k] = 第 k 根目标K覆盖的首/末根基K索引，
+   *      vals[k] = 它的 EMA。目标K还没走完时（采样点不是它的最后一根基K），chart 会按
+   *      EMA 的递推定义用**已播放**的收盘价补一步 —— 否则就等于拿未来收盘价算均线。
+   *      交给 chart，渲染时按「本根显示K线的最后一根基K落在哪个目标桶」二分取值 ——
+   *      于是 1 分钟图上画的 5 分钟级别 EMA 是阶梯状的（一根 5 分钟K覆盖 5 根 1 分钟K），
+   *      这正是 TradingView 用 request.security 取高级别均线时的观感。
+   *   缓存两层：aggNatural 结果按级别缓存（多条同级别共享），EMA 序列按「级别 + 周期」缓存。
+   *   换数据 / 切周期时整层清空（emaCacheReset），避免拿旧周期的聚合结果。
+   *
+   * 存档：'kline_ema_v1' = { list: [...] }（外加 show / len / color 三个旧字段供旧版读回，
+   *   值取第一条）。旧版单条档 {show,len,color} 读回时自动迁移成「一条、当前级别」。
+   * ========================================================================= */
+  var emaList = [];            // 模型（真值源）
+  var emaRows = [];            // 面板行引用：第 0 行是静态控件，其余动态创建
+  var emaCacheBars = {};       // 级别 → 聚合后的目标级别K线
+  var emaCacheSeq = {};        // '级别:周期' → { starts, vals }
+  var emaCacheRaw = null;      // 上面两层缓存绑定的原始数据（换了就整层作废）
+
+  /* ---------------- 临时隐藏全部指标（2026-11-19 需求）----------------
+   * 面板顶部那个「隐藏指标 / 显示指标」按钮：一刀切把图表上的指标全部盖住，
+   * 再点一下全部回来。
+   *
+   * ★ 它只是**渲染层的一道门帘**（chart.hideIndicators），一概不碰各条均线的 on ——
+   *   「藏起来」和「关掉」是两件事。用户把 EMA1 勾着、EMA2 取消，隐藏再显示之后
+   *   必须还是「1 开 2 关」，否则这个按钮就成了误伤配置的陷阱。
+   * ★ 不落盘：需求说的是「暂时隐藏」，刷新页面即恢复显示；也没有新增任何存档键。
+   *   顶栏的「指标」按钮在隐藏态下会同时变灰，免得用户以为指标被删掉了。 */
+  var indHidden = false;
+
+  /* 切换并立刻重绘（chart 侧只认 chart.hideIndicators 一个布尔） */
+  function indHideApply(v) {
+    indHidden = !!v;
+    if (chart) chart.hideIndicators = indHidden;
+    syncIndHideUI();
     requestRender();
+    return indHidden;
+  }
+  /* 界面同步：面板顶部按钮的文案 / 高亮 + 顶栏「指标」按钮的变灰 */
+  function syncIndHideUI() {
+    var b = $('btnIndHide');
+    if (b) {
+      b.textContent = indHidden ? '显示指标' : '隐藏指标';
+      b.title = indHidden
+        ? '把图表上的指标全部显示回来（各条的开关状态原样保留）'
+        : '暂时把图表上的所有指标藏起来，再点一下即可显示回来';
+      if (b.classList) {
+        if (indHidden) b.classList.add('on'); else b.classList.remove('on');
+      }
+    }
+    /* 顶栏那颗 + 全屏备用那颗是同一个功能的两个入口，隐藏态要一起变灰（G147） */
+    var ids = ['btnIndicator', 'btnIndicatorFs'], k, t;
+    for (k = 0; k < ids.length; k++) {
+      t = $(ids[k]);
+      if (!t || !t.classList) continue;
+      if (indHidden) t.classList.add('is-hidden-ind'); else t.classList.remove('is-hidden-ind');
+    }
+    return indHidden;
   }
 
-  /* ---------------- MACD：读 / 写 / 回填 ----------------
-   * 与 RSI 同一套口径：即时生效 + 立刻落盘，读回时只认白名单字段、坏值回落默认。
-   * 默认**关闭** —— 副图区默认只放 RSI，想对照 MACD 时再勾上。 */
-  var MACD_KEY = 'kline_macd_v1';
-  var MACD_DEFAULTS = {
-    show: false, fast: 12, slow: 26, sig: 9,
-    difColor: '#42a5f5', deaColor: '#ffa726', upColor: '#e34d59', dnColor: '#2ebd85'
+  /* ---------------- 分组折叠 + 均线总开关（2026-11-27，G162）----------------
+   * 面板改版的三件事，都只影响「面板怎么摆」，不碰任何指标的计算与存档：
+   *  ① **折叠**：MACD / EMA 两组组头各有一颗 V 形箭头，点它收起 / 展开参数区。
+   *     ★ 默认**全部收起** —— 打开面板先看到「MACD [开关]」「EMA 均线 [开关]」两行，
+   *     而不是二十多个控件。收起只是**收纳**：值全在内存与存档里，收起时照样生效。
+   *  ② **开关**：组头右侧那颗拨动开关控制本组指标在图上显不显示。
+   *     「收起」是收纳、「开关」是门帘，两者互不干扰 —— 收着也能拨。
+   *  ③ **均线总开关**（#chkEmaAll）：拨掉＝各条一起藏起来，但**每条自己的勾选状态被记住**；
+   *     拨回来只恢复当时开着的那几条 —— 不是「全开」。
+   * ★ 折叠状态只存内存（不落盘、不新增存档键）：刷新页面回到「全部收起」这个默认态，
+   *   既符合「默认收起」，也不会因为上次展开过就在下次顶着一屏控件。 */
+  var indFold = { macd: false, ema: false, zig: false };   // false = 收起（默认态）
+  /* ★ 2026-11-30（G178 第二轮）：初值由 true 改成 false —— 出厂就是「一条均线都没显示」，
+   *   面板组头那颗总闸、左上角 EMA 芯片、图上的线三处状态一致，不再出现
+   *   「开关亮着但图上什么都没有」这种看着像没生效的样子。
+   *   语义没变：它仍然只管显隐、不改各条自己的 on（G162）。为免变成死键，
+   *   用户自己勾开任意一条 / 新加一条 / 点芯片时会把总闸一并打开（见 emaPatch / emaAdd）。 */
+  var emaAllOn = false;                         // 均线总开关：只管显隐，不改各条的 on
+  /* 一组折叠的 DOM 句柄表（key → [按钮 id, 正文 id]） */
+  var IND_FOLD_IDS = {
+    macd: ['btnFoldMacd', 'bodyMacd'],
+    ema: ['btnFoldEma', 'bodyEma'],
+    zig: ['btnFoldZig', 'bodyZig']
   };
-  function macdRead() {
-    return {
-      show: !!chart.showMACD, fast: chart.macdFast, slow: chart.macdSlow, sig: chart.macdSig,
-      difColor: normHex(chart.macdDifColor, MACD_DEFAULTS.difColor),
-      deaColor: normHex(chart.macdDeaColor, MACD_DEFAULTS.deaColor),
-      upColor: normHex(chart.macdUpColor, MACD_DEFAULTS.upColor),
-      dnColor: normHex(chart.macdDnColor, MACD_DEFAULTS.dnColor)
-    };
+  function indFoldApply(key, open) {
+    var ids = IND_FOLD_IDS[key];
+    if (!ids) return false;
+    indFold[key] = !!open;
+    var b = $(ids[0]), box = $(ids[1]);
+    if (b) {
+      /* 样式认 .on（桩里也能验），aria-expanded 留给读屏 —— 两者同步翻，不各记一份状态 */
+      if (b.classList) b.classList.toggle('on', !!open);
+      if (b.setAttribute) b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (box) box.hidden = !open;
+    return indFold[key];
   }
-  function macdPersist() {
-    try { localStorage.setItem(MACD_KEY, JSON.stringify(macdRead())); } catch (e) { }
+  function indFoldToggle(key) { return indFoldApply(key, !indFold[key]); }
+  /* 打开面板时把各组摆回各自记住的折叠态（本会话第一次 = 全收起） */
+  function syncIndFoldUI() {
+    indFoldApply('macd', indFold.macd);
+    indFoldApply('ema', indFold.ema);
+    indFoldApply('zig', indFold.zig);
   }
-  function macdLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(MACD_KEY); } catch (e) { }
-    var o = null;
-    try { o = JSON.parse(raw); } catch (e) { o = null; }
-    if (!o || typeof o !== 'object') return;
-    chart.setMACD({
-      show: (typeof o.show === 'boolean') ? o.show : MACD_DEFAULTS.show,
-      fast: isFinite(o.fast) ? o.fast : MACD_DEFAULTS.fast,
-      slow: isFinite(o.slow) ? o.slow : MACD_DEFAULTS.slow,
-      sig: isFinite(o.sig) ? o.sig : MACD_DEFAULTS.sig,
-      difColor: normHex(o.difColor, MACD_DEFAULTS.difColor),
-      deaColor: normHex(o.deaColor, MACD_DEFAULTS.deaColor),
-      upColor: normHex(o.upColor, MACD_DEFAULTS.upColor),
-      dnColor: normHex(o.dnColor, MACD_DEFAULTS.dnColor)
-    });
-  }
-  /* 把 chart 的当前值写回面板控件（打开面板 / 恢复默认 / 输入框失焦时调用）。
-   * ★ 快线慢线要用**钳制后**的值回填：用户把慢线填成 5 时会被顶到「快线 + 1」，
-   *   不回填的话框里留着 5、图上画的却是 13，看着像没生效。 */
-  function syncMacdUI() {
-    if (!$('indModal')) return;
-    if ($('chkMacdOn')) $('chkMacdOn').checked = !!chart.showMACD;
-    if ($('inpMacdFast')) $('inpMacdFast').value = String(chart.macdFast);
-    if ($('inpMacdSlow')) $('inpMacdSlow').value = String(chart.macdSlow);
-    if ($('inpMacdSig')) $('inpMacdSig').value = String(chart.macdSig);
-    if ($('colMacdDif')) $('colMacdDif').value = normHex(chart.macdDifColor, MACD_DEFAULTS.difColor);
-    if ($('colMacdDea')) $('colMacdDea').value = normHex(chart.macdDeaColor, MACD_DEFAULTS.deaColor);
-    if ($('colMacdUp')) $('colMacdUp').value = normHex(chart.macdUpColor, MACD_DEFAULTS.upColor);
-    if ($('colMacdDn')) $('colMacdDn').value = normHex(chart.macdDnColor, MACD_DEFAULTS.dnColor);
-  }
-  function applyMacd(patch) {
-    chart.setMACD(patch);
-    macdPersist();
+  /* 均线总开关：只改「推给图表时那条线 on 不 on」，模型里的 on 一个不动 */
+  function emaAllApply(v) {
+    emaAllOn = !!v;
+    emaPushToChart();
+    /* ★ G180：总闸状态也落盘 —— 少了这一句，「关掉」只活到本次会话结束，
+     *   刷新后 emaAllOn 又按 some(on) 算回 true，均线自己就回来了（用户报的就是这个）。 */
+    emaPersist();
     requestRender();
+    syncEmaAllUI();
+    return emaAllOn;
+  }
+  function syncEmaAllUI() {
+    var c = $('chkEmaAll');
+    if (c) c.checked = emaAllOn;
+    /* G171：左上角那颗 EMA 芯片与面板里这颗是同一个状态，一起回填 */
+    emaQuickSync();
   }
 
-  /* ---------------- EMA：读 / 写 / 回填 ---------------- */
+  /* ---------------- 图表左上角均线快捷开关（2026-11-29，G171 / G171b）----------------
+   * 图例（左上角时间 / 高低那一行）**行首**挂一颗 EMA 芯片，**只做一件事：全部显示 / 全部隐藏**。
+   *   · 点它 = 一键开关。口径与面板里那颗 #chkEmaAll 完全一致（直接走 emaAllApply），
+   *     所以「各条自己的 on 被记住、拨回来恢复的是当时开着的那几条」这条 G162 语义原样保留
+   *     —— 这里不是第二套逻辑，只是第二个入口。
+   *   · ★ G171b（2026-11-29，用户当天定口）：「只控制 ema 显示即可，具体几根我在指标里调整，
+   *     这里快捷只控制显示和隐藏」⇒ **撤掉 ▾ 与逐条列表**、撤掉「EMA 2/3」这种计数文案，
+   *     芯片恒为「EMA」。要改哪几条、各条周期 / 颜色 / 级别，一律回指标面板 —— 别再往这颗芯片上
+   *     加动作，它就是一颗开关。
+   * ★ 不新增模型字段、不新增存档键：状态仍然只有 emaAllOn 与 emaList[i].on 两份。
+   * ★ 只管「均线显不显示」：K 线、MACD、画线、十字光标、回放一律没碰
+   *   （emaPushToChart 里只改推给图表的 on，别的字段一个不动）。
+   * ★ 图例本身是 pointer-events:none（要让鼠标穿透到画布），芯片靠 CSS 单独开 auto。 */
+  function emaQuickShown() {
+    if (!emaAllOn) return 0;
+    var n = 0;
+    for (var i = 0; i < emaList.length; i++) if (emaList[i].on) n++;
+    return n;
+  }
+  /* 芯片文案恒为「EMA」：G171b 起不报条数 —— 条数归指标面板管，这颗只表达开 / 关 */
+  var EMA_QUICK_TEXT = 'EMA';
+  function emaQuickSync() {
+    var shown = emaQuickShown(), on = shown > 0;
+    var col = normHex((emaList[0] || EMA_DEFAULTS).color, EMA_DEFAULTS.color);
+    var txt = EMA_QUICK_TEXT;
+    /* 左右两张图各一颗：同一状态、同一文案，点哪颗都是同一个开关 */
+    var pair = [
+      { box: 'emaQuick', tx: 'emaQuickTx', ic: 'emaQuickIc' },
+      { box: 'emaQuick2', tx: 'emaQuick2Tx', ic: 'emaQuick2Ic' }
+    ];
+    for (var k = 0; k < pair.length; k++) {
+      var b = $(pair[k].box);
+      if (b && b.classList) { b.classList.toggle('on', on); b.classList.toggle('off', !on); }
+      var t = $(pair[k].tx);
+      if (t && t.textContent !== txt) t.textContent = txt;
+      /* 图标取第一条均线的实际颜色（开着时），关掉时清掉内联色退回暗灰 */
+      var ic = $(pair[k].ic);
+      if (ic && ic.style) ic.style.background = on ? col : '';
+    }
+    return shown;
+  }
+  /* 一键：有任一条在图上 → 全藏；一条都没有 → 恢复（各条全被单独关掉时，这一下把它们都打开，
+   * 保证「点了就一定有线条出来」，不会出现点了没反应的死键） */
+  function emaQuickToggle() {
+    if (emaAllOn && emaQuickShown() > 0) { emaAllApply(false); return false; }
+    var any = false, i;
+    for (i = 0; i < emaList.length; i++) if (emaList[i].on) any = true;
+    if (!any) {
+      for (i = 0; i < emaList.length; i++) emaList[i].on = true;
+      syncEmaUI();
+      emaPersist();
+    }
+    emaAllApply(true);
+    return true;
+  }
+  var emaQuickBound = false;
+  function bindEmaQuick() {
+    emaQuickSync();                                  // 首屏先把芯片与模型对齐
+    if (emaQuickBound) return emaQuickShown();
+    emaQuickBound = true;
+    /* 只有一颗键、一个动作：开 / 关。（G171b 撤掉了 ▾ 与逐条列表 ——
+     * 具体哪几条、各条的周期 / 颜色 / 级别，回指标面板调，这里不掺和） */
+    var main = $('btnEmaQuick');
+    if (main) main.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      emaQuickToggle();
+    };
+    /* 右图那颗 = 同一个开关（左右均线本来就同参数同色，G167） */
+    var m2 = $('btnEmaQuick2');
+    if (m2) m2.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      emaQuickToggle();
+    };
+    return emaQuickShown();
+  }
+
+  /* ---------------- ZigZag 快捷开关：左上角那颗 ZIG 芯片（G184，2026-12-01）----------------
+   * 用户原话：「为该指标在图表左上角添加快捷开关，开关文字只显示 ZIG，不要显示指标全称或额外说明」。
+   * ⇒ 与 EMA 芯片（G171b）**同一套外壳、同一套手感**，区别只有三处：
+   *   ① 文案恒为 'ZIG'（不报条数、不写「ZigZag 结构」全称、不加任何说明文字）；
+   *   ② 图标取 ZigZag 折线**当前实际生效色**（留空自动时就是主题文字色，与图上那条线同色）；
+   *   ③ 它只管 zzConf.on 一个布尔（与面板组头那颗开关是同一个值、同一条 zzPatch 通道）。
+   * ★ 不新增模型字段、不新增存档键：状态仍然只有 zzConf.on 一份，落盘仍走 kline_zigzag_v1。
+   * ★ 「隐藏指标」门帘（chart.hideIndicators）不归它管：那颗是整组临时盖住，芯片反映的是 on。 */
+  var ZIG_QUICK_TEXT = 'ZIG';
+  function zigQuickSync() {
+    var on = !!zzConf.on;
+    var box = $('zigQuick');
+    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
+    var tx = $('zigQuickTx');
+    if (tx && tx.textContent !== ZIG_QUICK_TEXT) tx.textContent = ZIG_QUICK_TEXT;
+    var ic = $('zigQuickIc');
+    if (ic && ic.style) {
+      /* 开着时取图上那条折线的实际色（chart 侧兜底过主题色）；关掉清掉内联色退回暗灰 */
+      var col = (on && chart && chart.zzLineColor) ? chart.zzLineColor() : '';
+      ic.style.background = col || '';
+    }
+    return on;
+  }
+  function zigQuickToggle() {
+    zzPatch({ on: !zzConf.on });        // 即时生效 + 落盘 + 面板回填 + 芯片同步，一次走完
+    return !!zzConf.on;
+  }
+  var zigQuickBound = false;
+  function bindZigQuick() {
+    zigQuickSync();                     // 首屏先把芯片与模型对齐
+    if (zigQuickBound) return !!zzConf.on;
+    zigQuickBound = true;
+    var btn = $('btnZigQuick');
+    if (btn) btn.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      zigQuickToggle();
+    };
+    return !!zzConf.on;
+  }
+
+  /* ---------------- 均线交叉点亮点（2026-11-21 需求）----------------
+   * 任意两条「正在显示」的均线相交处画一颗小亮点，一眼能看出交叉发生在哪。
+   * ★ 纯装饰层：均线怎么算（emaSeqFor 的 EMA 递推、跨级别取值）、K 线怎么画，一行没动 ——
+   *   这里只有「一个开关 + 一份存档」，检测与绘制全在 chart 的 _emaCrossPts / _emaCrossMark 里。
+   * ★ 默认开。关掉只是不画点，均线本身照旧（与「隐藏指标」门帘是两回事：那是整组盖住，
+   *   这是单独关掉亮点这一层）。
+   * ★ 存档独立一个键 'kline_ema_cross_v1'（'1' / '0'），不塞进 kline_ema_v1 ——
+   *   万一这条档坏了，也只是亮点开关回落默认，整组均线配置不会被带下水。 */
+  var EMA_CROSS_KEY = 'kline_ema_cross_v1';
+  var emaCross = true;
+  function emaCrossLoad() {
+    try { emaCross = (localStorage.getItem(EMA_CROSS_KEY) === '0') ? false : true; }
+    catch (e) { emaCross = true; }            // 没存过 / 坏值 / 隐私模式 → 一律当「开」
+    if (chart) chart.showEmaCross = emaCross;
+    return emaCross;
+  }
+  function emaCrossPersist() {
+    try { localStorage.setItem(EMA_CROSS_KEY, emaCross ? '1' : '0'); } catch (e) { }
+  }
+  /* 切换：写存档 → 推给图表 → 重绘 → 控件回填（面板开着时也同步） */
+  function emaCrossApply(v) {
+    emaCross = !!v;
+    emaCrossPersist();
+    if (chart) chart.showEmaCross = emaCross;
+    requestRender();
+    syncEmaCrossUI();
+    return emaCross;
+  }
+  function syncEmaCrossUI() {
+    var c = $('chkEmaCross');
+    if (c) c.checked = emaCross;
+  }
+
+  /* 数值夹取（通用工具，原来的副图分隔条段里也用到它，副图下线后仍被均线周期等调用） */
+  function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function emaClampLen(v) { return clampNum(Math.round(v), EMA_LEN_MIN, EMA_LEN_MAX); }
+  function emaClone(it) {
+    return { on: !!it.on, len: emaClampLen(it.len), ms: (it.ms > 0 ? Math.round(it.ms) : 0), color: it.color };
+  }
+
+  /* 级别下拉的选项：0 = 当前周期，其后是周期下拉里那些档位（按当前数据集的基础周期换算）。
+   * 标签去掉「初始 · 」前缀 —— 作为均线级别时「5分」比「初始 · 5分」清楚。 */
+  function emaLevelOpts() {
+    var opts = [{ ms: 0, label: '当前周期' }];
+    var list = periodOptionList();
+    var base = state.baseKInterval || 0;
+    for (var i = 0; i < list.length; i++) {
+      var ms = list[i].mul * base;
+      if (!(ms > 0)) continue;
+      /* 基础级别这一档也要留着：在 15 分图上画「5 分级别 EMA20」正是这次需求的场景之一。
+       * 它和「当前周期」并不重复 —— 前者锁定级别、切周期不跟着变，后者跟着图表周期走。 */
+      opts.push({ ms: ms, label: String(list[i].label).replace(/^初始 · /, '') });
+    }
+    return opts;
+  }
+  /* 一条均线对应的**基础K倍数**：0（当前周期）→ 当前周期倍数；否则按毫秒换算 */
+  function emaMulOf(it) {
+    if (!it || !it.ms) return Math.max(1, state.periodMul || 1);
+    var base = state.baseKInterval || 0;
+    if (!base) return 1;
+    return Math.max(1, Math.round(it.ms / base));
+  }
+  /* 目标级别的 K 线序列 */
+  function emaTargetBars(m) {
+    if (m === state.periodMul && state.fullData && state.fullData.length) return state.fullData;
+    if (m <= 1) return state.rawData;
+    var key = 'm' + m;
+    if (emaCacheBars[key]) return emaCacheBars[key];
+    var bars = DataUtil.aggNatural(state.rawData, DataUtil.specOf(m, state.baseKInterval));
+    emaCacheBars[key] = bars;
+    return bars;
+  }
+  /* 任意K线序列收盘价上的标准 EMA（与 chart._emaArr 逐位同口径） */
+  function emaCloses(bars, p) {
+    var n = bars.length, out = new Array(n), mult = 2 / (p + 1), sum = 0;
+    for (var i = 0; i < n; i++) {
+      var c = bars[i].c;
+      if (i < p - 1) { out[i] = null; sum += c; }
+      else if (i === p - 1) { sum += c; out[i] = sum / p; }
+      else out[i] = (c - out[i - 1]) * mult + out[i - 1];
+    }
+    return out;
+  }
+  function emaCacheReset() {
+    emaCacheBars = {}; emaCacheSeq = {}; emaCacheRaw = state.rawData;
+  }
+  function emaCacheEnsure() {
+    if (emaCacheRaw !== state.rawData) emaCacheReset();
+  }
+  /* 某条均线的 { starts, vals }（带缓存） */
+  function emaSeqFor(it) {
+    emaCacheEnsure();
+    var m = emaMulOf(it), len = emaClampLen(it.len);
+    var key = m + ':' + len;
+    if (emaCacheSeq[key]) return emaCacheSeq[key];
+    var bars = emaTargetBars(m);
+    var vals = emaCloses(bars, len);
+    var starts = new Array(bars.length), ends = new Array(bars.length);
+    for (var i = 0; i < bars.length; i++) {
+      starts[i] = (bars[i]._s != null) ? bars[i]._s : i;
+      ends[i] = ((bars[i]._e != null) ? bars[i]._e : i + 1) - 1;
+    }
+    /* ends[i] = 第 i 根目标K覆盖的**最后一根基K**索引。chart 拿它跟 baseLimit 比，
+     * 判断这根目标K有没有收完：没干透就退回上一桶（阶梯口径，见 chart._emaValAt）。 */
+    var out = { starts: starts, vals: vals, ends: ends };
+    emaCacheSeq[key] = out;
+    return out;
+  }
+  /* 把模型算成 chart 要的形态（改配置 / 换数据 / 切周期后都要走一次） */
+  function emaPushToChart() {
+    if (!chart || !chart.setEMAs) return;
+    emaCacheEnsure();
+    var items = [];
+    for (var i = 0; i < emaList.length; i++) {
+      var it = emaList[i];
+      var seq = emaSeqFor(it);
+      items.push({
+        /* G162：总开关拨掉时**一律推 on:false**，但 it.on 原样留在模型里 ——
+         * 拨回来立刻恢复「当时开着的那几条」，不是全开。 */
+        on: emaAllOn && !!it.on,
+        len: emaClampLen(it.len),
+        mul: emaMulOf(it),
+        color: normHex(it.color, EMA_COLORS[i % EMA_COLORS.length]),
+        vals: seq.vals,
+        starts: seq.starts,
+        ends: seq.ends            // 目标K覆盖的最后一根基K：chart 用它判断这一桶收完没有
+      });
+    }
+    chart.setEMAs(items);
+    /* 每次把配置推给图表都顺手补一次门帘状态：万一 chart 实例被重建，
+     * 「隐藏指标」不会因为丢了个字段就自己弹回来。 */
+    chart.hideIndicators = indHidden;
+    /* 交叉点亮点同理：chart 实例重建后不会因为丢了个字段就自己关掉 */
+    chart.showEmaCross = emaCross;
+  }
   function emaRead() {
-    return { show: !!chart.showEMA, len: chart.emaLen, color: normHex(chart.emaColor, EMA_DEFAULTS.color) };
+    var e0 = emaList[0] || EMA_DEFAULTS;
+    return {
+      v: EMA_VER,
+      /* G180：总闸状态（true = 显示中）。老档没有这个字段时按「有没有开着的条」推断。 */
+      all: !!emaAllOn,
+      /* 三个旧字段（第一条）—— 旧版读回与自动化仍在读它们 */
+      show: !!e0.on, len: emaClampLen(e0.len), color: normHex(e0.color, EMA_DEFAULTS.color),
+      list: emaList.map(function (x, i) {
+        return {
+          on: !!x.on, len: emaClampLen(x.len), ms: (x.ms > 0 ? Math.round(x.ms) : 0),
+          color: normHex(x.color, EMA_COLORS[i % EMA_COLORS.length])
+        };
+      })
+    };
   }
   function emaPersist() {
     try { localStorage.setItem(EMA_KEY, JSON.stringify(emaRead())); } catch (e) { }
+  }
+  /* 存档归一：只认白名单字段，坏值回落默认；旧版单条档自动迁移成一条 */
+  function emaNormList(o) {
+    var out = [];
+    var src = (o && Object.prototype.toString.call(o.list) === '[object Array]') ? o.list : null;
+    if (src && src.length) {
+      for (var i = 0; i < src.length && out.length < EMA_MAX; i++) {
+        var it = src[i] || {};
+        out.push({
+          /* 缺 on 字段的老档：回落到出厂默认（G178 起是 false），不再硬写 true */
+          on: (typeof it.on === 'boolean') ? it.on : EMA_DEFAULTS.show,
+          len: isFinite(it.len) ? emaClampLen(it.len) : EMA_DEFAULTS.len,
+          ms: (isFinite(it.ms) && it.ms > 0) ? Math.round(it.ms) : 0,
+          color: normHex(it.color, EMA_COLORS[out.length % EMA_COLORS.length])
+        });
+      }
+    }
+    if (!out.length) {
+      var legacy = (o && typeof o === 'object') ? o : {};
+      out.push({
+        on: (typeof legacy.show === 'boolean') ? legacy.show : EMA_DEFAULTS.show,
+        len: isFinite(legacy.len) ? emaClampLen(legacy.len) : EMA_DEFAULTS.len,
+        ms: 0,
+        color: normHex(legacy.color, EMA_DEFAULTS.color)
+      });
+    }
+    return out;
+  }
+  /* 老档一次性迁移（G178）：**老版本档一律先关一次**，参数一条不动。
+   * ★ 2026-11-30 第二轮修正：v2 那版写的是「只关从没调过参数的出厂态，改过参数的保留 on」，
+   *   用户刷新后照样看到均线（他的档正好改过颜色）⇒ v3 起不看参数了：
+   *   只要是老档，进页面就是关的；要看自己拨开，拨开之后（v:3）永不再干预。 */
+  function emaMigrate(o) {
+    if (!o || typeof o !== 'object' || Number(o.v) === EMA_VER) return o;   // 宽容 v 被写成字符串的情况
+    var arr = (Object.prototype.toString.call(o.list) === '[object Array]') ? o.list : null;
+    if (arr) {
+      for (var i = 0; i < arr.length; i++) {
+        if (arr[i] && typeof arr[i] === 'object') arr[i].on = false;
+      }
+    } else {
+      o.show = false;              // v1 更早的单条档 {show,len,color}
+    }
+    o.all = false;                 // G180：总闸也一起关（老档从来没存过它）
+    o.v = EMA_VER;
+    return o;
   }
   function emaLoad() {
     var raw = null;
     try { raw = localStorage.getItem(EMA_KEY); } catch (e) { }
     var o = null;
     try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    var color = EMA_DEFAULTS.color;
-    if (o && typeof o === 'object') {
-      color = normHex(o.color, EMA_DEFAULTS.color);
-    } else {
+    if (!o || typeof o !== 'object') {
       /* 2026-10-10 之前 EMA 只有颜色可配，存在一个独立的键里、值是裸颜色字符串 */
-      var legacy = null;
-      try { legacy = localStorage.getItem(EMA_COLOR_LEGACY_KEY); } catch (e) { }
-      color = normHex(legacy, EMA_DEFAULTS.color);
+      var legacyColor = null;
+      try { legacyColor = localStorage.getItem(EMA_COLOR_LEGACY_KEY); } catch (e) { }
+      /* 无档时直接带上 v：它本来就是新口径，不需要“迁移”，也不该因此白写一份档案 */
+      o = { v: EMA_VER, show: EMA_DEFAULTS.show, len: EMA_DEFAULTS.len, color: normHex(legacyColor, EMA_DEFAULTS.color) };
     }
-    chart.setEMA({
-      show: (o && typeof o.show === 'boolean') ? o.show : EMA_DEFAULTS.show,
-      len: (o && isFinite(o.len)) ? o.len : EMA_DEFAULTS.len,
-      color: color
+    var migrated = (Number(o.v) !== EMA_VER);
+    o = emaMigrate(o);
+    emaList = emaNormList(o);
+    /* ★ 总闸状态（G180）：优先读档里那个 `all`；老档没有这个字段就按「有没有开着的条」
+     *   推断（= G178 第二轮的口径）。两个条件都要满足才显示 —— 总闸关着、或者一条都没勾，
+     *   图上就是空的。这样「关掉之后刷新」不会自己打开，而「打开之后刷新」也还是开着的。
+     * ★ 顺序很重要：**先算出 emaAllOn 再落盘**，否则迁移回写时会用上一轮的旧总闸值，
+     *   档里那个 `all` 就跟着错（第一次跑就是栽在这里）。 */
+    var storedAll = (typeof o.all === 'boolean') ? o.all : true;
+    emaAllOn = storedAll && emaList.some(function (x) { return !!x.on; });
+    if (migrated) emaPersist();    // 只有真的迁移了才回写（写下版本号与 current 总闸，之后永不再干预）
+    emaPushToChart();
+    syncEmaAllUI();
+  }
+
+  /* ---------------- 面板行：读 / 写 / 增删 ---------------- */
+  /* 级别下拉填选项（保留存档里那些不在当前档位表里的值，别让控件与内存分叉） */
+  function fillEmaLevel(sel, ms) {
+    if (!sel) return;
+    var opts = emaLevelOpts();
+    var html = '';
+    var has = false;
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i].ms === ms) has = true;
+      html += '<option value="' + opts[i].ms + '">' + opts[i].label + '</option>';
+    }
+    sel.innerHTML = html;
+    if (!has && ms > 0) {
+      var extra = window.document.createElement('option');
+      extra.value = String(ms);
+      extra.textContent = DataUtil.periodText(ms);
+      sel.appendChild(extra);
+    }
+    sel.value = String(ms || 0);
+  }
+  /* 动态行（第 2 条起）。真实页面与 DOM 桩都能跑：所有控件都靠闭包引用操作，
+   * 不依赖 $('id') —— 桩里的动态节点不会注册进 registry。 */
+  function buildEmaRow(idx) {
+    var doc = window.document;
+    var root = doc.createElement('div');
+    root.className = 'ema-row';
+    var lab = doc.createElement('label');
+    lab.className = 'chk ind-on ema-on';
+    var chk = doc.createElement('input');
+    chk.type = 'checkbox';
+    var txt = doc.createElement('span');
+    txt.className = 'ema-on-txt';
+    lab.appendChild(chk); lab.appendChild(txt);
+    root.appendChild(lab);
+
+    var grid = doc.createElement('div');
+    /* ★ 与 index.html 里第 1 行同构：ind-grid + ind-ema（周期 / 级别 / 颜色 三格一行）。
+     * 2026-11-27（G162）之前这里只写 'ind-grid'，于是第 2 条起比第 1 行矮一半、控件各占
+     * 一行 —— 同一个面板里两种排法，看着像两套不同的东西。 */
+    grid.className = 'ind-grid ind-ema';
+    var lbLen = doc.createElement('label'); lbLen.textContent = '周期';
+    var inpLen = doc.createElement('input');
+    inpLen.type = 'number'; inpLen.className = 'ind-num';
+    inpLen.min = String(EMA_LEN_MIN); inpLen.max = String(EMA_LEN_MAX); inpLen.step = '1';
+    var lbMul = doc.createElement('label'); lbMul.textContent = '级别';
+    var selMul = doc.createElement('select'); selMul.className = 'ind-num ema-lv';
+    var lbCol = doc.createElement('label'); lbCol.textContent = '颜色';
+    var col = doc.createElement('input'); col.type = 'color'; col.className = 'ind-col';
+    grid.appendChild(lbLen); grid.appendChild(inpLen);
+    grid.appendChild(lbMul); grid.appendChild(selMul);
+    grid.appendChild(lbCol); grid.appendChild(col);
+    root.appendChild(grid);
+
+    /* 动态行的取色控件接上方格调色板（palette.init 只扫一次，后加的行要自己挂） */
+    if (window.Palette && typeof window.Palette.attach === 'function') window.Palette.attach(col);
+
+    var del = doc.createElement('button');
+    del.type = 'button'; del.className = 'ema-del'; del.title = '删除这条均线'; del.textContent = '×';
+    root.appendChild(del);
+
+    chk.addEventListener('change', function () { emaPatch(idx, { on: !!chk.checked }); });
+    inpLen.addEventListener('input', function () {
+      var n = parseFloat(inpLen.value);
+      if (!isFinite(n)) return;
+      emaPatch(idx, { len: n });
     });
+    inpLen.addEventListener('change', function () { syncEmaUI(); });
+    selMul.addEventListener('change', function () {
+      emaPatch(idx, { ms: parseFloat(selMul.value) || 0 });
+    });
+    col.addEventListener('input', function () {
+      var v = normHex(col.value, null);
+      if (!v) return;
+      emaPatch(idx, { color: v });
+    });
+    del.addEventListener('click', function () { emaRemove(idx); });
+    return { root: root, chk: chk, lbl: txt, len: inpLen, mul: selMul, col: col, del: del };
+  }
+  /* 重建全部行（增删后调用；第一条永远是 index.html 里的静态控件） */
+  function rebuildEmaRows() {
+    emaRows = [{
+      root: $('emaRowFirst'), chk: $('chkEmaOn'), lbl: null, len: $('inpEmaLen'),
+      mul: $('selEmaMul'), col: $('colEma'), del: null
+    }];
+    var box = $('emaList');
+    if (!box || !box.appendChild) return;      // 旧页面 / 精简桩：只保留第一条
+    box.innerHTML = '';
+    for (var i = 1; i < emaList.length; i++) {
+      var row = buildEmaRow(i);
+      box.appendChild(row.root);
+      emaRows.push(row);
+    }
+  }
+  /* 把模型写回控件（打开面板 / 改完回填 / 恢复默认时调） */
+  function syncEmaRows() {
+    for (var i = 0; i < emaRows.length && i < emaList.length; i++) {
+      var r = emaRows[i], it = emaList[i];
+      if (!r || !it) continue;
+      if (r.chk) r.chk.checked = !!it.on;
+      if (r.lbl) r.lbl.textContent = 'EMA ' + (i + 1);
+      if (r.len) r.len.value = String(it.len);
+      if (r.mul) fillEmaLevel(r.mul, it.ms || 0);
+      if (r.col) r.col.value = normHex(it.color, EMA_COLORS[i % EMA_COLORS.length]);
+    }
   }
   function syncEmaUI() {
-    if ($('chkEmaOn')) $('chkEmaOn').checked = !!chart.showEMA;
-    if ($('inpEmaLen')) $('inpEmaLen').value = String(chart.emaLen);
-    if ($('colEma')) $('colEma').value = normHex(chart.emaColor, EMA_DEFAULTS.color);
+    /* G171：左上角那颗芯片与面板是同一份状态 —— 增删改一条也要让它跟着变，
+     * 而且它不依赖指标面板存不存在，所以放在 indModal 早退之前。 */
+    emaQuickSync();
+    if (!$('indModal')) return;
+    /* 行数与模型条数不一致就重建（读档后 / 增删后 / 换数据集档位变了都走这里） */
+    if (emaRows.length !== emaList.length) rebuildEmaRows();
+    syncEmaRows();
+    syncEmaAllUI();                       // 组头那颗总开关与 emaAllOn 对齐
   }
-  function applyEma(patch) {
-    chart.setEMA(patch);
+  /* 改某一条（on / len / ms / color）：即时生效 + 立刻落盘 */
+  function emaPatch(idx, patch) {
+    var it = emaList[idx];
+    if (!it || !patch) return;
+    if (patch.on != null) {
+      it.on = !!patch.on;
+      /* 自己勾开某一条 ⇒ 总闸跟着打开（否则勾了也看不见线，等于死键） */
+      if (it.on && !emaAllOn) { emaAllOn = true; syncEmaAllUI(); }
+    }
+    if (patch.len != null && isFinite(patch.len)) it.len = emaClampLen(patch.len);
+    if (patch.ms != null) it.ms = (isFinite(patch.ms) && patch.ms > 0) ? Math.round(patch.ms) : 0;
+    if (typeof patch.color === 'string' && patch.color) it.color = normHex(patch.color, it.color);
+    emaPushToChart();
+    emaPersist();
+    /* 界面同步：取色控件跟着模型走（改色来源可能是方格调色板，框里得跟着变） */
+    var row = emaRows[idx];
+    if (row && row.col) row.col.value = normHex(it.color, row.col.value);
+    emaQuickSync();                       // G171：左上角那颗芯片的文案 / 亮暗跟着变
+    requestRender();
+  }
+  function emaAdd() {
+    if (emaList.length >= EMA_MAX) { toast('最多 ' + EMA_MAX + ' 条均线', 'err'); return false; }
+    if (!emaAllOn) { emaAllOn = true; syncEmaAllUI(); }   // 新加一条就是要看，总闸一并打开
+    emaList.push({
+      on: true,
+      len: 50,                                   // 新加的多半是长周期，默认给 50 省一次输入
+      ms: 0,
+      color: EMA_COLORS[emaList.length % EMA_COLORS.length]
+    });
+    rebuildEmaRows();
+    syncEmaUI();
+    emaPushToChart();
     emaPersist();
     requestRender();
+    return true;
   }
-
-  /* ---------------- RSI 副图分隔条（拖拽 = 压缩 / 拉伸副图高度） ----------------
-   * 坐标口径：canvas 是 position:absolute;inset:0，所以「画布局部坐标」与
-   * 「canvas-host 局部坐标」是同一套 —— chart.rsiPane 的 x/y/w 可直接当 left/top/width 用。 */
-  var rsiSplitDrag = null;   // 拖拽中的状态 { dy }：dy = 按下时光标相对边线的偏移
-  function syncRsiSplit() {
-    var split = $('rsiSplit');
-    if (!split) return;
-    /* 贴的是「副图区」的上边界（不是 RSI 那一块）—— RSI 与 MACD 共用高度，
-     * 所以只开 MACD 时这条边线同样要在。没开任何副图指标 / 绘图区太矮则隐藏。 */
-    var z = chart.paneZone;
-    if (!z) { split.hidden = true; return; }
-    split.hidden = false;
-    split.style.left = z.x + 'px';
-    split.style.top = (z.y - chart.RSI_PANE_GAP / 2 - 4) + 'px';
-    split.style.width = z.w + 'px';
-  }
-  function hostTop() {
-    var h = $('canvasHost');
-    var rect = (h && h.getBoundingClientRect) ? h.getBoundingClientRect() : null;
-    return (rect && rect.top) || 0;
-  }
-  function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
-  /* 拖拽中：把光标位置换算成「副图高度」→ 折算比例 → 应用。
-   * 边线位置 = 副图上边界；副图高度 = 绘图区底 − 边线位置。 */
-  function onRsiSplitMove(e) {
-    if (!rsiSplitDrag) return;
-    var y = e.clientY - hostTop() - rsiSplitDrag.dy;      // 想要的新边线位置（host 坐标）
-    var pl = chart.plot;
-    var h = clampNum(pl.y + pl.h - y, 0, pl.h);
-    chart.setRSI({ paneRatio: chart.rsiPaneRatioForHeight(h) });
+  function emaRemove(idx) {
+    /* 第一条不可删：它是面板上的静态控件，也是「至少有一条均线」这条口径的落点 */
+    if (idx <= 0 || idx >= emaList.length) return false;
+    emaList.splice(idx, 1);
+    rebuildEmaRows();
+    syncEmaUI();
+    emaPushToChart();
+    emaPersist();
     requestRender();
+    return true;
   }
-
+  function emaResetAll() {
+    emaAllOn = EMA_DEFAULTS.show;      // 恢复默认 = 回到出厂（不显示），总闸跟着回位
+    emaList = [{
+      on: EMA_DEFAULTS.show, len: EMA_DEFAULTS.len, ms: EMA_DEFAULTS.ms, color: EMA_DEFAULTS.color
+    }];
+    rebuildEmaRows();
+    syncEmaUI();
+    emaPushToChart();
+    emaPersist();
+    requestRender();
+    return emaList.length;
+  }
+  /* 换数据 / 切周期后重算（chart.setData 之后调用） */
+  function emaRefresh() {
+    emaCacheReset();
+    if (!emaList.length) return;
+    emaPushToChart();
+  }
   function bindIndicatorModal() {
-    emaLoad();                                  // 先恢复已保存的配置（无存档则用内置默认）
-    rsiLoad();
-    macdLoad();
+    macdLoad();                                 // 恢复 MACD 副图的配置（无存档则关着、12/26/9）
+    zzLoad();                                   // 恢复 ZigZag 的配置（无存档则关着、摆动 10 根 / 反转 5%）
+    emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
+    bindEmaQuick();                             // G171：左上角那颗均线快捷开关接上（含首屏回填）
+    bindZigQuick();                             // G184：并排那颗 ZIG 快捷开关（ZigZag 结构显隐）
+    cursorHLLoad();                             // 恢复「十字光标显示最高 / 最低价」的开关
+    emaCrossLoad();                             // 恢复「均线交叉点亮点」的开关（默认开）
     var pop = $('indModal');
     var openPop = function () {
+      syncMacdUI();                             // MACD 的开关 / 三个周期 / 两个 MA 类型 / 七个色槽
+      syncZZUI();                               // ZigZag 的开关 / 长度 / Fib / 三个色槽
       syncEmaUI();
-      syncRsiUI();
-      syncMacdUI();
+      syncCursorHLUI();                         // 开关控件与内存里的值对齐（含恢复默认后）
+      syncEmaCrossUI();                         // 交叉点亮点开关同上
+      syncIndHideUI();                          // 「隐藏 / 显示指标」按钮的文案与高亮
+      syncIndFoldUI();                          // 两组的折叠态（默认全部收起）
       if (pop) pop.hidden = false;
     };
     var closePop = function () { if (pop) pop.hidden = true; };
 
     if ($('btnIndicator')) $('btnIndicator').onclick = openPop;
+    /* G147：全屏后顶栏不渲染，靠工具栏那颗 #btnIndicatorFs 打开同一个面板 */
+    if ($('btnIndicatorFs')) $('btnIndicatorFs').onclick = openPop;
     if ($('btnIndClose')) $('btnIndClose').onclick = closePop;
     if ($('btnIndOk')) $('btnIndOk').onclick = closePop;
     /* 点遮罩空白处也关（和收藏夹那几个弹窗同一套手感） */
     if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closePop(); });
 
-    /* ---- EMA 控件 ---- */
+    /* ---- 两组的折叠箭头（G162）：只翻 aria-expanded / .on 与正文的 hidden，
+     * 参数值与指标本身一概不动。默认全部收起，见 indFold 的初值。 ---- */
+    if ($('btnFoldMacd')) { $('btnFoldMacd').onclick = function () { indFoldToggle('macd'); }; }
+    if ($('btnFoldEma')) { $('btnFoldEma').onclick = function () { indFoldToggle('ema'); }; }
+    if ($('btnFoldZig')) { $('btnFoldZig').onclick = function () { indFoldToggle('zig'); }; }
+
+    /* ---- ZigZag 结构（G183 起；G186 换成官方库逻辑）----
+     * 与 MACD / 均线同一套手感：输入过程中就生效（所见即所得），空框 / 半成品先不写，
+     * 失焦时用钳制值回填 —— 输入框里永远不会留下 0 / NaN / 超界的值。
+     * ★ G186：fib 与「显示结构线」两颗控件随 MSB 一起撤掉，换成 depth / dev 与「计算投影枢轴」。 */
+    if ($('chkZigOn')) {
+      $('chkZigOn').addEventListener('change', function () { zzPatch({ on: !!this.checked }); });
+    }
+    if ($('chkZigShow')) {
+      $('chkZigShow').addEventListener('change', function () { zzPatch({ show: !!this.checked }); });
+    }
+    if ($('chkZigProj')) {
+      $('chkZigProj').addEventListener('change', function () { zzPatch({ project: !!this.checked }); });
+    }
+    if ($('inpZigDepth')) {
+      $('inpZigDepth').addEventListener('input', function () {
+        var n = parseFloat(this.value);
+        if (!isFinite(n)) return;
+        zzPatch({ depth: n });
+      });
+      $('inpZigDepth').addEventListener('change', function () { syncZZUI(); });
+    }
+    if ($('inpZigDev')) {
+      $('inpZigDev').addEventListener('input', function () {
+        var n = parseFloat(this.value);
+        if (!isFinite(n)) return;
+        /* ★ 半成品先不写模型：官方下限是 0.00001，用户想打 0.5 时第一个字符是「0」，
+         *   若立刻 zzPatch 就会被夹到 0.00001 并回填到框里 —— 后面的「.5」再也接不上，
+         *   最终得到 0.00002 这种鬼值（真机探针就是这么抓到的）。失焦时再由 change 夹取回填。 */
+        if (n < ZZ_DEV_MIN) return;
+        zzPatch({ dev: n });
+      });
+      /* 失焦 / 回车时才夹取：这时输入已经结束，负数、超界的值都该被纠正并回填。
+       * （输入过程中的半成品不夹 —— 见上面那条注释。） */
+      $('inpZigDev').addEventListener('change', function () {
+        var n = parseFloat(this.value);
+        if (isFinite(n)) zzPatch({ dev: n });
+        syncZZUI();
+      });
+    }
+    for (var zc = 0; zc < ZZ_COL_KEYS.length; zc++) {
+      (function (key, id) {
+        var el = $(id);
+        if (!el) return;
+        el.addEventListener('input', function () {
+          var v = normHex(this.value, null);
+          if (!v) return;                          // 取色器偶尔给出空值：先不动模型
+          var p = {}; p[key] = v;
+          zzPatch({ col: p });
+        });
+      })(ZZ_COL_KEYS[zc], ZZ_COL_INPUTS[ZZ_COL_KEYS[zc]]);
+    }
+
+    /* ---- MACD 副图（2026-11-25 G155；2026-11-29 G172 精简）：开关 + 快线 / 慢线 + 振荡 MA ----
+     * 「信号」周期与「信号 MA」两个控件随信号线一起删掉了（副图只剩快线与零轴）。
+     * 和均线同一套手感：输入过程中就生效（所见即所得），空框 / 半成品数字先不写，
+     * 失焦时用钳制值回填 —— 所以输入框里永远不会留下 0 / NaN / 超界的值。 */
+    if ($('chkMacdOn')) {
+      $('chkMacdOn').addEventListener('change', function () { macdPatch({ on: !!this.checked }); });
+    }
+    var macdNums = [
+      ['inpMacdFast', 'fast', MACD_FAST_MAX],
+      ['inpMacdSlow', 'slow', MACD_SLOW_MAX]
+    ];
+    for (var mi = 0; mi < macdNums.length; mi++) {
+      (function (id, key, max) {
+        var el = $(id);
+        if (!el) return;
+        el.addEventListener('input', function () {
+          var n = parseFloat(this.value);
+          if (!isFinite(n)) return;                 // 空框 / 半成品：先不动模型
+          var p = {}; p[key] = n;
+          macdPatch(p);
+        });
+        el.addEventListener('change', function () { syncMacdUI(); });   // 失焦回填钳制后的值
+      })(macdNums[mi][0], macdNums[mi][1], macdNums[mi][2]);
+    }
+    if ($('selMacdOsc')) {
+      $('selMacdOsc').addEventListener('change', function () { macdPatch({ osc: this.value }); });
+    }
+    /* 两个色槽（G157 / G172）：拖动取色器时 input 连续触发 —— 每一下都即时重绘，与均线色槽同一手感。
+     * 用 addEventListener（不是 onX），因为要读 this.value。 */
+    for (var mc2 = 0; mc2 < MACD_COL_KEYS.length; mc2++) {
+      (function (key, id) {
+        var el = $(id);
+        if (!el) return;
+        el.addEventListener('input', function () {
+          var v = normHex(this.value, null);
+          if (!v) return;                          // 取色器偶尔给出空值：先不动模型
+          var p = {}; p[key] = v;
+          macdPatch({ col: p });
+        });
+      })(MACD_COL_KEYS[mc2], MACD_COL_INPUTS[MACD_COL_KEYS[mc2]]);
+    }
+
+    /* ---- EMA 控件（2026-11-13：第 1 行静态三件套 + 级别下拉，第 2 条起动态行） ----
+     * 第 1 行的控件就是 index.html 里那几个固定 id；动态行的事件在 buildEmaRow 里绑定。 */
     if ($('chkEmaOn')) {
-      $('chkEmaOn').addEventListener('change', function () { applyEma({ show: !!this.checked }); });
+      $('chkEmaOn').addEventListener('change', function () { emaPatch(0, { on: !!this.checked }); });
     }
     if ($('inpEmaLen')) {
       /* 输入过程中就生效（所见即所得）；空框 / 半成品数字先不写，等失焦再用钳制值回填 */
       $('inpEmaLen').addEventListener('input', function () {
         var n = parseFloat(this.value);
         if (!isFinite(n)) return;
-        applyEma({ len: n });
+        emaPatch(0, { len: n });
       });
       $('inpEmaLen').addEventListener('change', function () { syncEmaUI(); });
+    }
+    if ($('selEmaMul')) {
+      $('selEmaMul').addEventListener('change', function () {
+        emaPatch(0, { ms: parseFloat(this.value) || 0 });
+      });
     }
     if ($('colEma')) {
       $('colEma').addEventListener('input', function () {
         var v = normHex(this.value, null);
         if (!v) return;
-        applyEma({ color: v });
+        emaPatch(0, { color: v });
       });
     }
-
-    /* ---- RSI 控件 ---- */
-    if ($('chkRsiOn')) {
-      $('chkRsiOn').addEventListener('change', function () { applyRsi({ show: !!this.checked }); });
+    if ($('btnEmaAdd')) {
+      $('btnEmaAdd').onclick = function () { emaAdd(); };
     }
-    if ($('chkRsiSig')) {
-      $('chkRsiSig').addEventListener('change', function () { applyRsi({ sigShow: !!this.checked }); });
-    }
-    /* 数值 / 颜色输入框的通用绑定（RSI 与 MACD 共用）：
-     * 输入过程中就生效（所见即所得）；空框 / 半成品数字先不写，等失焦再用钳制后的值回填。 */
-    function bindNum(id, field, apply, syncUI) {
-      var el = $(id);
-      if (!el) return;
-      el.addEventListener('input', function () {
-        var n = parseFloat(this.value);
-        if (!isFinite(n)) return;
-        var o = {}; o[field] = n;
-        apply(o);
-      });
-      el.addEventListener('change', function () { syncUI(); });
-    }
-    function bindCol(id, field, apply) {
-      var el = $(id);
-      if (!el) return;
-      el.addEventListener('input', function () {
-        var v = normHex(this.value, null);
-        if (!v) return;
-        var o = {}; o[field] = v;
-        apply(o);
+    /* 均线总开关（G162）：拨掉＝各条一起藏起来，拨回＝只恢复当时开着的那几条。
+     * ★ G180：老档迁移后各条全是关的，这时候把总闸拨开本该「一条都不出来」——
+     *   跟芯片 emaQuickToggle 一样做一次死键保护：一条都没勾就把它们都勾上。 */
+    if ($('chkEmaAll')) {
+      $('chkEmaAll').addEventListener('change', function () {
+        var v = !!this.checked;
+        if (v && !emaList.some(function (x) { return !!x.on; })) {
+          for (var i = 0; i < emaList.length; i++) emaList[i].on = true;
+          syncEmaUI();
+          emaPersist();
+        }
+        emaAllApply(v);
       });
     }
-    bindNum('inpRsiLen', 'len', applyRsi, syncRsiUI);
-    bindNum('inpRsiUp', 'upper', applyRsi, syncRsiUI);
-    bindNum('inpRsiDn', 'lower', applyRsi, syncRsiUI);
-    bindNum('inpRsiSigLen', 'sigLen', applyRsi, syncRsiUI);
-    bindCol('colRsiLine', 'color', applyRsi);
-    bindCol('colRsiUp', 'upColor', applyRsi);
-    bindCol('colRsiDn', 'downColor', applyRsi);
-    bindCol('colRsiSig', 'sigColor', applyRsi);
-
-    /* ---- MACD 控件 ---- */
-    if ($('chkMacdOn')) {
-      $('chkMacdOn').addEventListener('change', function () { applyMacd({ show: !!this.checked }); });
+    /* 均线交叉点亮点（2026-11-21）：只关亮点这一层，均线本身照旧 */
+    if ($('chkEmaCross')) {
+      $('chkEmaCross').addEventListener('change', function () { emaCrossApply(!!this.checked); });
     }
-    bindNum('inpMacdFast', 'fast', applyMacd, syncMacdUI);
-    bindNum('inpMacdSlow', 'slow', applyMacd, syncMacdUI);
-    bindNum('inpMacdSig', 'sig', applyMacd, syncMacdUI);
-    bindCol('colMacdDif', 'difColor', applyMacd);
-    bindCol('colMacdDea', 'deaColor', applyMacd);
-    bindCol('colMacdUp', 'upColor', applyMacd);
-    bindCol('colMacdDn', 'dnColor', applyMacd);
+    /* 十字光标标签（2026-11-19）：左上角「高 / 低」那一段的一键开关 */
+    if ($('chkCursorHL')) {
+      $('chkCursorHL').addEventListener('change', function () { cursorHLApply(!!this.checked); });
+    }
+    /* 顶部「隐藏指标 / 显示指标」（2026-11-19）：一键盖住 / 放回全部指标。
+     * 只翻 chart.hideIndicators 这个门帘，各条均线的勾选状态原样留着。 */
+    if ($('btnIndHide')) {
+      $('btnIndHide').onclick = function () {
+        indHideApply(!indHidden);
+        toast(indHidden ? '图表上的指标已隐藏' : '指标已显示');
+      };
+    }
 
     if ($('btnIndReset')) {
       $('btnIndReset').onclick = function () {
-        applyEma(EMA_DEFAULTS);
-        applyRsi(RSI_DEFAULTS);       // 含 paneRatio —— 「恢复默认」也把副图高度一起还原
-        applyMacd(MACD_DEFAULTS);     // 含 show:false —— 恢复默认后 MACD 回到不显示
+        emaResetAll();                // 均线回到「一条、默认周期、当前级别、默认色」，总闸回关
+        emaAllApply(EMA_DEFAULTS.show);   // G180：出厂默认是「不显示」，恢复默认就该是关的
+        macdResetAll();               // MACD 回到「关着、12 / 26 / 9、两条都 EMA、零轴自动」
+        zzResetAll();                 // ZigZag 回到「关着、9 / 0.33、显示折线、三色默认」
+        cursorHLApply(true);          // 「K 线高低点」也回到默认（显示）
+        emaCrossApply(true);          // 「交叉点亮点」回到默认（显示）
+        indHideApply(false);          // 「恢复默认」= 全部露出来，不能还原成一片空白
         syncEmaUI();
-        syncRsiUI();
-        syncMacdUI();
         toast('指标已恢复默认');
       };
     }
-
-    /* ---- 副图高度拖拽 ---- */
-    var split = $('rsiSplit');
-    if (split) {
-      split.addEventListener('mousedown', function (e) {
-        var z = chart.paneZone;
-        if (!z) return;
-        e.preventDefault();
-        /* 记下抓取偏移：光标不必正好压在边线上，按下后边线不会跳到光标处 */
-        rsiSplitDrag = { dy: e.clientY - hostTop() - z.y };
-        split.classList.add('dragging');
-        split.dataset.dragging = '1';
-      });
-      window.addEventListener('mousemove', function (e) {
-        if (rsiSplitDrag) onRsiSplitMove(e);
-      });
-      var endDrag = function () {
-        if (!rsiSplitDrag) return;
-        rsiSplitDrag = null;
-        split.classList.remove('dragging');
-        delete split.dataset.dragging;
-        rsiPersist();                 // 松手才写存档：拖动过程里不反复写 localStorage
-        syncRsiSplit();
-      };
-      window.addEventListener('mouseup', endDrag);
-      window.addEventListener('blur', endDrag);
-      /* 双击分隔条 = 高度回到默认 25%（和双击价格轴复位纵轴一个套路） */
-      split.addEventListener('dblclick', function (e) {
-        e.preventDefault();
-        applyRsi({ paneRatio: RSI_DEFAULTS.paneRatio });
-      });
-    }
-    syncRsiSplit();
   }
 
   /* ================= 外观面板（2026-10-19）=================
@@ -6344,7 +9030,7 @@
    * 注：按键编号只认 4（侧前 / 前进）。侧后键（button === 3，后退）保持系统原样，
    *     不做拦截 —— 否则会把用户的浏览器返回手势一起废掉。 */
   var SIDE_KEY_BTN = 4;
-  var SIDE_BLOCK_MODALS = ['indModal', 'palPop', 'themeModal', 'randModal', 'histWipeModal', 'favModal', 'favDelModal', 'favRmModal', 'fibModal'];
+  var SIDE_BLOCK_MODALS = ['indModal', 'palPop', 'themeModal', 'histWipeModal', 'favModal', 'favDelModal', 'favRmModal', 'fibModal'];
   /* 调色板由 js/palette.js 提供；这里只做一层薄封装，缺了模块就安静降级（不影响其它功能） */
   function paletteOn() { return !!(window.Palette && window.Palette.isOpen && window.Palette.isOpen()); }
   function paletteClose() { if (window.Palette && window.Palette.close) return window.Palette.close(); return false; }
@@ -6357,8 +9043,18 @@
     document.addEventListener('mousedown', function (e) {
       if (e.button !== SIDE_KEY_BTN) return;
       block(e);
+      /* 回退待选态（G161）：侧键 = 切测量工具，而挑起点期间不能换手 —— 直接不吃这一下
+       * （连 preventDefault 都已经做了，浏览器不会因为它去翻页）。 */
+      if (rewindOn) return;
+      /* 开仓条件 / 平仓复盘这两个面板是**非模态浮层**（遮罩 pointer-events:none），
+       * 面板开着鼠标本来就能缩放、平移、画线；键盘快捷键在它们开着时也已放行
+       * （见 bindKeys 里的 gateOn / rvOn 分支，2026-10-28）。侧键必须同口径 ——
+       * 否则「填「② 进场理由」时想量一下距离」这件事照样做不成。 */
+      var sideSkip = {};   // 2026-11-04 精简版：两个面板已剥离，无需跳过
       for (var i = 0; i < SIDE_BLOCK_MODALS.length; i++) {
-        var m = $(SIDE_BLOCK_MODALS[i]);
+        var id = SIDE_BLOCK_MODALS[i];
+        if (sideSkip[id]) continue;
+        var m = $(id);
         if (m && !m.hidden) return;
       }
       setTool('measure');
@@ -6382,6 +9078,12 @@
     document.addEventListener('keyup', swallowAltMenu, true);
 
     document.addEventListener('keydown', function (e) {
+      /* 全屏下 Esc = 先退出全屏（G102 加，G103 改回原生全屏后仍然留着）。
+       * 原生全屏时浏览器会先吃掉这一下 keydown，页面根本收不到，这条等于空转；
+       * 但 toggleFullscreen 的 **CSS 降级路径**（file:// / iframe 权限策略下 requestFullscreen
+       * 失败）拿不到浏览器接管，必须由这里补上，所以不能因为「反正浏览器会吃」就删掉。
+       * 位置放所有弹窗分支之前：第一下只退全屏、第二下才做「关弹窗 / 取消画线」等页面动作。 */
+      if (e.key === 'Escape' && isFullscreen()) { e.preventDefault(); exitFullscreen(); return; }
       // 一键删除确认弹窗：只响应 Esc（= 取消），其余快捷键一律不生效
       var wipeM = $('histWipeModal');
       if (wipeM && !wipeM.hidden) {
@@ -6405,7 +9107,7 @@
         if (e.key === 'Escape') closeFavRmConfirm();
         return;
       }
-      /* 焦点是不是停在可输入控件里 —— 输入框里打字时不响应图表快捷键 */
+      /* 焦点是不是停在可输入控件里 —— 面板分支与下面那道通用闸共用同一份判据 */
       var fTag = (e.target && e.target.tagName ? e.target.tagName : '').toLowerCase();
       var inField = (fTag === 'input' || fTag === 'textarea' || fTag === 'select') ||
         !!(e.target && e.target.isContentEditable);
@@ -6413,6 +9115,12 @@
       if (inField) return;
 
       var k = normKey(e);
+
+      /* 回退待选态（G161）：键盘只认 Esc（取消），其余快捷键一律不响应 ——
+       * 空格会一边推进回放、一边还浮着一根「选起点」的竖线；B/S/C 更会在挑到一半时
+       * 把开仓面板弹出来把状态搅乱；Delete 则会顺手删掉一条画线。挑起点是模态动作，
+       * 期间除了退出什么都不该发生。 */
+      if (rewindOn && k !== 'Escape') return;
 
       // 固定功能：Delete 删画线，Esc 取消/关闭
       if (k === 'Delete' || k === 'Backspace') {
@@ -6423,14 +9131,18 @@
         return;
       }
       if (k === 'Escape') {
+        /* 回退待选态（G161）：Esc = 取消这次回退，光标与竖线一起回收，数据一个字不动。
+         * 排在调色板之前 —— 它是最近一次动作，用户的期待是"先撤掉我刚开的那个"。 */
+        if (rewindOn) { rewindExit(); return; }
         /* 调色板是浮在最上面的那一层，Esc 先收它（2026-10-21） */
         if (paletteOn()) { paletteClose(); return; }
+        /* 数量输入弹窗开着时先关它（G187）—— 与外观 / 收藏夹那几个弹窗同一手感 */
+        if ($('qtyModal') && !$('qtyModal').hidden) { qtyModalClose(); return; }
         /* 外观面板开着时先关它（与收藏夹那几个弹窗同一手感），别连带把画线工具也复位了 */
         if ($('themeModal') && !$('themeModal').hidden) { closeThemeModal(); return; }
-        /* 随机起点设置面板同理（2026-10-20） */
-        if ($('randModal') && !$('randModal').hidden) { closeRandModal(); return; }
         closeCtxMenu();
-        if (pending) { pending = null; drawArm = null; setTool('select'); toast('已取消画线'); }
+        /* 画线半成品在身 → 与右键同一条出口（G152）：只放弃这一次，不动已画好的内容 */
+        if (pending) { cancelDrawTool(); }
         else { setTool('select'); drawings.selectedId = null; }
         requestRender();
         return;
@@ -6448,6 +9160,15 @@
         setTool('fibext');
         return;
       }
+      /* Ctrl+C = 按数量平仓（G187，2026-12-01）：弹出数量输入面板，校验后**部分**平仓。
+       * 位置必须在那句「含 Ctrl / Meta / Alt 的组合键一律 return」**之前**，否则永远走不到。
+       * 单按 C 仍是全部平仓（见下面的 'c' 分支），两条互不影响。
+       * ★ 焦点在输入框时上面那道 inField 闸门已经 return 了 —— 输入框里 Ctrl+C 照旧是复制。 */
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && k === 'c') {
+        e.preventDefault();
+        openCloseQty();
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       /* 固定快捷键（不依赖任何配置，始终生效）：
@@ -6463,7 +9184,9 @@
       if (k === 'z') { e.preventDefault(); setTool('segment'); return; }
       if (k === 'x') { e.preventDefault(); setTool('fib'); return; }
       if (k === 'a') { e.preventDefault(); setTool('rect'); return; }
-      if (k === ' ') { e.preventDefault(); step(1); return; }   // 空格只前进，不回退
+      /* 空格 = 回放推进（G101 起分单击 / 长按两种交互）：单击一步、满 1 秒才能再来一下，
+       * 按住超过 350ms 转长按连播且不受间隔限制 —— 状态机见 step() 上方那一段。 */
+      if (k === ' ') { e.preventDefault(); spaceKeyDown(e); return; }
       /* Tab = 隐藏 / 显示全部已绘制线条（2026-09-30 新增）。
        * 放在「含 Ctrl / Meta / Alt 的组合键一律 return」之后：Ctrl+Tab 切浏览器标签页照旧；
        * preventDefault 必须调 —— 否则焦点会被 Tab 键移到下一个可聚焦元素上，
@@ -6476,6 +9199,38 @@
        * 位置与其它单字符固定键并列 —— 前面的「含 Ctrl / Meta / Alt 的组合键一律
        * return」已经兜住 Ctrl+F 浏览器查找，不会互相抢。 */
       if (k === 'f') { e.preventDefault(); toggleFullscreen(); return; }
+      /* Enter = 回到「当前最新一根K线」（G134，2026-11-22）：视口滚回回放前沿、顺带接上跟随。
+       * ★ 闸门：焦点停在按钮 / 链接上时不接管 —— 那时 Enter 的语义是「激活该控件」，
+       *   抢过来会让「设为默认」「全屏」这类按钮按不动（输入框由上面那道 inField 闸门挡住）。
+       * 位置与其它单键并列，前面「含 Ctrl / Meta / Alt 的组合键一律 return」已兜住
+       * Shift+Enter / Ctrl+Enter 之类的组合。 */
+      if (k === 'Enter') {
+        if (fTag === 'button' || fTag === 'a') return;
+        e.preventDefault();
+        gotoLatestBar();
+        return;
+      }
+    });
+
+    /* 空格松开 = 本次按下结束（G101）：长按收尾时顺手清掉单击冷却，
+     * 松手后想单点立刻就能点 —— 这是「长按不吃单击额度」那条互不干扰的实现点。 */
+    document.addEventListener('keyup', function (e) {
+      if (e && e.key === ' ') spaceKeyUp();
+    });
+
+    /* ---------- CAPS = 「框选删除」的按住修饰键（G104，2026-11-06） ----------
+     * 只跟「按住 / 松开」两件事，**不切任何工具** —— G54 那条「CAPS 不切工具」的结论不变。
+     * 单独注册一对监听、不并进上面那个大 keydown，是因为那里有一串闸门
+     * （焦点在输入框 / 各种弹窗打开就 return）。CAPS 的按住状态必须在闸门之外照样成立：
+     * 否则焦点在输入框里按一下 CAPS、再点回图表，keyup 被闸门吃掉，capsHeld 就卡在 true，
+     * 之后每次拖屏幕都变成框选删除 —— 破坏性操作最怕这种卡住的状态。
+     * 平台差异：Windows 上 CAPS 的 keydown / keyup 成对派发（按下给 keydown、抬起给 keyup）；
+     * 个别平台不发 keyup，因此 window blur 时一并复位（切走窗口本就收不到 keyup）。 */
+    document.addEventListener('keydown', function (e) {
+      if (e && e.key === 'CapsLock') capsHeld = true;
+    });
+    document.addEventListener('keyup', function (e) {
+      if (e && e.key === 'CapsLock') capsHeld = false;
     });
 
     /* 固定快捷键：单独按下 Ctrl（按下→松开之间未触碰任何其他键）→ 删除当前选中的画线。
@@ -6521,13 +9276,15 @@
       if (e.key === 'Alt') altSolo = false;
     });
     window.addEventListener('blur', function () {
+      spaceKeyUp();                    // 空格按住时切走窗口：按松手处理，别把连播挂在后台
+      capsHeld = false;                // CAPS 同理：失焦收不到 keyup，不复活位会一直停在「按着」
       if (!altSolo) return;
       altSolo = false;
       setTool(altPrevTool);
     });
 
     /* Shift 水平约束的「实时重放」：
-     * 拖动线段/趋势线/射线的端点时，若鼠标静止不动，按下或松开 Shift 不会产生 mousemove，
+     * 拖动线段/趋势线的端点时，若鼠标静止不动，按下或松开 Shift 不会产生 mousemove，
      * 水平约束就不会立即生效/解除（要再挪一下鼠标才反应）。这里在 Shift 按下/松开时，
      * 用最近一次 mousemove 的坐标重放一次移动，于是：
      *   · 按下 Shift → 被拖端立刻对齐静止端，线段即时变水平；
@@ -6540,10 +9297,10 @@
       onMove({ clientX: lastMoveEvt.clientX, clientY: lastMoveEvt.clientY, shiftKey: held });
     }
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Shift') replayShiftDrag(true);      // 按住 Shift：立即施加水平约束
+      if (e.key === 'Shift') { replayShiftDrag(true); }    // 按住 Shift：立即施加水平约束
     });
     document.addEventListener('keyup', function (e) {
-      if (e.key === 'Shift') replayShiftDrag(false);     // 松开 Shift：立即解除，恢复自由跟随
+      if (e.key === 'Shift') { replayShiftDrag(false); }  // 松开 Shift：立即解除，恢复自由跟随
     });
   }
 
@@ -6553,7 +9310,13 @@
        逐根 seek、到末尾自动复位），随自动播放功能整体删除。
        frame 现在只干两件事：把标脏的面板与画布渲染出来（rAF 仍作为统一的渲染节拍）。 */
     if (uiDirty) { renderPanels(); uiDirty = false; }
-    if (needsRender) { chart.render(); syncRsiSplit(); needsRender = false; }
+    if (needsRender) { chart.render(); needsRender = false; }
+    /* 回退按钮的可用态（G161）：持仓 / 数据 / 回放位置三样都会变，而它们的变化点分散在
+     * 撮合、跳转、换数据各条路径上 —— 与其挨个接线，不如挂在每帧的渲染节拍上，
+     * 内部按签名比对，没变就不碰 DOM。 */
+    syncRewindBtn();
+    syncRandomBtn();                   // 随机起点的可用态（G192：持仓中置灰），同一套签名比对
+    spaceTick();                       // 空格长按的判定与连播节拍（G101）
     requestAnimationFrame(frame);
   }
 

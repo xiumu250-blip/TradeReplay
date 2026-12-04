@@ -21,7 +21,7 @@
     </div>
     <div class="period-box ds-box" data-page-node-id="ukp5EfkjASEmmiEo0DU2PO">
       <span class="lbl" data-page-node-id="zWwFi7UE4TUZTTlGZjjHLj">标的</span>
-      <select id="selDataset" title="切换内置数据集（BTC / XAU / NQ100）——只切本次会话，不改变默认数据" data-page-node-id="plm1ky7175y3tF22U1ZTbf"></select>
+      <select id="selDataset" title="切换内置数据集（XAU / NQ）——只切本次会话，不改变默认数据" data-page-node-id="plm1ky7175y3tF22U1ZTbf"></select>
       <!-- 默认数据的唯一入口：把当前标的设为「以后每次打开都用它」，不弹窗、不再询问 -->
       <button class="ds-def" id="btnSetDefault" hidden data-page-node-id="btnSetDefault01">
         <span class="star" data-page-node-id="dsDefStar0001">&#9733;</span><span id="dsDefTxt" data-page-node-id="dsDefTxt00001">设为默认</span>
@@ -30,7 +30,7 @@
     <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
     <!-- 座右铭：2026-10-27 定稿为现文案（24 字），字体 / 颜色 / 字号不再改动；位置在回放条左侧。 -->
     <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
-      <button class="btn" id="btnIndicator" title="指标设置：EMA 均线（周期 / 颜色 / 显示）与 RSI 副图（周期 / 上下轨 / 信号线 / 颜色）" data-page-node-id="btnIndicator0001">指标</button>
+      <button class="btn" id="btnIndicator" title="指标设置：EMA 均线（周期 / 级别 / 颜色 / 显示）" data-page-node-id="btnIndicator0001">指标</button>
       <button class="btn" id="btnAppearance" title="外观设置：图表背景 / K 线实体 / K 线边框 / 影线颜色与座右铭" data-page-node-id="btnTheme00000001">外观</button>
       <label class="btn" for="fileInput" data-page-node-id="l64G7b3Uz4pksq8nlSaC39">导入 CSV</label>
       <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden data-page-node-id="QLZSIcgwIojvqh33TWeNdg">
@@ -47,7 +47,6 @@
         <div class="tool-group" id="toolGroup" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
           <button class="tool active" data-tool="select" title="选择 / 拖动画线" data-page-node-id="GOOzJy0w5ShJjuJn1sXNxX">选择</button>
           <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点；快捷键 Z 选中本工具" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
-          <button class="tool" data-tool="ray" title="射线：点击设起点，再次点击确认方向" data-page-node-id="1xVhFRhyLsNyz6a21gKX7V">射线</button>
           <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
           <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表；快捷键 A 选中本工具" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
           <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
@@ -55,8 +54,8 @@
           <button class="tool" data-tool="text" title="文字标注：点击一下放置" data-page-node-id="TAkgueiAbPuWJxJPt4GT7a">文字</button>
           <button class="tool" data-tool="arrowup" title="向上箭头：点击一下放置（看涨）" data-page-node-id="E3CCxbfUXIwZHVAzkL7D4C">↑箭头</button>
           <button class="tool" data-tool="arrowdown" title="向下箭头：点击一下放置（看跌）" data-page-node-id="umRhTGJQRAGkEL5FA0GSHY">↓箭头</button>
-          <button class="tool" data-tool="longpnl" title="做多盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），开仓/左边界固定，虚线自动连到价位触发离场位置" data-page-node-id="nPaYKYKdVN37yIDvGrdV3K">做多盈亏</button>
-          <button class="tool" data-tool="shortpnl" title="做空盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），开仓/左边界固定，虚线自动连到价位触发离场位置" data-page-node-id="fSs7UrR5qrUteZTupEOWGt">做空盈亏</button>
+          <button class="tool" data-tool="longpnl" title="做多盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），右边界与开仓线交点那枚方形手柄（默认隐藏，鼠标扫过图形或选中后才浮现）只能左右拉伸（上下界价、盈亏比、纵轴刻度一概不动），开仓/左边界固定，虚线自动连到价位触发离场位置" data-page-node-id="nPaYKYKdVN37yIDvGrdV3K">做多盈亏</button>
+          <button class="tool" data-tool="shortpnl" title="做空盈亏：首击固定开仓+显示默认止盈/止损，右移预览，次击确认右边界；成图后止盈/止损线可自由拖动（调价+移右边界），右边界与开仓线交点那枚方形手柄（默认隐藏，鼠标扫过图形或选中后才浮现）只能左右拉伸（上下界价、盈亏比、纵轴刻度一概不动），开仓/左边界固定，虚线自动连到价位触发离场位置" data-page-node-id="fSs7UrR5qrUteZTupEOWGt">做空盈亏</button>
         </div>
         <div class="divider" data-page-node-id="M095WWFtnTLmElOj3lF3ZE"></div>
         <div class="tool-group" id="colorGroup" data-page-node-id="pqbCkbIEkxCsNQaLzNqgEc">
@@ -82,6 +81,11 @@
             <span class="lbl" data-page-node-id="WrJmetVqHrrJIAq4J6mrs2">周期</span>
             <select id="selPeriod" title="切换图表周期" data-page-node-id="DEJaSWm5cal4Ci1msRNXL2"></select>
           </div>
+          <!-- 全屏时的备用入口（原生全屏只渲染 #chartWrap 子树，顶栏那些按钮全都不在其中）：
+                 「指标」—— 顶栏的 #btnIndicator 全屏后点不到（2026-11-23 G147）。
+               带 class="tool fs-only"：只在全屏态显示，退出全屏自动隐藏、平时不占工具栏宽度；
+               绑定与顶栏那颗共用同一个函数（openPop），绝不另起一份状态。 -->
+          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：EMA 均线（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
           <button class="tool" id="btnFullscreen" title="图表全屏 / 退出" data-page-node-id="jCbfTpNfQwq7N5WNloQCe4">全屏</button>
         </div>
       </div>
@@ -89,22 +93,33 @@
       <!-- 回放控制条（顶部） -->
       <div class="replay-bar" data-page-node-id="DA1eMwqAelyeJnqDS5GxnN">
         <!-- 自动播放已于 2026-09-24 整体删除（播放按钮 / 倍速档 / 帧循环自动推进 / 快捷键「=」全移除）：
-             回放只能逐根前进 —— 空格 = 下一根，长按 = 连续步进；定位靠 随机起点 / 起始日期 / 点历史记录。
+             回放只能逐根前进 —— 空格 = 下一根，长按 = 连续步进；定位靠 随机起点 / 起始日期 / 点历史记录，
+             平移走后按 Enter 一步回到当前最新那根（G134，2026-11-22）。
              进度滑块与「时间 + 播放状态」文本同批删除；纵轴状态提示已迁到图表左上角时间标签（见 updateLegend）。 -->
         <div class="motto" id="motto" title="尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞" data-page-node-id="motto0000000001">尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞</div>
         <div class="divider v" data-page-node-id="CKEWt7G1DShaD9jZuN4fXt"></div>
-        <button class="rp wide" id="btnRandom" title="左键：随机的标的 + 随机的交易日重新开始；右键：选择参与随机的标的（可多选）" data-page-node-id="XtaalsSckJ3sl10xEhXgLu">&#127922; 随机起点</button>
+        <!-- 回退（2026-11-26）：点一下进入回退模式 —— 光标变竖线，在图表上点一根更早的
+             K 线 = 以它为新起点重新开始回放（回放点 / 引擎 / 快照一并从新起点重置）。
+             只有无持仓时才能用：有持仓时按钮置灰、title 写明原因。进入后按 Esc、右键、
+             或再点一次本按钮取消，取消不改动任何数据。 -->
+        <button class="rp wide" id="btnRewind" title="回退：选一根更早的 K 线作为新的起点" data-page-node-id="btnRewind0000001">&#8630; 回退</button>
+        <!-- 随机起点（2026-11-16 改）：只在「顶栏当前选中的标的」里随机，落点不再是开盘那根，
+             改为交易时段内的任意一根（区间与精度见 js/app.js 的 randomStartRange）。
+             原先右键弹出的「参与随机的标的」勾选面板已整套移除。 -->
+        <button class="rp wide" id="btnRandom" title="在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始" data-page-node-id="XtaalsSckJ3sl10xEhXgLu">&#127922; 随机起点</button>
         <!-- 起始日期：浏览器原生日期框（保留系统日历的「年 → 月 → 日」逐层逐级切换）。
-             「一日 / 全部」无法塞进系统日历弹层（原生控件不可扩展、无插槽），因此改为
+             「之前 / 全部」无法塞进系统日历弹层（原生控件不可扩展、无插槽），因此改为
              随日历一起出现：点开日期框（聚焦 = 系统日历弹出）时紧贴其下方浮出这条
              小条，选完日期 / 失焦（日历关闭）即自动收起 —— 平时不占工具栏宽度。
-             两个选项只决定「下一次」选择日期跳转的可看范围：改它不会影响当前图表，
-             也绝不会作用于「随机起点」（见 js/app.js 的 bindCalendar / setDayScopeNext）。 -->
+             两个选项只决定「下一次」选择日期跳转的显示模式：改它不会影响当前图表，
+             也绝不会作用于「随机起点」（见 js/app.js 的 bindCalendar / setDayScopeNext）。
+             2026-11-22（G134）：原来的「一日」档（只看所选日期 + 前一个交易日）整条下线，
+             换成「之前」= 仅显示所选日期之前的数据（左侧不设下限、右侧封顶在回放点）。 -->
         <div class="mini date-box" id="dateBox" data-page-node-id="dateBox00000001">
           <span data-page-node-id="dateLab00000001">起始日期</span>
-          <input type="date" id="inpDate" title="从指定日期开始播放（点开系统日历，点顶部标题可在「年 → 月 → 日」之间逐层切换；弹层下方紧跟着「一日 / 全部」范围选项；会记住上次跳转的日期，下次点开日历直接定位到那一天）" data-page-node-id="inpDate0000001">
-          <div class="cal-scope" id="calScope" data-page-node-id="calScope0000001" title="只决定下一次「选择日期」跳转的可看范围；改动不会影响当前图表，也不会作用于「随机起点」">
-            <button type="button" class="scope-opt" id="calScopePrev1" data-scope="prev1" data-page-node-id="calScopePrev101">一日</button>
+          <input type="date" id="inpDate" title="从指定日期开始播放（点开系统日历，点顶部标题可在「年 → 月 → 日」之间逐层切换；弹层下方紧跟着「之前 / 全部」显示模式；会记住上次跳转的日期，下次点开日历直接定位到那一天；回车 = 回到最新一根K线）" data-page-node-id="inpDate0000001">
+          <div class="cal-scope" id="calScope" data-page-node-id="calScope0000001" title="只决定下一次「选择日期」跳转的显示模式；改动不会影响当前图表，也不会作用于「随机起点」">
+            <button type="button" class="scope-opt" id="calScopePast" data-scope="prevAll" data-page-node-id="calScopePast001">之前</button>
             <button type="button" class="scope-opt active" id="calScopeAll" data-scope="all" data-page-node-id="calScopeAll001">全部</button>
           </div>
         </div>
@@ -112,16 +127,24 @@
 
       <div class="canvas-host" id="canvasHost" data-page-node-id="RXMqYH0DL2RpxS7sQytRRv">
         <canvas id="chart" data-page-node-id="NHy0jofXyNhaLAStGabECi"></canvas>
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"></div>
+        <!-- ★ 2026-11-29（G171）：图例拆成两块 —— #legendText 才是 updateLegend() 每帧重写的
+             那块（时间 / 高低 / 纵轴状态）。★ 芯片排在最前面（文本的左边）不是随手摆的：
+             图例文本随鼠标移动实时变长变短（高低价位数、周期未走完、纵轴自由…），
+             芯片若跟在它后面就会被推着左右跑，指针移过去准备点时反而点偏
+             —— 真机实测过这个位移（left 249→218，31px）。芯片是 flex:0 0 auto，钉死在第一格，
+             文本再抖它也不动。芯片自身「不吃 innerHTML 重写」（updateLegend 只写 #legendText），
+             所以不会每帧被冲掉。
+             ★ 2026-11-29 当天定口（G171b）：「只控制 ema 显示即可，具体几根我在指标里调整，
+             这里快捷只控制显示和隐藏」⇒ 它只有一颗键、一个动作（全显 / 全隐），
+             原来那个 ▾ 与逐条弹出列表已经撤掉，别再加回来。
+             ★ 2026-12-01（G184）：并排加了第二颗 ZIG 芯片（ZigZag 结构的显示 / 隐藏），
+             文字只写「ZIG」、不带全称也不带说明；两颗都 flex:0 0 auto 钉在图例行首。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-ema-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-ema-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-ema-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-ema off" id="zigQuick" data-page-node-id="zigQuickG1840001"><button class="lg-ema-btn" id="btnZigQuick" type="button" title="ZigZag 结构：显示 / 隐藏（长度、Fib、颜色在「指标」面板里调）" data-page-node-id="zigQBtnG1840001"><span class="lg-ema-ic" id="zigQuickIc" data-page-node-id="zigQIcG18400001"></span><span class="lg-ema-tx" id="zigQuickTx" data-page-node-id="zigQTxG18400001">ZIG</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
-        <!-- ===== RSI 副图分隔条（2026-10-10）=====
-             副图上边界那一条 9px 高的拖拽条：上下拖 = 压缩 / 拉伸副图高度，
-             双击 = 回到默认 25%。位置由 js/app.js 的 syncRsiSplit() 跟随副图矩形同步。
-             原「副图左上角悬停浮出的设置图标条」已按用户要求取消，
-             指标设置统一收到顶栏「指标」按钮里（见下方 #indModal）。 -->
-        <div class="rsi-split" id="rsiSplit" hidden title="上下拖动调整 RSI 副图高度（双击回到默认）" data-page-node-id="rsiSplit0000001"></div>
+        <!-- 副图分隔条：2026-11-19 随 RSI / MACD 副图一起下线，2026-11-25 MACD 加回时
+             「没有」恢复 —— 这次副图高度固定（绘图区的 24%），没有可拖的窗格。 -->
 
         <!-- 右键菜单（空白=「限价/突破」两项下单；命中挂单线=仅「撤销此挂单」） -->
         <div class="ctx-menu" id="ctxMenu" hidden data-page-node-id="bU8z6Bea5F1ZtewX2alIJJ">
@@ -245,7 +268,30 @@
   </div>
 </div>
 
-<!-- ============ 一键删除确认弹窗（2026-09-17：批量删除必须先确认；单笔删除不弹） ============ -->
+<!-- ============ 数量输入弹窗（G187，2026-12-01）：两种用途共用同一套 DOM ============
+     ① 右键止盈线 → 设置该条线的平仓数量（留空 = 走默认规则：首条 1 手、之后全部剩余）
+     ② Ctrl+C    → 按数量手动平仓（必填，且不得超过可平数量 —— 防止误触全平） -->
+<div class="modal-overlay" id="qtyModal" hidden>
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <b id="qtyModalTitle">设置平仓数量</b>
+      <button class="modal-x" id="btnQtyClose" title="关闭">&#10005;</button>
+    </div>
+    <div class="modal-body">
+      <div class="hint" id="qtyModalInfo" style="margin:0 0 8px">当前持仓 1 手</div>
+      <label class="fav-field">
+        <span>数量</span>
+        <input type="number" id="inpQtyVal" min="0.01" step="0.01" placeholder="手数，如 0.3" autocomplete="off">
+      </label>
+      <div class="gate-err" id="qtyModalErr" hidden>数量无效</div>
+    </div>
+    <div class="modal-foot">
+      <span class="spacer"></span>
+      <button class="btn" id="btnQtyCancel">取消</button>
+      <button class="btn primary" id="btnQtyOk">确定</button>
+    </div>
+  </div>
+</div>
 
 <div class="modal-overlay" id="histWipeModal" hidden data-page-node-id="hIsTWipeModal001">
   <div class="modal modal-sm" data-page-node-id="hIsTWipeBody0001">
@@ -299,77 +345,153 @@
 
 
 
-<!-- ============ 指标设置弹窗（EMA + RSI） ============
-     2026-10-10 定稿：指标设置的唯一入口是顶栏右上角的「指标」按钮。
-     早先曾把 RSI 设置做成贴在副图左上角、悬停才浮出的图标条（TradingView 式），
-     现已按用户要求取消 —— 副图左上角不再有任何交互层，副图里只剩曲线与轨道。
-     面板里的每一项都是「改完立即生效 + 立刻写进 localStorage」，下次打开自动恢复。
+<!-- ============ 指标设置弹窗（MACD 副图 + EMA 均线） ============
+     2026-11-19：RSI / MACD 副图曾整体下线，面板只剩均线。
+     2026-11-25：按用户要求把 MACD 加回（口径照 TradingView 的 Pine v6 脚本），
+     于是面板恢复成三段：MACD 副图 → EMA 均线 → 均线交叉 / 十字光标；RSI 不再恢复。
+     现在唯一入口＝顶栏右上角的「指标」按钮；面板里每一项都是「改完立即生效 + 立刻写进
+     localStorage」，下次打开自动恢复。
      原「快捷键设置弹窗」#keyModal 随自定义快捷键功能整体删除（2026-10-10）。 -->
 <div class="modal-overlay" id="indModal" hidden data-page-node-id="indModal0000001">
   <div class="modal modal-sm" data-page-node-id="indModalBody0001">
     <div class="modal-head" data-page-node-id="indModalHead0001">
       <b data-page-node-id="indModalTitle001">指标</b>
+      <!-- 顶部总开关（2026-11-19）：一键把图表上的指标全部藏起来，再点一下全部显示回来。
+           它只是渲染层的临时门帘，不改各条均线的勾选状态 —— 藏起来不等于关掉，
+           所以「隐藏 → 显示」原样回来，配置一点不动。状态只存内存、不落盘，刷新即恢复显示。
+           隐藏时顶栏的「指标」按钮会同时变灰，提示当前处于隐藏态。 -->
+      <button class="ind-hide" id="btnIndHide" type="button" title="暂时把图表上的所有指标藏起来，再点一下即可显示回来" data-page-node-id="indHideBtn00001">隐藏指标</button>
       <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="indModalMain0001">
-      <div class="hint" style="margin:0 0 10px" data-page-node-id="indModalHint001">改完立即生效并自动记住，下次打开自动恢复。RSI 与 MACD 共用主图下方那块副图区（都开时上下排列）；拖副图区的上边界可调高度，双击回到默认。</div>
+      <!-- ===== 指标分组（2026-11-27 重排，G162）=====
+           五组各占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
+             · 折叠箭头（MACD / EMA 均线 / ZigZag 结构 三组有，另两组无可折的参数）：
+               「默认全部收起」，点开才露参数。收起态只留一行组头 ——
+               打开面板先看到五条指标，而不是二十多行控件。
+             · 组头开关（五组各一颗）：控制本组指标在图表上显示与否。
+               「收起」是收纳、「开关」是门帘，两者互不影响：收着也能拨。
+               EMA 那组的开关是「全部均线」的总闸，各条自己的勾选状态照样记着。
+           原「显示 MACD 副图」独占一行的复选框并进组头开关，省掉一整行。
+           颜色一律 22px 方形色块（原来铺满整列的长条太占地方），两列并排。
+           原有的 id 与存档键都没动 —— 这里只换皮，指标算法 / 落盘 / 快捷键一概不碰。 -->
+      <div class="ind-sec" id="indSecMacd" data-page-node-id="indSecMacd00001">
+        <div class="ind-sec-h" data-page-node-id="indSecMacdH0001">
+          <button class="ind-fold" id="btnFoldMacd" type="button" aria-expanded="false" title="展开 / 收起 MACD 参数" data-page-node-id="indFoldMacd0001"></button>
+          <span class="ind-sec-t" data-page-node-id="indSecMacdTit01">MACD</span>
+          <label class="sw" title="显示 / 隐藏 MACD 副图" data-page-node-id="indMacdSw00001"><input type="checkbox" id="chkMacdOn" data-page-node-id="indMacdOnChk001"><span class="sw-tr" data-page-node-id="indMacdSwTr001"></span></label>
+        </div>
+        <div class="ind-sec-b" id="bodyMacd" hidden data-page-node-id="indSecMacdB0001">
+          <!-- 2026-11-29（G172）：用户「只保留快线和零轴，删掉其他内容」⇒
+               「信号」周期与「信号 MA」两个控件随信号线一起删掉，这一行只剩快线 / 慢线。 -->
+          <div class="ind-grid ind-r2" data-page-node-id="indMacdGrid0001">
+            <label for="inpMacdFast" data-page-node-id="indMacdLbF00001">快线</label>
+            <input type="number" id="inpMacdFast" class="ind-num" min="1" max="400" step="1" data-page-node-id="indMacdInFast01">
+            <label for="inpMacdSlow" data-page-node-id="indMacdLbS00001">慢线</label>
+            <input type="number" id="inpMacdSlow" class="ind-num" min="1" max="400" step="1" data-page-node-id="indMacdInSlow01">
+          </div>
+          <div class="ind-grid ind-r2" data-page-node-id="indMacdGridMA01">
+            <label for="selMacdOsc" data-page-node-id="indMacdLbO00001">振荡 MA</label>
+            <select id="selMacdOsc" class="ind-num" data-page-node-id="indMacdSelOsc01">
+              <option value="ema">EMA</option>
+              <option value="sma">SMA</option>
+            </select>
+            <span class="ind-gap" data-page-node-id="indMacdMaGap001"></span>
+          </div>
+          <!-- 两色（G172 从七色收窄）：副图只剩「零轴 + MACD 线」两样东西，
+               所以只留这两个色槽。都留空串＝「自动」（线随底色、零轴随轴线走），
+               一个都不改时副图与加颜色功能之前逐像素一致。 -->
+          <div class="ind-grid ind-colors" data-page-node-id="indMacdGridCol1">
+            <label for="colMacdLine" data-page-node-id="indMacdColL0001Lb">MACD 线</label>
+            <input type="color" id="colMacdLine" class="ind-col" data-page-node-id="indMacdColL0001">
+            <label for="colMacdZero" data-page-node-id="indMacdColZ0001Lb">零轴</label>
+            <input type="color" id="colMacdZero" class="ind-col" data-page-node-id="indMacdColZ0001">
+          </div>
+        </div>
+      </div>
 
+      <!-- EMA 均线（2026-11-13 升级为多条）：每行一条，可独立设「周期」和「级别」。
+           第 1 行是固定控件（#chkEmaOn / #inpEmaLen / #selEmaMul / #colEma，恒存在、不可删），
+           第 2 条起由 js/app.js 的 buildEmaRow() 动态插入 #emaList。
+           组头那颗 #chkEmaAll 是「全部均线」总开关（2026-11-27 新增）：拨掉 = 各条一起藏起来，
+           但「各自原来的勾选状态会被记住」，拨回来只恢复当时开着的那几条 —— 不是「全开」。
+           「颜色」走原生取色控件（点开是方格调色板），值只有一个出处 it.color。 -->
       <div class="ind-sec" data-page-node-id="indSecEma00001">
-        <div class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</div>
-        <label class="chk rsi-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"> 在主图显示 EMA</label>
-        <div class="rsi-grid" data-page-node-id="indEmaGrid0001">
-          <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
-          <input type="number" id="inpEmaLen" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
-          <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
-          <input type="color" id="colEma" class="rsi-col" data-page-node-id="indEmaCol00001">
+        <div class="ind-sec-h" data-page-node-id="indSecEmaH0001">
+          <button class="ind-fold" id="btnFoldEma" type="button" aria-expanded="false" title="展开 / 收起均线参数" data-page-node-id="indFoldEma00001"></button>
+          <span class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</span>
+          <label class="sw" title="全部均线：显示 / 隐藏（各条原来的勾选状态会记住）" data-page-node-id="indEmaSw0000001"><input type="checkbox" id="chkEmaAll" data-page-node-id="indEmaAllChk001"><span class="sw-tr" data-page-node-id="indEmaSwTr00001"></span></label>
+        </div>
+        <div class="ind-sec-b" id="bodyEma" hidden data-page-node-id="indSecEmaB0001">
+          <div class="ema-row" id="emaRowFirst" data-page-node-id="emaRowFirst001">
+            <label class="chk ind-on ema-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"><span class="ema-on-txt" data-page-node-id="emaOnTxt00001">EMA 1</span></label>
+            <div class="ind-grid ind-ema" data-page-node-id="indEmaGrid0001">
+              <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
+              <input type="number" id="inpEmaLen" class="ind-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
+              <label for="selEmaMul" data-page-node-id="indEmaLbMul001">级别</label>
+              <select id="selEmaMul" class="ind-num ema-lv" data-page-node-id="indEmaSelMul01"></select>
+              <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
+              <input type="color" id="colEma" class="ind-col" data-page-node-id="indEmaCol00001">
+            </div>
+          </div>
+          <div class="ema-list" id="emaList" data-page-node-id="indEmaList00001"></div>
+          <button class="btn ema-add" id="btnEmaAdd" type="button" title="再加一条均线（最多 8 条）" data-page-node-id="indEmaAdd0001">+ 添加均线</button>
         </div>
       </div>
 
-      <div class="ind-sec" data-page-node-id="indSecRsi00001">
-        <div class="ind-sec-t" data-page-node-id="indSecRsiTit01">RSI 副图</div>
-        <label class="chk rsi-on" data-page-node-id="indRsiOn000001"><input type="checkbox" id="chkRsiOn" data-page-node-id="indRsiOnChk001"> 在副图显示 RSI</label>
-        <label class="chk rsi-on" data-page-node-id="indRsiSig00001"><input type="checkbox" id="chkRsiSig" data-page-node-id="indRsiSigChk01"> 显示信号线（RSI 的移动平均）</label>
-        <div class="rsi-grid" data-page-node-id="indRsiGrid00001">
-          <label for="inpRsiLen" data-page-node-id="indRsiLbLen001">周期</label>
-          <input type="number" id="inpRsiLen" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indRsiInLen001">
-          <label for="inpRsiUp" data-page-node-id="indRsiLbUp0001">上轨</label>
-          <input type="number" id="inpRsiUp" class="rsi-num" min="1" max="99" step="1" data-page-node-id="indRsiInUp0001">
-          <label for="inpRsiDn" data-page-node-id="indRsiLbDn0001">下轨</label>
-          <input type="number" id="inpRsiDn" class="rsi-num" min="1" max="99" step="1" data-page-node-id="indRsiInDn0001">
-          <label for="colRsiLine" data-page-node-id="indRsiLbC10001">RSI 线</label>
-          <input type="color" id="colRsiLine" class="rsi-col" data-page-node-id="indRsiColL0001">
-          <label for="colRsiUp" data-page-node-id="indRsiLbC20001">上轨</label>
-          <input type="color" id="colRsiUp" class="rsi-col" data-page-node-id="indRsiColU0001">
-          <label for="colRsiDn" data-page-node-id="indRsiLbC30001">下轨</label>
-          <input type="color" id="colRsiDn" class="rsi-col" data-page-node-id="indRsiColD0001">
-          <label for="inpRsiSigLen" data-page-node-id="indRsiLbSg0001">信号周期</label>
-          <input type="number" id="inpRsiSigLen" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indRsiInSg0001">
-          <label for="colRsiSig" data-page-node-id="indRsiLbC40001">信号线</label>
-          <input type="color" id="colRsiSig" class="rsi-col" data-page-node-id="indRsiColS0001">
+      <!-- ZigZag 结构（2026-12-01 G183；同日 G186 换成官方库逻辑）：
+           算法改自 TradingView 官方库（TradingView/ZigZag/9），三个输入与官方一一对应：
+             · Pivot legs（depth，默认 10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根
+             · Price deviation for reversals %（dev，默认 5）—— 反向走出这么多百分比才算反转
+             · Calculate projected pivots（project）—— 未确认的候选点用虚线投影过去
+           再加一颗「显示折线」。存档键 kline_zigzag_v1，默认关着。
+           ★ 2026-12-01（G186）：「不再设置突破结构」⇒ MSB 那套（破坏横线、「显示结构线」开关、
+             向上/向下两个色槽、Fib 复核）全部撤掉，面板只剩一个折线色槽。
+           ★ 2026-12-01（G184）：图上不写任何文字 —— 官方那套价格 / 成交量 / 涨跌幅标签一律不做。 -->
+      <div class="ind-sec" id="indSecZig" data-page-node-id="indSecZig00001">
+        <div class="ind-sec-h" data-page-node-id="indSecZigH00001">
+          <button class="ind-fold" id="btnFoldZig" type="button" aria-expanded="false" title="展开 / 收起 ZigZag 参数" data-page-node-id="indFoldZig00001"></button>
+          <span class="ind-sec-t" data-page-node-id="indSecZigTit01">ZigZag 结构</span>
+          <label class="sw" title="显示 / 隐藏整组 ZigZag" data-page-node-id="indZigSw0000001"><input type="checkbox" id="chkZigOn" data-page-node-id="indZigOnChk0001"><span class="sw-tr" data-page-node-id="indZigSwTr00001"></span></label>
+        </div>
+        <div class="ind-sec-b" id="bodyZig" hidden data-page-node-id="indSecZigB0001">
+          <div class="ind-grid ind-r2" data-page-node-id="indZigGrid0001">
+            <label for="inpZigDepth" title="Pivot legs：确认一个枢轴需要左右各多少根 K 线不越过它（填 10 = 左右各 5 根）" data-page-node-id="indZigLbDep001">摆动根数</label>
+            <input type="number" id="inpZigDepth" class="ind-num" min="2" max="200" step="2" data-page-node-id="indZigInDep001">
+            <label for="inpZigDev" title="Price deviation for reversals (%)：从上一个枢轴反向走出这么多百分比，反转才算成立" data-page-node-id="indZigLbDev001">反转幅度 %</label>
+            <input type="number" id="inpZigDev" class="ind-num" min="0.00001" max="100" step="0.5" data-page-node-id="indZigInDev001">
+          </div>
+          <div class="ind-grid ind-r2" data-page-node-id="indZigGridShw01">
+            <label class="chk ind-on" for="chkZigShow" title="画不画那条 ZigZag 折线（关掉后只剩投影虚线）" data-page-node-id="indZigLbShow001"><input type="checkbox" id="chkZigShow" data-page-node-id="indZigShowChk01"><span data-page-node-id="indZigShowTx001">显示折线</span></label>
+            <label class="chk ind-on" for="chkZigProj" title="Calculate projected pivots：最后一个枢轴之后尚未确认的候选点，用虚线临时投影过去" data-page-node-id="indZigLbProj001"><input type="checkbox" id="chkZigProj" data-page-node-id="indZigProjChk01"><span data-page-node-id="indZigProjTx001">投影枢轴</span></label>
+          </div>
+          <div class="ind-grid ind-colors" data-page-node-id="indZigGridCol1">
+            <label for="colZigLine" data-page-node-id="indZigColL0001Lb">折线</label>
+            <input type="color" id="colZigLine" class="ind-col" data-page-node-id="indZigColL0001">
+          </div>
         </div>
       </div>
 
-      <div class="ind-sec" data-page-node-id="indSecMacd00001">
-        <div class="ind-sec-t" data-page-node-id="indSecMacdTit01">MACD 副图</div>
-        <label class="chk rsi-on" data-page-node-id="indMacdOn000001"><input type="checkbox" id="chkMacdOn" data-page-node-id="indMacdOnChk001"> 在副图显示 MACD</label>
-        <div class="rsi-grid" data-page-node-id="indMacdGrid0001">
-          <label for="inpMacdFast" data-page-node-id="indMacdLbFa0001">快线</label>
-          <input type="number" id="inpMacdFast" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indMacdInFa0001">
-          <label for="inpMacdSlow" data-page-node-id="indMacdLbSl0001">慢线</label>
-          <input type="number" id="inpMacdSlow" class="rsi-num" min="3" max="400" step="1" data-page-node-id="indMacdInSl0001">
-          <label for="inpMacdSig" data-page-node-id="indMacdLbSg0001">信号</label>
-          <input type="number" id="inpMacdSig" class="rsi-num" min="2" max="200" step="1" data-page-node-id="indMacdInSg0001">
-          <label for="colMacdDif" data-page-node-id="indMacdLbC10001">DIF</label>
-          <input type="color" id="colMacdDif" class="rsi-col" data-page-node-id="indMacdColD0001">
-          <label for="colMacdDea" data-page-node-id="indMacdLbC20001">DEA</label>
-          <input type="color" id="colMacdDea" class="rsi-col" data-page-node-id="indMacdColE0001">
-          <label for="colMacdUp" data-page-node-id="indMacdLbC30001">柱（正）</label>
-          <input type="color" id="colMacdUp" class="rsi-col" data-page-node-id="indMacdColU0001">
-          <label for="colMacdDn" data-page-node-id="indMacdLbC40001">柱（负）</label>
-          <input type="color" id="colMacdDn" class="rsi-col" data-page-node-id="indMacdColN0001">
+      <!-- 下面两组各自只有一层开关、没有可展开的参数 —— 就一行「标题 + 开关」，
+           不配折叠箭头（配了也无事可折）。原复选框的说明文字挪进开关的悬停提示。 -->
+      <div class="ind-sec" data-page-node-id="indSecCross001">
+        <div class="ind-sec-h plain" data-page-node-id="indSecCrossH001">
+          <span class="ind-sec-t" data-page-node-id="indSecCrossT01">均线交叉</span>
+          <label class="sw" title="标记交叉点" data-page-node-id="indCrossSw00001"><input type="checkbox" id="chkEmaCross" data-page-node-id="indCrossChk0001"><span class="sw-tr" data-page-node-id="indCrossSwTr001"></span></label>
+        </div>
+      </div>
+
+      <!-- 十字光标（2026-11-19）：图表左上角那行标签，时间后面原本挂根数「(#286116)」，
+           现在换成这根 K 线的最高 / 最低价。这里的开关是它的一键开关：关掉后标签只剩时间
+           （+「当前」标记），其余一点不变。存档键 kline_cursor_hl_v1。 -->
+      <div class="ind-sec" data-page-node-id="indSecCur00001">
+        <div class="ind-sec-h plain" data-page-node-id="indSecCurH0001">
+          <span class="ind-sec-t" data-page-node-id="indSecCurTit01">十字光标</span>
+          <label class="sw" title="显示最高 / 最低价" data-page-node-id="indCurSw0000001"><input type="checkbox" id="chkCursorHL" data-page-node-id="indCurHLChk001"><span class="sw-tr" data-page-node-id="indCurSwTr0001"></span></label>
         </div>
       </div>
     </div>
+
     <div class="modal-foot" data-page-node-id="indModalFoot0001">
       <button class="btn" id="btnIndReset" data-page-node-id="indModalReset01">恢复默认</button>
       <span class="spacer" data-page-node-id="indModalSpacer01"></span>
@@ -394,78 +516,41 @@
       <button class="modal-x" id="btnThemeClose" title="关闭" data-page-node-id="themeModalClose1">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="themeModalMain01">
-      <div class="hint" style="margin:0 0 10px" data-page-node-id="themeModalHint01">改完立即生效并自动记住。背景偏亮时，网格线与坐标刻度会自动换成深色，保证刻度看得清。</div>
-
       <div class="ind-sec" data-page-node-id="themeSecBg00001">
         <div class="ind-sec-t" data-page-node-id="themeSecBgTit01">图表背景</div>
-        <div class="rsi-grid" data-page-node-id="themeGridBg0001">
+        <div class="ind-grid" data-page-node-id="themeGridBg0001">
           <label for="colBg" data-page-node-id="themeLbBg000001">背景</label>
-          <input type="color" id="colBg" class="rsi-col" data-page-node-id="themeColBg00001">
+          <input type="color" id="colBg" class="ind-col" data-page-node-id="themeColBg00001">
         </div>
       </div>
 
       <div class="ind-sec" data-page-node-id="themeSecCdl0001">
         <div class="ind-sec-t" data-page-node-id="themeSecCdlTit1">K 线</div>
-        <div class="rsi-grid" data-page-node-id="themeGridCdl001">
+        <div class="ind-grid" data-page-node-id="themeGridCdl001">
           <label for="colCandleUp" data-page-node-id="themeLbCu000001">涨 · 实体</label>
-          <input type="color" id="colCandleUp" class="rsi-col" data-page-node-id="themeColCu00001">
+          <input type="color" id="colCandleUp" class="ind-col" data-page-node-id="themeColCu00001">
           <label for="colCandleDn" data-page-node-id="themeLbCd000001">跌 · 实体</label>
-          <input type="color" id="colCandleDn" class="rsi-col" data-page-node-id="themeColCd00001">
+          <input type="color" id="colCandleDn" class="ind-col" data-page-node-id="themeColCd00001">
           <label for="colBorderUp" data-page-node-id="themeLbBu000001">涨 · 边框</label>
-          <input type="color" id="colBorderUp" class="rsi-col" data-page-node-id="themeColBu00001">
+          <input type="color" id="colBorderUp" class="ind-col" data-page-node-id="themeColBu00001">
           <label for="colBorderDn" data-page-node-id="themeLbBd000001">跌 · 边框</label>
-          <input type="color" id="colBorderDn" class="rsi-col" data-page-node-id="themeColBd00001">
+          <input type="color" id="colBorderDn" class="ind-col" data-page-node-id="themeColBd00001">
           <label for="colWickUp" data-page-node-id="themeLbWu000001">涨 · 影线</label>
-          <input type="color" id="colWickUp" class="rsi-col" data-page-node-id="themeColWu00001">
+          <input type="color" id="colWickUp" class="ind-col" data-page-node-id="themeColWu00001">
           <label for="colWickDn" data-page-node-id="themeLbWd000001">跌 · 影线</label>
-          <input type="color" id="colWickDn" class="rsi-col" data-page-node-id="themeColWd00001">
+          <input type="color" id="colWickDn" class="ind-col" data-page-node-id="themeColWd00001">
         </div>
       </div>
 
       <div class="ind-sec" data-page-node-id="themeSecMotto1">
         <div class="ind-sec-t" data-page-node-id="themeSecMottoT1">座右铭</div>
         <input type="text" id="inpMotto" class="motto-inp" maxlength="24" placeholder="尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞" data-page-node-id="themeInpMotto01">
-        <div class="hint" style="margin:6px 0 0" data-page-node-id="themeMottoHint1">显示在回放条最左端。留空即恢复默认那句，最多 24 个字。</div>
       </div>
     </div>
     <div class="modal-foot" data-page-node-id="themeModalFoot001">
       <button class="btn" id="btnThemeReset" data-page-node-id="themeModalReset1">恢复默认</button>
       <span class="spacer" data-page-node-id="themeModalSpacer1"></span>
       <button class="btn primary" id="btnThemeOk" data-page-node-id="themeModalOk0001">关闭</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== 随机起点设置（2026-10-20）=====
-     入口 = 回放条上「🎲 随机起点」的右键（左键仍然是直接执行一次随机）。
-     面板给出四个内置标的的勾选项（可同时多选）：点一次随机起点时，先在勾选的标的里
-     随机挑一个（不是当前那个就直接切过去），再在该标的里随机挑一个交易日落到开盘那根上。
-     勾选结果立刻写进 localStorage（键 kline_random_pick_v1），下次打开自动恢复；
-     至少要留一个标的（取消最后一项会被拒绝）。当前数据若是导入的 CSV / 示例数据，
-     随机起点只在本数据内跳，不会把刚导入的数据顶掉。 -->
-<div class="modal-overlay" id="randModal" hidden data-page-node-id="randModal00000001">
-  <div class="modal modal-sm" data-page-node-id="randModalBody0001">
-    <div class="modal-head" data-page-node-id="randModalHead0001">
-      <b data-page-node-id="randModalTitle001">随机起点</b>
-      <button class="modal-x" id="btnRandClose" title="关闭" data-page-node-id="randModalClose001">&#10005;</button>
-    </div>
-    <div class="modal-body" data-page-node-id="randModalMain0001">
-      <div class="hint" style="margin:0 0 10px" data-page-node-id="randModalHint001">勾选参与随机的标的（可多选）。点一次「🎲 随机起点」时，先从勾选的标的里随机挑一个，再在该标的里随机挑一个交易日作为起点。勾选立即生效并自动记住。</div>
-
-      <div class="ind-sec" data-page-node-id="randSecSym000001">
-        <div class="ind-sec-t" data-page-node-id="randSecSymTit01">参与随机的标的</div>
-        <div class="rand-list" data-page-node-id="randSymList00001">
-          <label class="chk rand-row" data-page-node-id="randRowBtc000001"><input type="checkbox" id="randSymBTCUSDT" data-page-node-id="randSymBtc00001"><span class="rand-name">BTC</span><span class="rand-desc">比特币 · 7×24 连续交易，无日界跳空</span></label>
-          <label class="chk rand-row" data-page-node-id="randRowXau000001"><input type="checkbox" id="randSymXAU" data-page-node-id="randSymXau00001"><span class="rand-name">XAU</span><span class="rand-desc">黄金 · 每日跳空收在北京时间 06:00 / 06:05</span></label>
-          <label class="chk rand-row" data-page-node-id="randRowNq0000001"><input type="checkbox" id="randSymNQ100" data-page-node-id="randSymNq000001"><span class="rand-name">NQ100</span><span class="rand-desc">纳指100 · 每日跳空收在北京时间 06:00 / 06:05</span></label>
-        </div>
-        <div class="rand-pick-count" id="randPickCount" data-page-node-id="randPickCount0001"></div>
-      </div>
-    </div>
-    <div class="modal-foot" data-page-node-id="randModalFoot0001">
-      <button class="btn" id="btnRandReset" data-page-node-id="randModalReset01">恢复默认</button>
-      <span class="spacer" data-page-node-id="randModalSpacer01"></span>
-      <button class="btn primary" id="btnRandOk" data-page-node-id="randModalOk00001">关闭</button>
     </div>
   </div>
 </div>
@@ -504,13 +589,18 @@
      启动时不再弹窗询问，直接载入已指定的默认数据。 -->
 <div id="toast" class="toast" data-page-node-id="s078AlMvTvEbjtkZucNOW3"></div>
 
+<!-- 数据脚本按需加载（2026-11-15）：1 分数据单份约 47~54MB（100 万根上下）。
+     两份同时预载要多占几百 MB（实测 302 万根对象字面量 = 1076MB 堆 / 15.7 秒），
+     所以这里只预载默认标的 XAU，NQ 在「标的」下拉切过去时由 app.js 注入。
+     这个开关一经打开，dropdown 里没注入过的标的也能先显示（标签见 DS_LABELS）。
+     2026-11-21（G133）：品种改为 XAU + NQ，预载脚本仍是 xau.js；旧的 xau5m.js 已删除。
+     2026-11-29：ES / XAG 与 SMT 分屏一并下线，内置标的回到 XAU + NQ 两份。 -->
+<script>window.__KLINE_LAZY_DATA__ = true;</script>
 <script src="js/data.js"></script>
 <script src="js/chart.js"></script>
 <script src="js/drawings.js"></script>
 <script src="js/trading.js"></script>
-<script src="data/btcusdt.js"></script>
 <script src="data/xau.js"></script>
-<script src="data/nq100.js"></script>
 <script src="js/palette.js"></script>
 <script src="js/app.js"></script>
 </body>

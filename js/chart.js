@@ -19,7 +19,6 @@
       grid: '#1e222d',
       gridStrong: '#2a2e39',
       axis: '#2a2e39',
-      paneDivider: '#4a5163',   // 主图 / 副图分隔线：比网格线重，看得清又不抢戏
       axisText: '#787b86',
       text: '#d1d4dc',
       up: '#e34d59',      // 涨 红
@@ -36,18 +35,24 @@
   };
   var C = PALETTES.dark;
 
+  /* 回退竖线（G161）的固定色：不跟底色、不跟用户配色走 —— 它是「临时操作态」的标记。
+   * ★ 2026-11-26 凭用户要求由琥珀 #ffb43c 改为**纯白**：回退态一律不带颜色倾向，
+   *   白线是"中性标尺"，不会被误读成某种信号（琥珀在盘面上更像提示/警告色）。
+   *   ★ 与后面的「回退态不出任何文字」是同一条口径：状态由线条本身表达，不再靠配色/文案提示。 */
+  var REWIND_COLOR = '#ffffff';
+
   /* 中性色两套：底色深 → 亮色网格；底色浅 → 深色网格（保证任何底色下刻度都读得出来） */
   var NEUTRAL_DARK = {
-    grid: '#1e222d', gridStrong: '#2a2e39', axis: '#2a2e39', paneDivider: '#4a5163',
+    grid: '#1e222d', gridStrong: '#2a2e39', axis: '#2a2e39',
     axisText: '#787b86', text: '#d1d4dc', cross: '#758696', nowLine: '#4a4f5c',
     labelBg: '#363a45', labelText: '#d1d4dc'
   };
   var NEUTRAL_LIGHT = {
-    grid: '#e4e8ef', gridStrong: '#d2d8e2', axis: '#d2d8e2', paneDivider: '#b3bbc9',
+    grid: '#e4e8ef', gridStrong: '#d2d8e2', axis: '#d2d8e2',
     axisText: '#5f6672', text: '#1f2430', cross: '#8a93a5', nowLine: '#b8bfcc',
     labelBg: '#e4e8ef', labelText: '#1f2430'
   };
-  var NEUTRAL_KEYS = ['grid', 'gridStrong', 'axis', 'paneDivider', 'axisText', 'text',
+  var NEUTRAL_KEYS = ['grid', 'gridStrong', 'axis', 'axisText', 'text',
     'cross', 'nowLine', 'labelBg', 'labelText'];
   /* 默认配色快照（PALETTES.dark 会被改写成用户色，所以先留一份原件给「恢复默认」） */
   var COLOR_DEFAULTS = {
@@ -74,6 +79,11 @@
 
   var FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif';
 
+  /* ZigZag 单次回看的硬上限（G183）：Pine 脚本自己就声明了 max_bars_back=4900 ——
+   * 走势一路单边、to_up 长时间不触发时，「上一次 to_up 以来」可能横跨十几万根，
+   * 不设上限的话百万级 1 分钟数据上每翻一次都要倒扫十几万根。锚在 4900 与 Pine 同口径。 */
+  var ZZ_BARS_BACK = 4900;
+
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 
   /* ---- 设备像素对齐（2026-10-19）----------------------------------------
@@ -84,13 +94,6 @@
   function devEdge(v, d) { return Math.round(v * d) / d; }                 // 边界：吸附到整格
   function devCount(v, d) { return Math.max(1, Math.round(v * d)); }       // 长度：整格数（设备像素）
   function devLineAt(v, d) { return (Math.round(v * d - 0.5) + 0.5) / d; } // 1 设备像素线居中
-
-  /* RSI 极值口径（Wilder）：平均跌幅为 0 ⇒ 100（全是涨）；
-     两边都为 0（价格整段不动、RS 无定义）⇒ 50（中性），而不是抛 NaN 污染整条曲线。 */
-  function rsiOf(avgG, avgL) {
-    if (!(avgL > 0)) return avgG > 0 ? 100 : 50;
-    return 100 - 100 / (1 + avgG / avgL);
-  }
 
   function niceStep(range, target) {
     if (!(range > 0)) return 1;
@@ -118,70 +121,109 @@
     var d = new Date(t);
     return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
+  /* 星期（2026-12-02 用户要求：底部时间标签最前方带上周几）。
+   * 口径与项目其它时间显示一致 —— 走 Date 的**本地**时间，不另做时区换算。 */
+  var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  function fmtWeek(t) { return WEEK[new Date(t).getDay()]; }
 
   function KLineChart(canvas) {
     this.c = canvas;
     this.ctx = canvas.getContext('2d');
     this.data = [];
     this.maxIndex = -1;          // 可见的最后一根K线索引
+    /* 回退模式（G161，2026-11-26）：非 null 时在那一根 K 线中央画一条贯穿全高的竖线。
+     * 由 app 写入（指针位置 → 显示索引）、离开回退模式时置回 null；
+     * 图表这边只负责"把这一根指出来"，不参与任何回放定位。 */
+    this.rewindIdx = null;
     this.offset = 0;             // 左边缘对应的K线索引（浮点）
     this.cw = 9;                 // 单根K线宽（px）
     this.pad = { l: 8, r: 74, t: 12, b: 24 };
-    this.showEMA = true;           // EMA 均线默认开启
-    this.emaLen = 20;              // EMA 周期（2026-10-10 起可在顶栏「指标」面板里调，2~200）
-    this.emaColor = '#ffd700';        // EMA 颜色（可自定义，默认金）
-    this.ema = [];
-    /* ---- RSI 指标（2026-10-10 需求）-----------------------------------------
-     * TradingView 同款：**独立副图**（0~100 与价格量纲不同，不能叠加在主图上），
-     * 默认开启；周期 / 上轨 / 下轨 / 三个色槽都可在面板里调（见 index.html 的 #rsiModal）。
-     * 副图高度固定占绘图区 25%（下限 90px），主图拿走剩余高度 ——
-     * 只有 showRSI 为真时才让高，关掉即与「从来没有过副图」逐像素一致。 */
-    this.showRSI = true;
-    this.rsiLen = 14;               // 周期（TradingView 默认 14）
-    this.rsiUpper = 70;             // 上轨（超买）
-    this.rsiLower = 30;             // 下轨（超卖）
-    this.rsiColor = '#7e57c2';      // RSI 线（TradingView 默认紫）
-    this.rsiUpColor = '#787b86';    // 上轨
-    this.rsiDownColor = '#787b86';  // 下轨（中轨 50 跟随此色、更淡）
-    this.showRSISig = true;         // 信号线（RSI 的移动平均）——与主线组成「两根线」
-    this.rsiSigLen = 14;            // 信号线周期（默认与 RSI 同期）
-    this.rsiSigColor = '#ff9800';   // 信号线颜色（与紫线拉开对比）
-    /* 超买 / 超卖区着色：曲线**穿出轨道**的那一段与轨道围成的区域上色
-     * （不是整条横带）—— 超买红、超卖绿，沿用涨红跌绿的口径。
-     * 浓度 0.55：2026-10-10 由 0.28 加重（用户反馈在深色副图上几乎看不出来）。 */
-    this.showRSIZone = true;
-    this.rsiZoneUpColor = 'rgba(227,77,89,0.55)';    // 超买（上轨之上）红
-    this.rsiZoneDnColor = 'rgba(46,189,133,0.55)';   // 超卖（下轨之下）绿
-    this.rsi = [];
-    this.rsiSig = [];
-    /* 副图高度：`RSI_PANE_RATIO` 是**默认**比例（0.25，TradingView 观感），
-     * `rsiPaneRatio` 是**当前生效**比例 —— 2026-10-10 起可在副图上边界上下拖动，
-     * 拖完写进 localStorage（'kline_rsi_v1'.paneRatio），下次打开自动恢复。 */
-    this.RSI_PANE_RATIO = 0.25;      // 副图占绘图区高度的默认比例
-    this.rsiPaneRatio = 0.25;        // 当前比例（可拖拽，持久化）
-    this.RSI_PANE_RATIO_MIN = 0.10;  // 拖拽下限（再小就不成图了）
-    this.RSI_PANE_RATIO_MAX = 0.70;  // 拖拽上限（主图必须还剩得下行情）
-    this.RSI_PANE_GAP = 10;          // 主图与副图之间的留缝（px）
-    this.RSI_PANE_MIN = 90;          // 副图高度下限（px）
-    this.RSI_PANE_MAIN_MIN = 80;     // 主图至少要留的高度（px），否则不画副图
-
-    /* ---- MACD 副图（2026-10-11 需求）----
-     * 与 RSI **共用同一块「副图区」**：两个都开时 RSI 在上、MACD 在下各占一半，
-     * 只开一个时独占整块（所以 rsiPaneRatio 管的是副图区总高，拖动条也还是那一条）。
-     * 口径对齐 Pine 的 ta.macd(close, fast, slow, signal)：
-     *   DIF = EMA(fast) − EMA(slow) ｜ DEA = EMA(DIF, signal) ｜ 柱 = DIF − DEA（**不乘 2**）。 */
-    this.showMACD = false;           // 默认关闭：副图区默认只放 RSI，别一上来就把主图压扁
-    this.macdFast = 12;
-    this.macdSlow = 26;
-    this.macdSig = 9;
-    this.macdDifColor = '#42a5f5';   // DIF 线（蓝）
-    this.macdDeaColor = '#ffa726';   // DEA 线（橙）
-    this.macdUpColor = '#e34d59';    // 柱 > 0（沿用涨红跌绿）
-    this.macdDnColor = '#2ebd85';    // 柱 < 0
-    this.macdDif = [];
-    this.macdDea = [];
-    this.macdHist = [];
-    this.MACD_PANE_GAP = 6;          // 副图区内部两块之间的留缝（px）
+    /* ---- EMA 均线（2026-11-13：支持多条 + 每条独立设置周期与级别）----
+     * 每条 = { on, len, mul, color, vals, starts, ends }：
+     *   on / len / color 与旧版单条时的三件套一致（开关 / 周期 2~200 / 颜色）；
+     *   mul = 这条均线的**级别**（基础K线倍数，0 = 跟随图表当前周期）；
+     *   vals + starts = 由 app 预先算好的「目标级别 EMA 序列」：starts[k] 是第 k 根目标级别
+     *     K 线覆盖的第一根基K索引，vals[k] 是那根上的 EMA 值。渲染时按「本根显示K线的
+     *     最后一根基K落在哪个目标桶」二分查表 —— 于是 1 分钟图上也能画出 5 分钟级别的
+     *     EMA，值来自目标级别自己的收盘价序列，与图表周期互不干扰。
+     * 第一条恒存在；旧字段 showEMA / emaLen / emaColor 在 prototype 上映射到它，
+     * 老调用（setEMA / 面板三件套 / 自动化）照旧只作用于第一条。 */
+    /* ★ 2026-11-30（G178）：构造默认也改成 on:false —— 与 app 的 EMA_DEFAULTS.show 同口径。
+     *   页面侧本来就会用 setEMAs 覆盖，这条只是让「没有 app 喂配置」的场合（新建 chart、
+     *   初始化窗口期）同样不画均线；要显示由调用方显式给 on:true。 */
+    this.emas = [{ on: false, len: 20, mul: 0, color: '#ffd700', vals: null, starts: null }];
+    /* 临时隐藏全部指标（2026-11-19，面板顶部「隐藏指标」按钮）。
+     * 它是**渲染层**的一道门，不是配置：各条均线的 on / len / color 一律不动，
+     * 所以「隐藏 → 再点一下」能原样回来，用户不必重新勾一遍。
+     * 状态只活在内存里（app 侧 indHidden），刷新页面即恢复显示。 */
+    this.hideIndicators = false;
+    /* 均线交叉点亮点（2026-11-21 需求）：两条不同均线相交的位置画一个小亮点。
+     * 纯装饰层 —— 均线怎么算、K 线怎么画一概不动，只是「多描几笔」。
+     * 与 hideIndicators 是 AND 关系：门帘一拉，亮点跟着均线一起消失（它属于指标）。 */
+    this.showEmaCross = true;
+    /* ---- MACD 副图（2026-11-25 G155 加入；2026-11-29 G172 精简）----
+     * 参数口径照搬 TradingView 官方的 Pine v6 脚本（"Moving average convergence divergence"）：
+     *   maFast = MA(close, fast)     maSlow = MA(close, slow)      MA 类型 osc = 'ema' | 'sma'
+     *   macd   = maFast − maSlow     ← 这就是副图上唯一那条线（快线 / DIF）
+     *
+     * ★★ 2026-11-29 用户口径：「只保留快线和零轴，删掉其他内容」⇒ 删掉：
+     *   ① 信号线  signal = MA(macd, sig)（连同参数 sig / sigType 与色槽 sig）
+     *   ② 柱状图  hist = macd − signal（连同四档柱色 up / upW / dn / dnW）
+     *   副图现在只有「零轴 + MACD 线」两样东西，色槽只剩 line / zero。
+     *   老存档 kline_macd_v1 里那些字段读进来会被白名单直接丢掉，不报错、不牵连其余设置。
+     *
+     * 序列全在**当前图表周期**上算，所以不需要均线那套跨级别查表（_emaValAt）：
+     * 它是因果的（第 i 个值只依赖 ≤ i 的收盘），全量算、只画到 maxIndex 以内 ——
+     * 回放时看不到未来，与 _emaArr 同一条红线。
+     * on 默认 false：功能加进来了但不自己占地，用户勾上才出现副图；
+     * 关着的时候 pricePane 与「从来没有过 MACD」的版本逐像素一致。
+     *
+     * ★ 两色可配（G157 / G162 沿用，G172 收窄到两个）：
+     *     line  主线（默认 ''＝自动：深底 #42a5f5 / 浅底 #2962ff，否则蓝线会糊进背景）
+     *     zero  零轴（默认 ''＝跟随轴线色 C.axis）
+     *   默认值即「不改就跟以前一样」，所以一个色都不改时与加颜色功能之前逐像素一致。 */
+    this.macd = {
+      on: false, fast: 12, slow: 26, osc: 'ema',
+      col: { line: '', zero: '' }
+    };
+    this._macdCache = null;        // { key, raw, n, macd }
+    this._macdLo = 0;              // 最近一次渲染的副图纵轴下限（十字光标反算用）
+    this._macdHi = 1;              // 同上，上限
+    /* ---- ZigZag 结构指标（2026-12-01 G183；同日 G186 按官方库逻辑重写）----
+     * ★★ 2026-12-01 用户贴出 TradingView 官方库脚本（TradingView/ZigZag/9）并给出新口径：
+     *   「修改为这个指标逻辑，不再设置突破结构」⇒ 算法整体换成**官方 Zig Zag**，
+     *   MSB / 结构突破相关的状态机、fib 复核、破坏横线、两色槽**全部撤掉**。
+     *
+     * 现在的两条规则（与官方输入一一对应）：
+     *   ① depth（Pivot legs）：确认一个枢轴需要**左右各 floor(depth/2) 根** K 线都不越过它
+     *      —— 官方 tooltip 原话「The required number of left and right bars is half this value,
+     *      rounded down as necessary」。
+     *   ② dev（Price deviation for reversals %）：从上一个枢轴反向走出这么多百分比，反转才算成立；
+     *      走不够就只当盘整，不切段（这是 Zig Zag 与「单纯连极值」最大的区别）。
+     *   ③ project（Calculate projected pivots）：最后一个已确认枢轴之后，若已走出 dev%、且出现
+     *      一个「左侧已是窗口极值、右侧尚未确认」的候选点，用**虚线**临时投影过去 ——
+     *      官方 v9 release notes 的原话就是「draws a temporary dashed line to show the projected point」。
+     *
+     * ★ 仍然不画任何文字：官方那套 pivot 标签（价格 / 累计成交量 / 涨跌幅）一律不要 ——
+     *   2026-12-01 G184 用户明确「移除该指标中的全部文字内容或文字标注」。
+     * ★ 因果性：确认枢轴全量算、按 maxIndex 截断渲染（与 EMA / MACD 同一条红线）；
+     *   投影点是「最后一根才有意义」的实时量，按 maxIndex 现算、不进缓存。
+     * ★ 默认关：加的是能力不是占地，关着时主图与从前逐像素一致。 */
+    this.zz = {
+      on: false,
+      depth: 10,            // Pivot legs：确认枢轴所需总根数（左右各一半，向下取整）
+      dev: 5,               // Price deviation for reversals (%)：反转要走出这么多百分比
+      project: true,        // 计算投影枢轴（未确认的候选点，虚线）
+      show: true,           // 显示折线本身（关掉就只剩投影虚线）
+      col: { zig: '' }      // 折线颜色，''＝自动（跟当前主题的文字色）
+    };
+    this._zzCache = null;          // { key, raw, n, pivots }
+    this.ema = [];                 // 第一条（当前级别）的序列，_computeEMA 维护（旧测试读它）
+    this._emaCache = {};           // 当前级别序列缓存：len → 数组
+    /* 已播放的基K根数（由 app 在每次前沿封顶时写入）：跨级别查表时用它把「本根显示K线的
+     * 采样位置」钳在过去 —— 否则未走完的那根会取到未来目标K线的 EMA，等于偷看行情。
+     * Infinity = 不钳制（图表独立使用 / 「全部」范围模式）。 */
+    this.baseLimit = Infinity;
     this.mouse = null;
     this.priceDigits = 2;
     /* 1 个「点」等于多少价格（2026-10-20）：默认 1 = 1 个价格单位；
@@ -280,12 +322,44 @@
       var mp = 0;
       for (var j = 0; j < this.data.length; j++) mp = Math.max(mp, this.data[j].h);
       this.priceDigits = mp >= 1000 ? 2 : mp >= 10 ? 2 : mp >= 1 ? 4 : 6;
+      /* ★ 2026-11-28：小额报价品种的位数补足。
+       * 报价只有几十块的品种（23.812 / 41.056 这种），最高价 41 → 按上面那行只给 2 位小数，
+       * 于是 23.812 与 23.819 在轴上都会印成 23.81 / 23.82，最小变动单位被抹平：
+       *   · 价格轴相邻两个刻度可能印出同一个数字（刻度「重影」）；
+       *   · 十字光标 / K 线标签的标价与 MT5 差一位，对账时对不上。
+       * 这里在**低价档**（< 1000，大盘期指不会进）再扫一遍真实数据，看最小价格增量
+       * 到底要几位小数，只在「数据更细」时往上加、**绝不往下减**：
+       *   · 增量 0.1 / 1 的品种 → 需要 0~1 位 < 2 ⇒ 结果仍是 2，行为不变；
+       *   · 增量 0.01 → 需要 2 位 ⇒ 不变；
+       *   · 增量 0.001 → 需要 3 位 ⇒ 由 2 提升到 3。
+       * 只扫前 400 根（百万级数据全扫得不偿失，报价粒度是全品种一致的）。
+       * 上限 4 位：更细的品种（5 位外汇）另有 mp>=1 ? 4 : 6 那条档位兜着。 */
+      if (mp < 1000 && this.data.length) {
+        var need = this.priceDigits;
+        var lim = Math.min(this.data.length, 400);
+        for (var q = 0; q < lim && need < 4; q++) {
+          var row = this.data[q];
+          var vals = [row.o, row.h, row.l, row.c];
+          for (var w = 0; w < 4; w++) {
+            var pv = vals[w];
+            if (!isFinite(pv)) continue;
+            for (var dg = 2; dg <= 4; dg++) {
+              var scaled = pv * Math.pow(10, dg);
+              if (Math.abs(scaled - Math.round(scaled)) < 1e-6) {
+                if (dg > need) need = dg;
+                break;
+              }
+            }
+          }
+        }
+        this.priceDigits = need;
+      }
       this.cw = 9;
       this.offset = 0;
       this.priceFrozen = null;   // 数据换了，旧的冻结区间作废（自由态下会按新数据重新冻一次）
+      this._emaCache = {};       // 换了数据，所有按周期缓存的均线序列全部作废
+      this._macdCache = null;    // MACD 的三条序列同理（它绑在当前这份数据上）
       this._computeEMA(this.emaLen);
-      this._computeRSI(this.rsiLen);
-      this._computeMACD();
       this.clampOffset();     // 新数据也可能是「只截取了一段」的来源，统一过一遍范围约束
     },
 
@@ -313,133 +387,38 @@
         h: Math.max(20, this.h - p.t - p.b)
       };
     },
+    /* 主图 / 副图的高度分配（2026-11-25，G155）。
+     * MACD 打开时：底部让出一块固定高度的副图（绘图区高度的 24%，夹在 52~132px），
+     *   中间留 6px 空当 —— 主图与副图之间只靠这点留白和一条 1px 分隔线分开，
+     *   不画外框（与主图「无边框、透气」的既有观感一致）。
+     * MACD 关着（或按下了「隐藏指标」门帘）时不返回副图，主图重新占满 ——
+     *   这正是「勾掉 MACD 后与从来没有过副图的版本逐像素一致」的落点。 */
+    get macdPane() {
+      if (!this.macdShown()) return null;
+      var pl = this.plot;
+      var h = clamp(Math.round(pl.h * 0.24), 52, 132);
+      if (h > pl.h - 110) h = Math.max(40, pl.h - 110);   // 窗格太矮时优先保住主图
+      if (!(h > 0)) return null;
+      return { x: pl.x, y: pl.y + pl.h - h, w: pl.w, h: h };
+    },
     get pricePane() {
       var pl = this.plot;
-      var z = this._paneZoneBox(pl);
-      /* 开了副图指标 → 主图让出「副图区高度 + 留缝」；一个都没开 → 与旧版完全一致地占满。
-       * 下限 60px 只是防御性的：_paneZoneBox 已经保证不会把主图压到这个程度以下。 */
-      if (!z) return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, pl.h) };
-      return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(60, z.y - this.RSI_PANE_GAP - pl.y) };
+      var mp = this.macdPane;
+      if (!mp) return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, pl.h) };
+      return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, mp.y - 6 - pl.y) };
     },
-    /* 「副图区」高度（px）—— RSI 与 MACD **共用**这一块，`rsiPaneRatio` 管的是它的总高。
-     * 按当前比例算并双向钳制：
-     *   下限 RSI_PANE_MIN 保证曲线还画得出来；
-     *   上限（绘图区高 − 留缝 − 主图下限）保证主图不会先被压没。
-     * 绘图区矮到连下限都放不下时返回 null（调用方据此「不画副图」）。 */
-    _rsiPaneHeight: function (plotH) {
-      var maxH = plotH - this.RSI_PANE_GAP - this.RSI_PANE_MAIN_MIN;
-      if (maxH < this.RSI_PANE_MIN) return null;
-      return clamp(Math.round(plotH * this.rsiPaneRatio), this.RSI_PANE_MIN, maxH);
+    /* 副图是否占位：开关打开 + 有数据 + 没被「隐藏指标」盖住。
+     * hideIndicators 是渲染层的门帘（面板顶部那颗按钮），它属于指标 —— 门帘一拉，
+     * MACD 连同它的副图一起消失，主图顺势收回那块高度。 */
+    macdShown: function () {
+      return !!(this.macd && this.macd.on) && !this.hideIndicators && this.data && this.data.length > 0;
     },
-    /* 副图区矩形：只要**至少开一个**副图指标就存在（开的是哪个都不影响它的位置）。
-     * 它就是拖动条所贴的那条上边界，也是价格区让高的依据。 */
-    _paneZoneBox: function (pl) {
-      if (!this.showRSI && !this.showMACD) return null;
-      pl = pl || this.plot;
-      var h = this._rsiPaneHeight(pl.h);
-      if (h == null) return null;
-      return { x: pl.x, y: pl.y + pl.h - h, w: pl.w, h: h };
-    },
-    /* 副图区内部怎么分：只开一个 → 它独占整块；两个都开 → **RSI 在上、MACD 在下**，
-     * 中间留 MACD_PANE_GAP 的缝（两块各自独立排版，不互相挤压）。 */
-    _paneSplit: function (pl) {
-      var z = this._paneZoneBox(pl);
-      if (!z) return { rsi: null, macd: null };
-      if (!(this.showRSI && this.showMACD)) {
-        return this.showRSI ? { rsi: z, macd: null } : { rsi: null, macd: z };
-      }
-      var hR = Math.max(20, Math.round((z.h - this.MACD_PANE_GAP) / 2));
-      return {
-        rsi: { x: z.x, y: z.y, w: z.w, h: hR },
-        macd: { x: z.x, y: z.y + hR + this.MACD_PANE_GAP, w: z.w, h: Math.max(20, z.h - this.MACD_PANE_GAP - hR) }
-      };
-    },
-    /* RSI 副图的矩形；未开启（或绘图区太矮放不下窗格）时返回 null。 */
-    _rsiPaneBox: function (pl) {
-      if (!this.showRSI) return null;
-      return this._paneSplit(pl).rsi;
-    },
-    /* 副图折线：RSI 主线 / 信号线、MACD 的 DIF / DEA **共用这一份实现**。
-     * series 在 null / 非有限值处断笔（不跨缺口连线），只画可见区间；
-     * yFn 是该副图自己的纵向映射（rsiY / macdY）——两个副图唯一的差别就只有它。
-     * 2026-10-26：此前两处各抄了一份 12 行的内联 polyline，只有纵坐标不同。 */
-    _paneLine: function (series, color, width, yFn) {
-      if (!series || !series.length) return;
-      var ctx = this.ctx;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.setLineDash([]);
-      var started = false;
-      var i0 = this.firstVisibleIndex();
-      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
-      for (var i = i0; i <= i1; i++) {
-        var v = series[i];
-        if (v == null || !isFinite(v)) { started = false; continue; }
-        var x = this.x(i), y = yFn(v);
-        if (!started) { ctx.beginPath(); ctx.moveTo(x, y); started = true; }
-        else ctx.lineTo(x, y);
-      }
-      if (started) ctx.stroke();
-    },
-
-    /* MACD 副图的矩形；未开启时返回 null。 */
-    _macdPaneBox: function (pl) {
-      if (!this.showMACD) return null;
-      return this._paneSplit(pl).macd;
-    },
-    /* 副图**槽位**：不管 RSI 开没开，都算出「副图若显示会占的那块矩形」。
-     * 用途只有一个 —— 副图关闭后，设置入口 `#rsiHot` 仍然要有个合理的落脚点，
-     * 否则用户把 RSI 关掉后就再也找不到开回来的入口（入口本身挂在副图上）。 */
-    rsiPaneSlot: function (pl) {
-      pl = pl || this.plot;
-      var h = this._rsiPaneHeight(pl.h);
-      if (h == null) return null;
-      return { x: pl.x, y: pl.y + pl.h - h, w: pl.w, h: h };
-    },
-    /* 拖拽分隔条时用：把「想要的副图高度(px)」折算成比例（按上下限钳制）。 */
-    rsiPaneRatioForHeight: function (h) {
+    /* 点是否落在 MACD 副图里（app 侧据此把「以价格为准」的交互挡在外面） */
+    inMacdPane: function (x, y) {
+      var mp = this.macdPane;
+      if (!mp) return false;
       var pl = this.plot;
-      if (!pl.h) return this.rsiPaneRatio;
-      return clamp(h / pl.h, this.RSI_PANE_RATIO_MIN, this.RSI_PANE_RATIO_MAX);
-    },
-    get rsiPane() { return this._rsiPaneBox(); },
-    get macdPane() { return this._macdPaneBox(); },
-    /* 副图区（RSI + MACD 共用的那一块）—— 拖动条与「主图让高」都按它算 */
-    get paneZone() { return this._paneZoneBox(); },
-    /* RSI 的数值 ↔ 像素：0~100 固定满量程（TradingView 同款，不随数据自适应） */
-    rsiY: function (v) { var rp = this.rsiPane; return rp ? rp.y + (100 - v) / 100 * rp.h : 0; },
-    rsiAt: function (y) { var rp = this.rsiPane; return rp ? clamp(100 - (y - rp.y) / rp.h * 100, 0, 100) : 0; },
-    /* MACD 的纵轴区间：按**当前可见** K 线自适应（DIF / DEA / 柱三条一起算）。
-     * ★ 强制把 0 包进来 —— MACD 是围绕零轴震荡的，零轴不在画面里就分不清翻红翻绿。 */
-    _macdRange: function () {
-      var i0 = this.firstVisibleIndex();
-      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
-      var lo = 0, hi = 0, series = [this.macdDif, this.macdDea, this.macdHist];
-      for (var j = 0; j < series.length; j++) {
-        var s = series[j];
-        if (!s) continue;
-        for (var i = i0; i <= i1; i++) {
-          var v = s[i];
-          if (v == null || !isFinite(v)) continue;
-          if (v < lo) lo = v;
-          if (v > hi) hi = v;
-        }
-      }
-      if (hi - lo < 1e-12) hi = lo + 1e-6;    // 全平（没有波动）：给个极小的量程，别除零
-      var pad = (hi - lo) * 0.08;
-      return [lo - pad, hi + pad];
-    },
-    macdY: function (v) {
-      var mp = this.macdPane;
-      if (!mp) return 0;
-      var r = this._macdRange();
-      return mp.y + (r[1] - v) / (r[1] - r[0]) * mp.h;
-    },
-    macdAt: function (y) {
-      var mp = this.macdPane;
-      if (!mp) return 0;
-      var r = this._macdRange();
-      return r[1] - (y - mp.y) / mp.h * (r[1] - r[0]);
+      return x >= pl.x && x <= pl.x + pl.w && y >= mp.y && y <= mp.y + mp.h;
     },
     get volPane() {
       var pl = this.plot;
@@ -660,188 +639,457 @@
     },
 
     /* ---------------- 指标：EMA 均线 ----------------
-     * 周期由 this.emaLen 决定（默认 20，可在顶栏「指标」面板里改）。
-     * 前 p−1 根没有值（null），首值用前 p 根的简单平均做种子，其后按标准 EMA 递推。 */
-    _computeEMA: function (period) {
-      var p = Math.max(2, Math.round(period || this.emaLen || 20));
-      var ema = new Array(this.data.length);
-      if (!this.data.length) { this.ema = ema; return; }
+     * 单条 EMA 的正统口径：前 p−1 根没有值（null），首值用前 p 根的简单平均做种子，
+     * 其后按标准 EMA 递推（与 TradingView 的 ta.ema 一致）。 */
+    _emaArr: function (period) {
+      var p = Math.max(2, Math.round(period || 20));
+      var n = this.data.length, ema = new Array(n);
+      if (!n) return ema;
       var mult = 2 / (p + 1);
       var sum = 0;
-      for (var i = 0; i < this.data.length; i++) {
+      for (var i = 0; i < n; i++) {
         if (i < p - 1) { ema[i] = null; sum += this.data[i].c; }
         else if (i === p - 1) { sum += this.data[i].c; ema[i] = sum / p; }
         else { ema[i] = (this.data[i].c - ema[i - 1]) * mult + ema[i - 1]; }
       }
-      this.ema = ema;
+      return ema;
+    },
+    _computeEMA: function (period) {
+      var p = Math.max(2, Math.round(period || 20));
+      var arr = this._emaArr(p);
+      this.ema = arr;
+      this._emaCache[p] = arr;
+      return arr;
+    },
+    /* 当前级别的序列（按 len 缓存）：图表独立使用 / 第一条没有 vals 时走这里 */
+    _emaSeries: function (len) {
+      var p = Math.max(2, Math.round(len || 20));
+      var c = this._emaCache[p];
+      if (!c) { c = this._emaArr(p); this._emaCache[p] = c; }
+      return c;
+    },
+    /* 第 j 根**显示K线**上，某条均线的取值。
+     * 跨级别（item.vals + item.starts 存在）时：先算本根显示K线的采样基K下标
+     *   bi = min(该桶最后一根基K, baseLimit) − 1，再二分找 bi 落在哪个目标桶 k。
+     * 取值口径 = **平滑插值**（G114）：桶 k 收完了，就在
+     *   (ends[k−1], vals[k−1]) 与 (ends[k], vals[k]) 之间按 bi 线性过渡 ——
+     *   同一桶内的几根低级别K因此不再取同一个数（不是台阶），而是连成斜坡。
+     *   没收完（回放前沿还在它里面）就退回 k−1，且 t 会被钳到 1 → 前沿保持最后一格的平段。
+     * 两个端点都是「已经收完」的桶，所以仍然只用 baseLimit 以内的收盘，不偷看未来。
+     * 没给 vals 时退回「当前级别序列」（老用法 / 图表独立实例）。 */
+    _emaValAt: function (item, j) {
+      if (!item) return null;
+      var bar = this.data[j];
+      if (!bar) return null;
+      /* cap = 已播放的基K根数；Infinity 表示整段数据都算「已发生」（日界为 all） */
+      var cap = (this.baseLimit == null || !isFinite(this.baseLimit)) ? Infinity : this.baseLimit;
+      var end = (bar._e != null) ? bar._e : (j + 1);
+      var lim = Math.min(end, cap);
+      var bi = Math.floor(lim) - 1;
+      if (bi < 0) return null;
+      var starts = item.starts, vals = item.vals;
+      if (starts && starts.length && vals && vals.length >= starts.length) {
+        var lo = 0, hi = starts.length - 1, k = -1;
+        while (lo <= hi) {
+          var mid = (lo + hi) >> 1;
+          if (starts[mid] <= bi) { k = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        if (k < 0) return null;
+        /* ★ 平滑口径（G114）：两端只能用「已经收完」的目标K。
+         *   ends[k] >= cap 说明第 k 根目标K还在走，它的收盘价根本没发生 —— 退回 k−1。
+         *   接着在 ends[k−1] → ends[k] 之间按 bi 线性过渡：同一桶内的几根低级别K
+         *   连成一条斜坡（不再是没有过渡的台阶）。
+         *   回放前沿那一桶尚未收完，bi 超出 ends[k−1] 后 t 被钳到 1，最右一格保持平段；
+         *   等它收完，那一段才回填成斜坡 —— 全程只看 cap 以内的收盘。
+         *   历史（2026-11-13 修）：更早是「按截至本根的收盘递推补一步」(c − prev) × α + prev，
+         *   每根低级别K都把上一根高级别均线往现价拉 9.5%，抖成锯齿 + 前沿尖刺。 */
+        var ends = item.ends;
+        if (ends && ends.length > k && ends[k] >= cap) {
+          k -= 1;
+          if (k < 0) return null;
+        }
+        var e0 = (ends && k > 0) ? ends[k - 1] : null;
+        var e1 = (ends && ends.length > k) ? ends[k] : null;
+        var a = (k > 0) ? vals[k - 1] : null;
+        var b = vals[k];
+        if (e0 != null && e1 != null && e1 > e0 && a != null && b != null &&
+            isFinite(a) && isFinite(b)) {
+          var t = (bi - e0) / (e1 - e0);
+          if (t <= 0) return a;
+          if (t >= 1) return b;
+          return a + (b - a) * t;
+        }
+        return b;
+      }
+      if (item.mul) return null;              // 跨级别但没有预算好的序列 → 宁可不画
+      return this._emaSeries(item.len)[j];
+    },
+
+    /* ---------------- 指标：MACD 副图（2026-11-25，G155） ----------------
+     * 计算口径逐行对齐 TradingView 的「Moving average convergence divergence」Pine v6：
+     *   ma(source, length, maType) = maType == 'SMA' ? sma(source, len) : ema(source, len)
+     *   macd = maFast − maSlow；signal = MA(macd, sig)；hist = macd − signal
+     * 两条 MA 的递推与 ta.ema 同口径（前 len−1 个没有值，首值用 len 个的简单平均做种子），
+     * 所以「快 12 / 慢 26 / 信号 9」和 TradingView 上同一段行情的读数逐位一致。 */
+    _maOn: function (src, len, type) {
+      var n = src.length, out = new Array(n), i;
+      var p = Math.max(1, Math.round(len || 1));
+      var s0 = 0;
+      /* 头部允许有 null：MACD 序列前 slow−1 根就是空的，再拿它算更长的 MA 也一样 */
+      while (s0 < n && (src[s0] == null || !isFinite(src[s0]))) { out[s0] = null; s0++; }
+      if (n - s0 < p) {
+        for (i = s0; i < n; i++) out[i] = null;
+        return out;
+      }
+      var sum = 0;
+      for (i = s0; i < s0 + p; i++) sum += src[i];
+      /* 预热期（还凑不满 p 个的那几根）显式补 null —— 不能靠「没赋值就是 undefined」：
+       * JSON.stringify 会把 undefined 悄悄写成 null，看着一样，可 `=== null` 的断言
+       * 与任何按 null 判空的消费方都会对不上。 */
+      for (i = s0; i < s0 + p - 1; i++) out[i] = null;
+      out[s0 + p - 1] = sum / p;
+      if (type === 'sma') {
+        for (i = s0 + p; i < n; i++) {
+          sum += src[i] - src[i - p];
+          out[i] = sum / p;
+        }
+        return out;
+      }
+      var mult = 2 / (p + 1);
+      for (i = s0 + p; i < n; i++) out[i] = (src[i] - out[i - 1]) * mult + out[i - 1];
+      return out;
+    },
+    /* MACD 序列（带缓存）：参数没变、数据没换、根数没变就直接复用。
+     * 只算「快线」一条 —— 信号线 / 柱状图 2026-11-29（G172）已删，不再白算。
+     * 只画到 maxIndex 以内是渲染那一步的事 —— 这条序列完全由收盘价决定，
+     * 第 i 个值只依赖 ≤ i 的行情，所以全量算一次不构成「偷看未来」。 */
+    _macdSeq: function () {
+      var d = this.macd || {};
+      var fast = clamp(Math.round(d.fast || 12), 1, 400);
+      var slow = clamp(Math.round(d.slow || 26), 1, 400);
+      var osc = (d.osc === 'sma') ? 'sma' : 'ema';
+      var key = fast + '|' + slow + '|' + osc;
+      var n = this.data.length;
+      var c = this._macdCache;
+      if (c && c.key === key && c.raw === this.data && c.n === n) return c;
+      var closes = new Array(n), macd = new Array(n), i;
+      for (i = 0; i < n; i++) closes[i] = this.data[i].c;
+      var mf = this._maOn(closes, fast, osc);
+      var ms = this._maOn(closes, slow, osc);
+      for (i = 0; i < n; i++) {
+        macd[i] = (mf[i] == null || ms[i] == null) ? null : mf[i] - ms[i];
+      }
+      this._macdCache = { key: key, raw: this.data, n: n, macd: macd, fast: fast, slow: slow, osc: osc };
+      return this._macdCache;
+    },
+    /* 副图纵轴刻度的取值格式：步长越小给的小数位越多（MACD 的值域随标的价格尺度变，
+     * 黄金上是几块钱、股指上是几十点，不能像价格轴那样统一用 priceDigits）。 */
+    _fmtInd: function (v, step) {
+      var a = Math.abs(step);
+      var d = a >= 10 ? 0 : a >= 1 ? 1 : a >= 0.1 ? 2 : a >= 0.01 ? 3 : 4;
+      return Number(v).toFixed(d);
+    },
+    /* 开关与参数（app 侧面板调用）——非法值一律忽略，不抛错、不写脏数据。
+     * 改任何一项都清缓存（快照里有参数 key，其实不清也会自动失效，这里是显式表达意图）。
+     * ★ 2026-11-29（G172）：只认 on / fast / slow / osc 与 col.line / col.zero ——
+     *   老存档里传进来的 sig / sigType / 四个柱色一律忽略（不报错也不留坑）。 */
+    /* 颜色走白名单 —— 认得出的小写 #rrggbb 才收，坏值原样留着不动。
+     * line / zero 例外：空串是**合法值**（＝自动），所以这两个 key 单独放行 ''。 */
+    setMACD: function (opt) {
+      if (!this.macd) {
+        this.macd = { on: false, fast: 12, slow: 26, osc: 'ema', col: { line: '', zero: '' } };
+      }
+      var m = this.macd;
+      if (!opt || typeof opt !== 'object') return m;
+      if (opt.on != null) m.on = !!opt.on;
+      if (opt.fast != null && isFinite(opt.fast)) m.fast = clamp(Math.round(opt.fast), 1, 400);
+      if (opt.slow != null && isFinite(opt.slow)) m.slow = clamp(Math.round(opt.slow), 1, 400);
+      if (typeof opt.osc === 'string') m.osc = (opt.osc === 'sma') ? 'sma' : 'ema';
+      if (opt.col && typeof opt.col === 'object') {
+        if (!m.col) m.col = { line: '', zero: '' };
+        var keys = ['line', 'zero'];
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i], raw = opt.col[k];
+          if (typeof raw !== 'string') continue;
+          if (raw === '') { m.col[k] = ''; continue; }      // 自动色
+          var hex = normHex(raw);
+          if (hex) m.col[k] = hex;
+        }
+      }
+      this._macdCache = null;
+      return m;
+    },
+
+    /* 当前**实际生效**的 MACD 主线色（G157）：col.line 为空＝自动，按底色亮度挑 ——
+     * 深底 #42a5f5（#2962ff 在夜底上会糊）、浅底 #2962ff。
+     * 副图渲染与面板色槽回填都读它，颜色只有一个出处。 */
+    macdLineColor: function () {
+      var c = (this.macd && this.macd.col) || {};
+      return normHex(c.line) || (luminance(this.colors.bg) > 0.45 ? '#2962ff' : '#42a5f5');
+    },
+    /* 零轴（G162，2026-11-27）：col.zero 为空＝**自动**，跟随当前中性色的轴线色
+     * （深底 #2a2e39 / 浅底 #d2d8e2）。不指定时与加这个色槽之前逐像素一致 ——
+     * 也就是说老存档读回来，零轴还是原来那条淡淡的轴线，不会突然变亮。 */
+    macdZeroColor: function () {
+      var c = (this.macd && this.macd.col) || {};
+      return normHex(c.zero) || C.axis;
+    },
+
+    /* ================= ZigZag 结构（2026-12-01 G183；同日 G186 换官方库逻辑）================= */
+    /* 开关与参数（app 面板调用）—— 与 setMACD 同一套口径：
+     * 非法值一律忽略、不抛错、不写脏数据；改任何一项都让序列缓存失效。 */
+    setZigZag: function (opt) {
+      if (!this.zz) {
+        this.zz = { on: false, depth: 10, dev: 5, project: true, show: true, col: { zig: '' } };
+      }
+      var z = this.zz;
+      if (!opt || typeof opt !== 'object') return z;
+      if (opt.on != null) z.on = !!opt.on;
+      /* show 只管「折线本身」：关掉后投影虚线照画（官方 Show Zigzag 同义） */
+      if (opt.show != null) z.show = !!opt.show;
+      if (opt.project != null) z.project = !!opt.project;
+      /* depth（Pivot legs）：官方 minval=2；上限 200 与本应用其它指标同一档。
+       *   改大只是枢轴更少、线更粗，不会把算法喂爆。 */
+      if (opt.depth != null && isFinite(opt.depth)) z.depth = clamp(Math.round(opt.depth), 2, 200);
+      /* dev（Price deviation for reversals %）：官方 minval=0.00001、maxval=100 */
+      if (opt.dev != null && isFinite(opt.dev)) z.dev = clamp(Number(opt.dev), 0.00001, 100);
+      if (opt.col && typeof opt.col === 'object') {
+        if (!z.col) z.col = { zig: '' };
+        var raw = opt.col.zig;
+        if (typeof raw === 'string') {
+          if (raw === '') z.col.zig = '';                     // 空串＝自动，合法值
+          else { var hex = normHex(raw); if (hex) z.col.zig = hex; }
+        }
+      }
+      this._zzCache = null;
+      return z;
+    },
+    /* 折线实际生效色：留空＝跟当前中性色的文字色（深底亮灰 / 浅底深灰，永远读得出） */
+    zzLineColor: function () {
+      var c = (this.zz && this.zz.col) || {};
+      return normHex(c.zig) || C.text;
+    },
+    /* ---- 官方 Zig Zag 主体 --------------------------------------------------------
+     * 两步：
+     *   ① 找枢轴：第 i 根是枢轴高 ⟺ 它 >= 左边 legs 根的最高价、且 > 右边 legs 根的最高价
+     *      （低点同理取反）。左右各扫一遍单调队列，O(n)。
+     *      「>= 左、> 右」这条不对等是刻意的：平台期（几根同价顶）取**最右**那根，
+     *      免得同一段行情连出两个等高枢轴。
+     *   ② 走状态机：同向更极端就把段端点挪过来（官方 line.set_xy2 的语义）；
+     *      反向必须走出 dev% 才确认新枢轴 —— 这就是 Zig Zag 与「连所有极值」的分水岭。
+     * ---------------------------------------------------------------------------- */
+    _zzBuild: function (depth, dev) {
+      var d = this.data, n = d.length;
+      var pivots = [];
+      if (n < 2) return { pivots: pivots };
+      var legs = Math.max(1, Math.floor(depth / 2));
+      var cap = Math.min(legs, n - 1);
+      var leftMaxH = new Float64Array(n), leftMinL = new Float64Array(n);
+      var rightMaxH = new Float64Array(n), rightMinL = new Float64Array(n);
+      var q = new Int32Array(n), head = 0, tail = 0, i;
+      /* 正向：左边 cap 根的最高 / 最低（不含本根） */
+      for (i = 0; i < n; i++) {
+        while (head < tail && q[head] < i - cap) head++;
+        leftMaxH[i] = head < tail ? d[q[head]].h : -Infinity;
+        while (tail > head && d[q[tail - 1]].h <= d[i].h) tail--;
+        q[tail++] = i;
+      }
+      head = 0; tail = 0;
+      for (i = 0; i < n; i++) {
+        while (head < tail && q[head] < i - cap) head++;
+        leftMinL[i] = head < tail ? d[q[head]].l : Infinity;
+        while (tail > head && d[q[tail - 1]].l >= d[i].l) tail--;
+        q[tail++] = i;
+      }
+      /* 反向：右边 cap 根的最高 / 最低 */
+      head = 0; tail = 0;
+      for (i = n - 1; i >= 0; i--) {
+        while (head < tail && q[head] > i + cap) head++;
+        rightMaxH[i] = head < tail ? d[q[head]].h : -Infinity;
+        while (tail > head && d[q[tail - 1]].h <= d[i].h) tail--;
+        q[tail++] = i;
+      }
+      head = 0; tail = 0;
+      for (i = n - 1; i >= 0; i--) {
+        while (head < tail && q[head] > i + cap) head++;
+        rightMinL[i] = head < tail ? d[q[head]].l : Infinity;
+        while (tail > head && d[q[tail - 1]].l >= d[i].l) tail--;
+        q[tail++] = i;
+      }
+      /* 状态机 */
+      var dir = 0, ext = null;
+      var step = function (k, p, isHigh) {
+        if (!ext) {
+          ext = { i: k, p: p, hi: isHigh };
+          pivots.push(ext);
+          dir = isHigh ? 1 : -1;
+          return;
+        }
+        if (isHigh === ext.hi) {
+          /* 同向：更极端 ⇒ 把这一段端点挪过来（替换末尾枢轴，不新增） */
+          if (isHigh ? p > ext.p : p < ext.p) {
+            ext = { i: k, p: p, hi: isHigh };
+            pivots[pivots.length - 1] = ext;
+          }
+          return;
+        }
+        /* 反向：走出 dev% 才算反转成立，走不够就只当盘整，忽略这个枢轴 */
+        var base = Math.abs(ext.p) || 1;
+        var chg = isHigh ? (p - ext.p) / base * 100 : (ext.p - p) / base * 100;
+        if (chg + 1e-12 < dev) return;
+        ext = { i: k, p: p, hi: isHigh };
+        pivots.push(ext);
+        dir = isHigh ? 1 : -1;
+      };
+      for (i = 0; i < n; i++) {
+        var up = d[i].h >= leftMaxH[i] && d[i].h > rightMaxH[i];
+        var dn = d[i].l <= leftMinL[i] && d[i].l < rightMinL[i];
+        if (!up && !dn) continue;
+        /* 同一根两头都够（极窄的内包线）时按当前方向取舍：上行认高、下行认低 */
+        if (up && dn) { if (dir < 0) up = false; else dn = false; }
+        if (up) step(i, d[i].h, true);
+        if (dn) step(i, d[i].l, false);
+      }
+      return { pivots: pivots };
+    },
+    /* 序列缓存（与 _macdSeq 同一套判据）：depth / dev / 数据引用 / 根数任一变化才重算。
+     * ★ project 不进 key —— 它只影响渲染时的投影虚线，不改变已确认的枢轴。 */
+    _zzSeq: function () {
+      var z = this.zz || {};
+      var depth = clamp(Math.round(z.depth || 10), 2, 200);
+      var dev = Number(z.dev);
+      if (!isFinite(dev)) dev = 5;
+      dev = clamp(dev, 0.00001, 100);
+      var key = depth + '|' + dev;
+      var n = this.data.length;
+      var c = this._zzCache;
+      if (c && c.key === key && c.raw === this.data && c.n === n) return c;
+      var out = this._zzBuild(depth, dev);
+      this._zzCache = { key: key, raw: this.data, n: n, pivots: out.pivots };
+      return this._zzCache;
+    },
+    /* 投影枢轴（官方 v9 的 projectionPivots）：最后一个已确认枢轴之后，
+     * 找一个「左侧已是窗口极值、右侧还没确认」的候选点，且已走出 dev%，返回它。
+     * ★ 按 limit（= maxIndex 截断后的可见右端）现算 —— 它本来就该跟着最后一根走，
+     *   不进缓存，也不偷看未来。 */
+    _zzProject: function (seq, limit) {
+      var z = this.zz || {};
+      if (!z.project) return null;
+      var pv = seq.pivots;
+      if (!pv.length) return null;
+      var d = this.data, n = d.length;
+      /* ★ 序列是**全量**算的（含 limit 之后的枢轴）⇒ 必须挑「最后一个不晚于 limit 的枢轴」，
+       *   直接拿 pv[length-1] 会在回放中拿到未来那一个，投影永远不出现（这条当初就踩过）。 */
+      var last = null, li;
+      for (li = pv.length - 1; li >= 0; li--) { if (pv[li].i <= limit) { last = pv[li]; break; } }
+      if (!last) return null;
+      var end = Math.min(limit, n - 1);
+      var start = Math.max(last.i + 1, end - ZZ_BARS_BACK + 1);
+      if (end < start) return null;
+      var findHigh = !last.hi;                     // 最后枢轴是低点 ⇒ 现在找未确认的高点
+      var legs = Math.max(1, Math.floor((z.depth || 10) / 2));
+      var k = -1, best = findHigh ? -Infinity : Infinity, i;
+      for (i = start; i <= end; i++) {
+        if (findHigh) { if (d[i].h > best) { best = d[i].h; k = i; } }
+        else { if (d[i].l < best) { best = d[i].l; k = i; } }
+      }
+      if (k < 0) return null;
+      /* 候选点左侧不能有更极端的 —— 否则它只是半山腰一根普通 K 线，不是枢轴 */
+      for (i = Math.max(0, k - legs); i < k; i++) {
+        if (findHigh ? d[i].h > best : d[i].l < best) return null;
+      }
+      var base = Math.abs(last.p) || 1;
+      var chg = findHigh ? (best - last.p) / base * 100 : (last.p - best) / base * 100;
+      var dev = Number(z.dev);
+      if (!isFinite(dev)) dev = 5;
+      if (chg + 1e-12 < dev) return null;          // 还没走出反转幅度 ⇒ 不投影（官方同理）
+      return { i1: last.i, p1: last.p, i2: k, p2: best, hi: findHigh };
+    },
+    /* 渲染：已确认折线（实线）+ 投影枢轴（虚线），全部落在价格区裁剪内、只用 maxIndex 以内的行情。
+     * 放在 _emaLine 之后：指标层叠在 K 线之上、又在画线层之下。
+     * ★ 图上零文字（G184 用户口径）—— 别再往这里加 fillText。 */
+    _zzDraw: function (pp) {
+      if (!this.zz || !this.zz.on) return;
+      if (this.hideIndicators) return;          // 「隐藏指标」门帘与均线 / MACD 同一个开关
+      var seq = this._zzSeq();
+      var ctx = this.ctx;
+      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
+      if (i1 < 0) return;
+      var i0 = this.firstVisibleIndex();
+      var pv = seq.pivots;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pp.x, pp.y, pp.w, pp.h);
+      ctx.clip();
+      ctx.strokeStyle = this.zzLineColor();
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+      /* ---- 1. 已确认的 ZigZag 折线 ---- */
+      if (this.zz.show && pv.length > 1) {
+        var loB = 0, hiB = pv.length - 1, st = pv.length;
+        while (loB <= hiB) {
+          var mid = (loB + hiB) >> 1;
+          if (pv[mid].i >= i0 - 1) { st = mid; hiB = mid - 1; } else loB = mid + 1;
+        }
+        ctx.beginPath();
+        var started = false, cnt = 0;
+        for (var q = Math.max(0, st - 1); q < pv.length; q++) {
+          var pt = pv[q];
+          if (pt.i > i1) break;
+          var X = this.x(pt.i), Y = this.y(pt.p);
+          if (!started) { ctx.moveTo(X, Y); started = true; } else ctx.lineTo(X, Y);
+          cnt++;
+        }
+        if (cnt > 1) ctx.stroke();
+      }
+      /* ---- 2. 投影枢轴（虚线）：官方 v9 的 projectionPivots ---- */
+      var pj = this._zzProject(seq, i1);
+      if (pj && pj.i1 <= i1 && pj.i2 >= i0 - 1) {
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(this.x(pj.i1), this.y(pj.p1));
+        ctx.lineTo(this.x(pj.i2), this.y(pj.p2));
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
     },
 
     /* EMA 参数 / 颜色（顶栏「指标」面板调用）：改周期会重算曲线，改颜色只影响渲染。
-     * 与 setRSI 同一口径 —— 非法值一律忽略，不抛错、不写脏数据。 */
+     * 面板那套口径 —— 非法值一律忽略，不抛错、不写脏数据。
+     * ★ 2026-11-13 起**只作用于第一条**（旧 API 兼容）；多条走 setEMAs。 */
     setEMA: function (opt) {
       if (!opt) return;
-      if (opt.show != null) this.showEMA = !!opt.show;
+      var e = this.emas && this.emas[0];
+      if (!e) return;
+      if (opt.show != null) e.on = !!opt.show;
       if (opt.len != null && isFinite(opt.len)) {
         var L = clamp(Math.round(opt.len), 2, 200);
-        if (L !== this.emaLen) { this.emaLen = L; this._computeEMA(L); }
+        if (L !== e.len) { e.len = L; this._computeEMA(L); }
       }
-      if (typeof opt.color === 'string' && opt.color) this.emaColor = opt.color;
+      if (typeof opt.color === 'string' && opt.color) e.color = opt.color;
+      if (opt.mul != null && isFinite(opt.mul)) e.mul = Math.max(0, Math.round(opt.mul));
     },
-
-    /* ---------------- 指标：RSI（TradingView 同款口径） ----------------
-     * 算法 = Wilder 平滑（即 Pine 里的 ta.rsi）：
-     *   涨跌幅 gain = max(Δc,0) / loss = max(-Δc,0)；
-     *   前 p 个变化量取**简单平均**（这就是 TradingView 的首值位置：第 p+1 根才出第一个 RSI），
-     *   之后每个变化量按 RMA 递推：avg = (avg×(p−1) + x) / p；
-     *   RSI = 100 − 100/(1 + avgGain/avgLoss)。
-     * 注意：这不是「简单移动平均的 RS」—— 两者在真实行情上能差好几个点，
-     *   换成简单平均就会与 TradingView 的读数对不上（回归里专门盯着这条）。
-     * 只用到收盘价（source = close，与面板上标的一致）。 */
-    _computeRSI: function (len) {
-      var p = Math.max(2, Math.round(len || this.rsiLen || 14));
-      var n = this.data.length;
-      var out = new Array(n);
-      var i;
-      for (i = 0; i < n; i++) out[i] = null;
-      if (n <= p) { this.rsi = out; this._computeRSISig(this.rsiSigLen); return; }
-      var avgG = 0, avgL = 0;
-      for (i = 1; i < n; i++) {
-        var ch = this.data[i].c - this.data[i - 1].c;
-        var g = ch > 0 ? ch : 0;
-        var l = ch < 0 ? -ch : 0;
-        if (i <= p) {
-          avgG += g / p; avgL += l / p;
-          if (i === p) out[i] = rsiOf(avgG, avgL);      // 第一个有效值
-        } else {
-          avgG = (avgG * (p - 1) + g) / p;
-          avgL = (avgL * (p - 1) + l) / p;
-          out[i] = rsiOf(avgG, avgL);
-        }
+    /* 整体替换多条均线（app 侧算好 vals / starts 后调用）。
+     * 只认白名单字段、非法值回落默认 —— 坏存档不会把主图弄花。 */
+    setEMAs: function (list) {
+      if (!list || !list.length) return;
+      var out = [];
+      for (var i = 0; i < list.length; i++) {
+        var o = list[i] || {};
+        out.push({
+          on: (o.on != null) ? !!o.on : false,     // G178：缺 on 时按「不显示」处理
+          len: isFinite(o.len) ? clamp(Math.round(o.len), 2, 200) : 20,
+          mul: isFinite(o.mul) ? Math.max(0, Math.round(o.mul)) : 0,
+          color: (typeof o.color === 'string' && o.color) ? o.color : '#ffd700',
+          vals: (o.vals && o.vals.length) ? o.vals : null,
+          starts: (o.starts && o.starts.length) ? o.starts : null,
+          ends: (o.ends && o.ends.length) ? o.ends : null
+        });
       }
-      this.rsi = out;
-      this._computeRSISig(this.rsiSigLen);
-    },
-
-    /* ---------------- 指标：RSI 信号线 ----------------
-     * 信号线 = RSI 的**简单移动平均**（SMA），与主线一起画成「两根线」，
-     * 交叉用来过滤 RSI 的毛刺（这也是各平台「RSI + MA」脚本的通行口径）。
-     * 取值区间仍是 0~100，跟随主线的满量程坐标，不需要额外刻度。
-     * 首值落在「第 p+1 ≤ i ≤ p+k 根」——即主线出第一个值的 k 根之后。 */
-    _computeRSISig: function (k) {
-      k = Math.max(2, Math.round(k || this.rsiSigLen || 14));
-      var src = this.rsi || [];
-      var n = src.length;
-      var out = new Array(n);
-      var i;
-      for (i = 0; i < n; i++) out[i] = null;
-      var first = -1;
-      for (i = 0; i < n; i++) { if (src[i] != null && isFinite(src[i])) { first = i; break; } }
-      if (first < 0) { this.rsiSig = out; return; }
-      var sum = 0;
-      for (i = first; i < n; i++) {
-        sum += src[i];
-        if (i - first + 1 > k) sum -= src[i - k];       // 滑出窗口最旧的一个
-        if (i - first + 1 >= k) out[i] = sum / k;
-      }
-      this.rsiSig = out;
-    },
-
-    /* RSI 参数 / 颜色（设置面板调用）：改周期会重算曲线，改颜色只影响渲染。
-     * 所有数值都做边界钳制（周期 2~200、上下轨 1~99），非法输入一律忽略而不是写坏状态。 */
-    setRSI: function (opt) {
-      if (!opt) return;
-      if (opt.show != null) this.showRSI = !!opt.show;
-      if (opt.len != null && isFinite(opt.len)) {
-        var L = Math.max(2, Math.min(200, Math.round(opt.len)));
-        if (L !== this.rsiLen) { this.rsiLen = L; this._computeRSI(L); }
-      }
-      if (opt.upper != null && isFinite(opt.upper)) this.rsiUpper = clamp(Math.round(opt.upper), 1, 99);
-      if (opt.lower != null && isFinite(opt.lower)) this.rsiLower = clamp(Math.round(opt.lower), 1, 99);
-      if (opt.color) this.rsiColor = opt.color;
-      if (opt.upColor) this.rsiUpColor = opt.upColor;
-      if (opt.downColor) this.rsiDownColor = opt.downColor;
-      if (opt.sigShow != null) this.showRSISig = !!opt.sigShow;
-      if (opt.sigLen != null && isFinite(opt.sigLen)) {
-        var K = Math.max(2, Math.min(200, Math.round(opt.sigLen)));
-        if (K !== this.rsiSigLen) { this.rsiSigLen = K; this._computeRSISig(K); }
-      }
-      if (opt.sigColor) this.rsiSigColor = opt.sigColor;
-      if (opt.zoneShow != null) this.showRSIZone = !!opt.zoneShow;
-      if (opt.zoneUpColor) this.rsiZoneUpColor = opt.zoneUpColor;
-      if (opt.zoneDnColor) this.rsiZoneDnColor = opt.zoneDnColor;
-      /* 副图高度比例（拖拽分隔条 / 读存档时写入）：钳制在 [MIN, MAX]，
-       * 非数字一律忽略 —— 和其余字段同一口径，坏值不会把副图弄成负高或占满整屏。 */
-      if (opt.paneRatio != null && isFinite(opt.paneRatio)) {
-        this.rsiPaneRatio = clamp(opt.paneRatio, this.RSI_PANE_RATIO_MIN, this.RSI_PANE_RATIO_MAX);
-      }
-    },
-
-    /* ---------------- 指标：MACD（Pine `ta.macd` 同款口径，2026-10-11） ----------------
-     *   DIF = EMA(close, fast) − EMA(close, slow)
-     *   DEA = EMA(DIF, signal)
-     *   柱  = DIF − DEA        ★ **不乘 2** —— TradingView 的 histogram 就是这个差值；
-     *                           国内不少软件乘 2，这里跟 TradingView 对齐。
-     * 首值位置：DIF 从第 slow 根起（EMA 要先攒够 slow 个数），DEA 再往后 signal−1 根。 */
-    /* 通用 EMA：跳过前导 null，种子用「前 p 个有效值的简单平均」，其后按 alpha = 2/(p+1) 递推
-     * —— 与 _computeEMA、与 TradingView 的 ta.ema 都是同一口径。 */
-    _emaOver: function (src, p) {
-      p = Math.max(1, Math.round(p || 1));
-      var n = src.length, out = new Array(n), i;
-      for (i = 0; i < n; i++) out[i] = null;
-      var first = -1;
-      for (i = 0; i < n; i++) { if (src[i] != null && isFinite(src[i])) { first = i; break; } }
-      if (first < 0) return out;
-      var mult = 2 / (p + 1), sum = 0;
-      for (i = first; i < n; i++) {
-        var k = i - first;
-        if (k < p - 1) { sum += src[i]; out[i] = null; }
-        else if (k === p - 1) { sum += src[i]; out[i] = sum / p; }
-        else out[i] = (src[i] - out[i - 1]) * mult + out[i - 1];
-      }
-      return out;
-    },
-    _computeMACD: function () {
-      var n = this.data.length, close = new Array(n), i;
-      for (i = 0; i < n; i++) close[i] = this.data[i].c;
-      var fast = this._emaOver(close, this.macdFast);
-      var slow = this._emaOver(close, this.macdSlow);
-      var dif = new Array(n), hist = new Array(n);
-      for (i = 0; i < n; i++) {
-        dif[i] = (fast[i] != null && slow[i] != null && isFinite(fast[i]) && isFinite(slow[i]))
-          ? fast[i] - slow[i] : null;
-      }
-      var dea = this._emaOver(dif, this.macdSig);
-      for (i = 0; i < n; i++) {
-        hist[i] = (dif[i] != null && dea[i] != null && isFinite(dea[i])) ? dif[i] - dea[i] : null;
-      }
-      this.macdDif = dif; this.macdDea = dea; this.macdHist = hist;
-    },
-
-    /* MACD 参数 / 颜色（设置面板调用）：改周期会重算，改颜色只影响渲染。
-     * ★ 快线周期必须**严格小于**慢线周期 —— 相等或倒挂的话 DIF 恒为 0，整块副图退化成一条直线。
-     *   所以慢线的下限不是 3，而是「快线 + 1」；反过来把快线调大时，慢线也跟着被顶上去。 */
-    setMACD: function (opt) {
-      if (!opt) return;
-      var recompute = false;
-      if (opt.show != null) this.showMACD = !!opt.show;
-      if (opt.fast != null && isFinite(opt.fast)) {
-        var F = clamp(Math.round(opt.fast), 2, 200);
-        if (F !== this.macdFast) { this.macdFast = F; recompute = true; }
-      }
-      if (opt.slow != null && isFinite(opt.slow)) {
-        var S = clamp(Math.round(opt.slow), this.macdFast + 1, 400);
-        if (S !== this.macdSlow) { this.macdSlow = S; recompute = true; }
-      }
-      if (this.macdSlow <= this.macdFast) { this.macdSlow = this.macdFast + 1; recompute = true; }
-      if (opt.sig != null && isFinite(opt.sig)) {
-        var K = clamp(Math.round(opt.sig), 2, 200);
-        if (K !== this.macdSig) { this.macdSig = K; recompute = true; }
-      }
-      if (opt.difColor) this.macdDifColor = opt.difColor;
-      if (opt.deaColor) this.macdDeaColor = opt.deaColor;
-      if (opt.upColor) this.macdUpColor = opt.upColor;
-      if (opt.dnColor) this.macdDnColor = opt.dnColor;
-      if (recompute) this._computeMACD();
+      this.emas = out;
+      this._emaCache = {};
+      this._computeEMA(out[0].len);          // 第一条的序列（旧断言语义：chart.ema）
     },
 
     /* ---------------- 交易日分割线（跳空分日，2026-09-19） ----------------
@@ -850,8 +1098,8 @@
      * 没有 d 的数据（例如合成示例）退回旧的「自然日」口径。 */
     _daySeparators: function (pl, pp) {
       if (this.interval >= 86400000 || this.data.length < 2) return;
-      /* 竖线只画在**价格区**（开了 RSI 副图后 pl.h 含副图，直接铺到底会横穿 RSI 曲线）；
-       * 日期文字仍标在整块绘图区的底部（时间轴上方），所以下面那段裁剪仍用 pl。 */
+      /* 竖线只画在**价格区**；日期文字标在整块绘图区的底部（时间轴上方），
+       * 所以下面那段裁剪仍用 pl。 */
       pp = pp || pl;
       var ctx = this.ctx;
       var i0 = this.firstVisibleIndex();
@@ -903,225 +1151,260 @@
       ctx.textAlign = 'left';
     },
 
-    /* ---------------- EMA 均线渲染 ---------------- */
+    /* ---------------- EMA 均线渲染（多条，每条可有自己的级别） ----------------
+     * 逐条画：开关 / 颜色各自独立。跨级别的值由 _emaValAt 查表得到，所以同一张图上
+     * 既能画「当前周期 EMA20」，也能同时画「4 时级别 EMA50」，互不干扰。 */
     _emaLine: function (pp) {
-      if (!this.showEMA || !this.ema || this.ema.length < this.emaLen) return;
+      /* 临时总开关：面板顶部「隐藏指标」按下后整组跳过。将来若有别的叠加指标，
+       * 也从这个门进 —— 「隐藏全部指标」才有统一语义。
+       * 交叉点亮点也在门内（它属于指标的一部分），门帘一拉就跟着一起走。 */
+      if (this.hideIndicators) return;
+      var list = this.emas || [];
+      for (var k = 0; k < list.length; k++) this._emaOne(pp, list[k]);
+      /* 亮点画在均线**之后**：压在线上，但半径只有几像素、比一根 K 线窄，不会盖住行情 */
+      var i0 = this.firstVisibleIndex();
+      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
+      this._emaCrossMark(pp, i0, i1);
+    },
+    _emaOne: function (pp, item) {
+      if (!item || !item.on) return;
       var ctx = this.ctx;
       ctx.save();
       ctx.beginPath();
       ctx.rect(pp.x, pp.y, pp.w, pp.h);
       ctx.clip();
-      ctx.strokeStyle = this.emaColor || '#ffd700';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = item.color || '#ffd700';
+      /* 线宽（2026-11-22 G138 定稿）：**固定 1px**，不设调整入口。
+       * G135 曾做过每条均线可选粗细（item.w + 面板五档下拉），同日按用户要求撤掉 ——
+       * 现在不管对象上还残留什么 w 字段，一律按这条常量画。 */
+      ctx.lineWidth = 1;
       ctx.setLineDash([]);
-      var started = false;
+      var pts = [];
       var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
       for (var i = i0; i <= i1; i++) {
-        var v = this.ema[i];
+        var v = this._emaValAt(item, i);
         if (v == null || !isFinite(v)) continue;
-        var x = this.x(i), y = this.y(v);
-        if (!started) { ctx.beginPath(); ctx.moveTo(x, y); started = true; }
-        else ctx.lineTo(x, y);
+        pts.push(this.x(i), this.y(v));
       }
-      if (started) ctx.stroke();
-      ctx.restore();
-    },
-
-    /* ---------------- RSI 副图渲染（TradingView 同款观感） ----------------
-     * 自上而下：超买/超卖着色 → 参考线（上轨 / 中轨 50 / 下轨）→ RSI 曲线与信号线
-     *          → 与主图之间的分隔线 → 左上角指标名「RSI 14 close」。
-     * 三条参考线里只有上轨与下轨有独立色槽，中轨 50 跟随下轨色、半透明虚线。 */
-    _rsiView: function (pl) {
-      var rp = this.rsiPane;
-      if (!rp) return;
-      var ctx = this.ctx;
-      var vUp = clamp(this.rsiUpper, 1, 99), vDn = clamp(this.rsiLower, 1, 99);
-      var colUp = this.rsiUpColor || '#787b86';
-      var colDn = this.rsiDownColor || '#787b86';
-      var colLine = this.rsiColor || '#7e57c2';
-      var colSig = this.rsiSigColor || '#ff9800';
-      var self = this;
-      function hline(v, col, dash, alpha) {
-        var y = Math.round(self.rsiY(v)) + 0.5;
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1;
-        ctx.setLineDash(dash);
+      /* \u2605 \u5e73\u6ed1\u66f2\u7ebf\uff08G114\uff09\uff1a\u5148\u628a\u53ef\u89c1\u6bb5\u7684\u70b9\u5168\u6536\u8d77\u6765\uff0c\u518d\u7528\u4e2d\u70b9\u4e8c\u6b21\u8d1d\u585e\u5c14\u4e32\u6210\u4e00\u6761\u66f2\u7ebf\uff08\u6bcf\u6bb5\u4ee5\u76f8\u90bb\u4e24\u70b9\u7684\u4e2d\u70b9\u4e3a\u7aef\u70b9\u3001\u5f53\u524d\u70b9\u4e3a\u63a7\u5236\u70b9\uff09\u3002
+       * \u76f4\u63a5 lineTo \u7684\u8bdd\u8de8\u7ea7\u522b\u7684\u659c\u5761\u6bb5\u4f1a\u5728\u6876\u8fb9\u754c\u7559\u4e0b\u6298\u89d2\uff0c\u4e0a\u4e00\u773c\u5c31\u662f\u6298\u7ebf\u3002
+       * \u6869\u91cc\u6ca1\u5b9e\u73b0 quadraticCurveTo \u65f6\u81ea\u52a8\u9000\u56de\u6298\u7ebf\uff08\u4e0d\u62a5\u9519\u3001\u4e0d\u5f71\u54cd\u65ad\u8a00\uff09\u3002 */
+      var n = pts.length >> 1;
+      if (n === 1) {
         ctx.beginPath();
-        ctx.moveTo(rp.x, y);
-        ctx.lineTo(rp.x + rp.w, y);
+        ctx.moveTo(pts[0], pts[1]);
+        ctx.lineTo(pts[0] + 0.5, pts[1]);
         ctx.stroke();
-        ctx.restore();
-      }
-
-      /* 超买 / 超卖区着色（2026-10-10 追加）：曲线**穿出轨道**的那一段与轨道围成的区域填色。
-       *   · 只填「越界段」而不是整条横带 —— 没有越界就不落笔，超买/超卖是一眼可辨的**信号**；
-       *   · 越界段两端精确落在「曲线与轨道的交点」上（线性插值），不会切出直角缺口；
-       *   · 数据断点（null）处自动收口，不会跨断点连出一大片。
-       * 调用点必须在参考线之前 —— 填充是背景层，70/30 虚线要压在它上面才看得清。 */
-      var zone = function (series, thr, above, color) {
-        if (!series || !series.length) return;
-        var i0 = self.firstVisibleIndex();
-        var i1 = Math.min(self.maxIndex, Math.ceil(self.offset + self.visibleCount()));
-        var yT = self.rsiY(thr);
-        var pts = [], prev = null;
-        var flush = function () {
-          if (pts.length) {
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, yT);
-            for (var j = 0; j < pts.length; j++) ctx.lineTo(pts[j].x, pts[j].y);
-            ctx.lineTo(pts[pts.length - 1].x, yT);
-            ctx.closePath();
-            ctx.fillStyle = color;
-            ctx.fill();
+      } else if (n >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0], pts[1]);
+        if (n === 2 || typeof ctx.quadraticCurveTo !== 'function') {
+          for (var q = 1; q < n; q++) ctx.lineTo(pts[q * 2], pts[q * 2 + 1]);
+        } else {
+          for (var q2 = 1; q2 < n - 1; q2++) {
+            var mx = (pts[q2 * 2] + pts[q2 * 2 + 2]) / 2;
+            var my = (pts[q2 * 2 + 1] + pts[q2 * 2 + 3]) / 2;
+            ctx.quadraticCurveTo(pts[q2 * 2], pts[q2 * 2 + 1], mx, my);
           }
-          pts = [];
-        };
-        ctx.save();
-        for (var i = i0; i <= i1; i++) {
-          var v = series[i];
-          if (v == null || !isFinite(v)) { flush(); prev = null; continue; }
-          var x = self.x(i), y = self.rsiY(v);
-          var now = above ? v > thr : v < thr;
-          var was = prev ? (above ? prev.v > thr : prev.v < thr) : null;
-          if (now) {
-            if (was === false) {                       // 自外侧穿入 —— 从交点起笔
-              var t = (thr - prev.v) / (v - prev.v);
-              pts.push({ x: prev.x + (x - prev.x) * t, y: yT });
-            }
-            pts.push({ x: x, y: y });
-          } else if (was === true) {                   // 自内侧穿出 —— 先补交点再收口
-            var t2 = (thr - prev.v) / (v - prev.v);
-            pts.push({ x: prev.x + (x - prev.x) * t2, y: yT });
-            flush();
-          }
-          prev = { x: x, y: y, v: v };
+          ctx.lineTo(pts[(n - 1) * 2], pts[(n - 1) * 2 + 1]);
         }
-        flush();
-        ctx.restore();
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+
+    /* ---------------- 均线交叉点（2026-11-21 需求） ----------------
+     * 需求原话：保持原有均线计算和图表结构不变，自动检测不同均线之间的交叉位置，
+     *   并在这些交叉点绘制醒目的亮点标记；亮点要清晰突出、大小适中，
+     *   避免遮挡 K 线和其他指标。
+     *
+     * 口径（只加一层装饰，不动任何既有计算）：
+     * ① 只比**当前显示中**的均线（item.on 为真）：关掉的线不参与，否则会冒出
+     *    「和一条看不见的线交叉」的亮点。
+     * ①b 只比**均线一和均线二**（emas[0] 与 emas[1]）这一对：2026-11-25 用户
+     *    「均线交叉亮点标记设置为只对均线一和均线二的交叉生效」。
+     *    取的是**列表里的前两位**，不是「前两条开着的」—— 均线一被关掉就整层不标，
+     *    不会自动拿均线三顶上来；只挂了一条线时也没有交叉可言。
+     * ② 交叉判据 = 相邻两根**显示K线**上的差值 d = A − B 变号：d[k−1]、d[k] 都有限、
+     *    都不为 0，且符号相反。恰好等于 0（两线粘在一起）既不算交叉、也不做
+     *    「穿过零点又折返」的容差判定 —— 宁可漏掉一个粘着的点，也不要在两条贴死的
+     *    均线上撒一片点。
+     * ③ 交点按 d 线性插值到零点：t = d0 / (d0 − d1)，价格用 A 在同处插值（此处 A≈B），
+     *    x 落在两根K线中心之间。于是亮点永远**压在两条线的交会处**，不会偏一格。
+     * ④ 按像素去重（4px 以内只留一个）仍然保留：只剩一对线以后基本不会再触发，
+     *    留着是为了「同一条线对在同一处折返两次」这种极端窄距下不叠点。
+     * ⑤ 半径跟 K 线宽度走：cw 的 19%，夹在 1.2~2.6px。恒比一根 K 线的实体宽度（cw×0.7）窄得多，
+     *    所以放大不糊、缩到最小也不盖住行情。**一颗实心小圆，无光晕、无过渡层、无描边**，
+     *    配色随底色亮度切（深底亮金 / 浅底深金）—— 只要「这儿交了一下」看得见就够。
+     * 计算量：可见区间内「条数 × 根数」一次取值 + 两两比较，与逐帧画 K 线同一个量级；
+     *   EMA 递推、跨级别取值（_emaValAt）一行没改，这里只是它的消费者。 */
+    _emaCrossPts: function (i0, i1) {
+      var list = this.emas || [], k;
+      var n = i1 - i0 + 1;
+      if (n < 2) return [];
+      /* G153（2026-11-25，用户）：「均线交叉亮点标记设置为只对均线一和均线二的交叉生效」。
+       *   这里取的是**列表里的第 1、第 2 条**（emas[0] / emas[1]）—— 不是「前两条开着的」：
+       *   均线一关掉就整层不标，绝不拿均线三顶上来凑一对；只挂了一条线也无交叉可言。
+       *   两条都必须 on：关掉其中任何一条 ⇒ 0 个点（与 ①「不跟看不见的线交叉」同一条理）。 */
+      if (list.length < 2) return [];
+      var itA = list[0], itB = list[1];
+      if (!itA || !itB || !itA.on || !itB.on) return [];
+      var self = this;
+      var rowOf = function (it) {
+        var row = new Array(n), any = false;
+        for (var j = 0; j < n; j++) {
+          var v = self._emaValAt(it, i0 + j);
+          if (v == null || !isFinite(v)) { row[j] = null; continue; }
+          row[j] = v; any = true;
+        }
+        return any ? row : null;
       };
-
-      /* 1) 参考线与曲线都裁在副图矩形内 */
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(rp.x, rp.y, rp.w, rp.h);
-      ctx.clip();
-      if (this.showRSIZone) {
-        zone(this.rsi, vUp, true, this.rsiZoneUpColor || 'rgba(227,77,89,0.55)');
-        zone(this.rsi, vDn, false, this.rsiZoneDnColor || 'rgba(46,189,133,0.55)');
+      var A = rowOf(itA), B = rowOf(itB);
+      if (!A || !B) return [];               // 任一条在可见区没有值，交叉无从谈起
+      var pts = [];
+      for (k = 1; k < n; k++) {
+        var a0 = A[k - 1], b0 = B[k - 1], a1 = A[k], b1 = B[k];
+        if (a0 == null || b0 == null || a1 == null || b1 == null) continue;
+        var d0 = a0 - b0, d1 = a1 - b1;
+        if (!d0 || !d1) continue;                  // 某根上两线正好重合：不当交叉
+        if ((d0 > 0) === (d1 > 0)) continue;        // 同号 = 没穿过去
+        var t = d0 / (d0 - d1);
+        if (!(t >= 0 && t <= 1)) continue;
+        var p = a0 + (a1 - a0) * t;
+        if (!isFinite(p)) continue;
+        var x = this.x(i0 + k - 1) + this.cw * t;
+        var y = this.y(p);
+        if (!isFinite(x) || !isFinite(y)) continue;
+        var dup = false;
+        for (var q = 0; q < pts.length; q++) {
+          if (Math.abs(pts[q].x - x) < 4 && Math.abs(pts[q].y - y) < 4) { dup = true; break; }
+        }
+        if (!dup) pts.push({ x: x, y: y });
       }
-      hline(50, colDn, [4, 4], 0.5);
-      hline(vUp, colUp, [], 0.85);
-      hline(vDn, colDn, [], 0.85);
-      if (this.rsi && this.rsi.length) {
-        /* 先信号线（下层）后主线（上层）：交叉处主线保持清晰、不被盖住 */
-        if (this.showRSISig) this._paneLine(this.rsiSig, colSig, 1.2, function (v) { return self.rsiY(v); });
-        this._paneLine(this.rsi, colLine, 1.4, function (v) { return self.rsiY(v); });
-      }
-      ctx.restore();
-
-      /* 2) 与上方窗格之间的分隔线（画在两块之间的留缝正中） */
-      this._paneDivider(rp, rp.y - this.RSI_PANE_GAP / 2);
-
-      /* 3) 左上角指标名。
-       * ★ 右侧不再标任何数值（2026-10-10 需求）：副图右边既没有 70 / 50 / 30 刻度，
-       *   也没有最新值的着色标签 —— 副图里只有曲线与轨道本身，右侧干干净净。
-       *   主图价格轴的右侧刻度不受影响。 */
-      ctx.save();
-      ctx.textAlign = 'left';
-      ctx.fillStyle = colLine;
-      var legend = 'RSI ' + this.rsiLen + ' close';
-      ctx.fillText(legend, rp.x + 8, rp.y + 10);
-      if (this.showRSISig) {                    // 信号线开着就并排写出它的说明，各用自己的线色
-        ctx.fillStyle = colSig;
-        ctx.fillText('MA ' + this.rsiSigLen, rp.x + 8 + ctx.measureText(legend).width + 10, rp.y + 10);
-      }
-      ctx.restore();
+      return pts;
     },
-
-    /* 窗格之间的分隔线（主图↔RSI、RSI↔MACD 共用）：
-     * 画在留缝正中，用独立的 paneDivider 色槽、**不走 C.axis**（后者与底色糊成一片）。
-     * +0.5 对齐像素中心，1px 的线才不会被抗锯齿糊成两像素灰边。 */
-    _paneDivider: function (box, y) {
+    _emaCrossMark: function (pp, i0, i1) {
+      if (!this.showEmaCross) return;
+      var pts = this._emaCrossPts(i0, i1);
+      if (!pts.length) return;
       var ctx = this.ctx;
+      /* 2026-11-21 追加需求（用户：「不要光晕效果，而且点太大了，小一些，简单一些」）：
+       *   ★ 只画一颗实心小圆 —— 没有光晕、没有过渡层、没有描边。就是「两线这儿交了一下」的记号。
+       *   半径 clamp(cw × 0.19, 1.2, 2.6)：cw 默认 7~9 时直径 2.7~3.4px，
+       *   一眼看得见，却仍**比一根 K 线的实体宽度（cw×0.7）窄得多**，压在行情上也盖不住走势。
+       * 配色随底色亮度切：深底亮金 / 浅底深金，白底和夜底都分得开。 */
+      var r = clamp(this.cw * 0.19, 1.2, 2.6);
+      var lightBg = luminance(C.bg) > 0.45;
+      var core = lightBg ? '#c98600' : '#ffe066';
+      var hasArc = typeof ctx.arc === 'function';
       ctx.save();
-      ctx.strokeStyle = C.paneDivider;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([]);
-      var gy = Math.round(y) + 0.5;
       ctx.beginPath();
-      ctx.moveTo(box.x - 0.5, gy);
-      ctx.lineTo(box.x + box.w + 0.5, gy);
-      ctx.stroke();
+      ctx.rect(pp.x, pp.y, pp.w, pp.h);
+      ctx.clip();
+      ctx.fillStyle = core;
+      for (var i = 0; i < pts.length; i++) {
+        var x = pts[i].x, y = pts[i].y;
+        /* 有 arc 就画真圆，桩里没有 arc 时退化成方点（不报错、断言照常） */
+        ctx.beginPath();
+        if (hasArc) ctx.arc(x, y, r, 0, Math.PI * 2);
+        else ctx.rect(x - r, y - r, r * 2, r * 2);
+        ctx.fill();
+      }
       ctx.restore();
+      return pts.length;
     },
 
-    /* ---------------- MACD 副图渲染（2026-10-11） ----------------
-     * 自下而上：柱状（DIF − DEA，正值红 / 负值绿）→ 零轴虚线 → DEA 线 → DIF 线
-     *          → 与上方窗格的分隔线 → 左上角图例「MACD 12 26 9」+ DEA。 */
-    _macdView: function (pl) {
+    /* ---------------- MACD 副图渲染（2026-11-25 G155；2026-11-29 G172 精简） ----------------
+     * 只有两样东西：**零轴 + MACD 线（快线）**。柱状图（四档色）与信号线已按用户要求删除。
+     * 值域只按**可见区间**算（与主图 autoRange 同一套思路）：左右平移 / 缩放时副图自动重新适配；
+     * 0 恒被括进值域 —— 否则曲线会被整片裁掉，看不出它此刻在零轴上方还是下方。
+     * 线宽固定 1px（与本项目所有指标线、K 线影线同一口径，G138/G139 定稿）。 */
+    _macdPaneDraw: function () {
       var mp = this.macdPane;
       if (!mp) return;
-      var ctx = this.ctx;
-      var colDif = this.macdDifColor || '#42a5f5';
-      var colDea = this.macdDeaColor || '#ffa726';
-      var colUp = this.macdUpColor || '#e34d59';
-      var colDn = this.macdDnColor || '#2ebd85';
-      var self = this;
+      var ctx = this.ctx, self = this;
+      var seq = this._macdSeq();
       var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
-      var yZero = Math.round(this.macdY(0)) + 0.5;
+      var i, v;
+      /* 两个色在函数入口一次解析（G157）：面板改色只写 macd.col，绘制侧不再有第二份常量。 */
+      var cLine = this.macdLineColor();
+      var cZero = this.macdZeroColor();          // 零轴（G162）：col.zero 为空＝跟随轴线色
+
+      /* ① 值域：可见区间内快线的极值，并把 0 括进来 */
+      var lo = 0, hi = 0, any = false;
+      for (i = i0; i <= i1; i++) {
+        v = seq.macd[i];
+        if (v == null || !isFinite(v)) continue;
+        any = true;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (!any) { lo = -1; hi = 1; }
+      if (hi - lo < 1e-9) {
+        var pad0 = Math.max(1e-6, Math.abs(hi) * 0.5);
+        lo -= pad0; hi += pad0;
+      }
+      var pd = (hi - lo) * 0.08;
+      lo -= pd; hi += pd;
+      this._macdLo = lo; this._macdHi = hi;
+      var span = hi - lo;
+      var yOf = function (p) { return mp.y + (hi - p) / span * mp.h; };
+      var y0 = yOf(0);
 
       ctx.save();
       ctx.beginPath();
       ctx.rect(mp.x, mp.y, mp.w, mp.h);
       ctx.clip();
 
-      /* 1) 柱状：从零轴画到柱值，正值红、负值绿（沿用涨红跌绿的口径）。
-       *    宽度跟着 K 线宽度走但留出间隙，密集时不至于连成一整片色块。 */
-      var bw = Math.max(1, Math.round(Math.min(this.cw * 0.6, 6)));
-      for (var i = i0; i <= i1; i++) {
-        var h = this.macdHist[i];
-        if (h == null || !isFinite(h)) continue;
-        var yv = this.macdY(h);
-        var top = Math.round(Math.min(yv, yZero));
-        var bot = Math.round(Math.max(yv, yZero));
-        ctx.fillStyle = h >= 0 ? colUp : colDn;
-        ctx.fillRect(Math.round(this.x(i) - bw / 2), top, bw, Math.max(1, bot - top));
-      }
-
-      /* 2) 零轴：MACD 的基准线，压在柱状之上才看得清 */
-      ctx.strokeStyle = C.axisText;
-      ctx.globalAlpha = 0.55;
+      /* ② 零轴：那条「在零轴上方 / 下方」的界线永远看得见。
+       *    G162：颜色由面板的「零轴」色槽决定（默认＝轴线色，与从前一致）。 */
+      ctx.strokeStyle = cZero;
       ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
+      ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.moveTo(mp.x, yZero);
-      ctx.lineTo(mp.x + mp.w, yZero);
+      var yz = Math.round(y0) + 0.5;
+      ctx.moveTo(mp.x, yz); ctx.lineTo(mp.x + mp.w, yz);
       ctx.stroke();
-      ctx.globalAlpha = 1;
 
-      /* 3) 先 DEA（下层）后 DIF（上层）：交叉处 DIF 保持清晰，与 RSI 主/副线同一套层序 */
-      this._paneLine(this.macdDea, colDea, 1.2, function (v) { return self.macdY(v); });
-      this._paneLine(this.macdDif, colDif, 1.4, function (v) { return self.macdY(v); });
+      /* ③ MACD 线（快线）：颜色上面已解析好（cLine 的「自动」按底色亮度取，
+       *    深底提亮成 #42a5f5，否则 #2962ff 会糊进背景）。 */
+      ctx.strokeStyle = cLine;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      var started = false;
+      for (i = i0; i <= i1; i++) {
+        var w = seq.macd[i];
+        if (w == null || !isFinite(w)) { started = false; continue; }
+        var xx = self.x(i), yy = yOf(w);
+        if (!started) { ctx.moveTo(xx, yy); started = true; }
+        else ctx.lineTo(xx, yy);
+      }
+      ctx.stroke();
       ctx.restore();
 
-      /* 4) 与**上方窗格**的分隔线：上面是 RSI 就走副图区内部的窄缝，
-       *    RSI 没开（MACD 独占副图区）时走主图那条宽缝。 */
-      var gapUp = (this.showRSI && this.rsiPane) ? this.MACD_PANE_GAP : this.RSI_PANE_GAP;
-      this._paneDivider(mp, mp.y - gapUp / 2);
-
-      /* 5) 左上角图例 —— 右侧与 RSI 副图同一口径：不标任何数值 */
+      /* ④ 右侧轴栏读数 + 与主图之间的 1px 分隔线 */
+      var step = niceStep(span, Math.max(2, Math.floor(mp.h / 34)));
+      var start = Math.ceil(lo / step) * step;
       ctx.save();
+      ctx.fillStyle = C.axisText;
       ctx.textAlign = 'left';
-      ctx.fillStyle = colDif;
-      var legend = 'MACD ' + this.macdFast + ' ' + this.macdSlow + ' ' + this.macdSig;
-      ctx.fillText(legend, mp.x + 8, mp.y + 10);
-      ctx.fillStyle = colDea;
-      ctx.fillText('DEA ' + this.macdSig, mp.x + 8 + ctx.measureText(legend).width + 10, mp.y + 10);
+      for (var t = start, guard = 0; t <= hi + 1e-9 && guard < 40; t += step, guard++) {
+        var ty = yOf(t);
+        if (ty < mp.y + 8 || ty > mp.y + mp.h - 2) continue;   // 贴边的读数不画，免得压到分隔线
+        ctx.fillText(this._fmtInd(t, step), mp.x + mp.w + 7, ty);
+      }
       ctx.restore();
+
+      ctx.strokeStyle = C.gridStrong;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      var ysep = Math.round(mp.y - 3) + 0.5;
+      ctx.moveTo(mp.x, ysep); ctx.lineTo(mp.x + mp.w, ysep);
+      ctx.stroke();
+      return { lo: lo, hi: hi, n: Math.max(0, i1 - i0 + 1) };
     },
 
     barAt: function (x) {
@@ -1152,7 +1435,8 @@
 
       var pl = this.plot, pp = this.pricePane;
 
-      this._daySeparators(pl, pp);   // 先定交易日分割线与日期标注，时间刻度随后避让
+      /* 交易日分割线：有副图时竖线一路画到底（跨主图 + 副图），日期仍标在整块绘图区底部 */
+      this._daySeparators(pl, this.macdPane ? pl : pp);
       this._timeGrid(pl);
       this._priceGrid(pp);
       /* 左侧留白：顶到可看边界时，边界左侧一律不画行情内容（K 线 / EMA / 持仓浮盈 / 画线），
@@ -1161,14 +1445,23 @@
       if (cut > 0) { ctx.save(); ctx.beginPath(); ctx.rect(cut, 0, this.w - cut, this.h); ctx.clip(); }
       this._candles(pp);
       this._emaLine(pp);
+      /* ZigZag（G183 起）：叠在 K 线与均线之上、画线层之下 —— 它是指标，不是画线。 */
+      this._zzDraw(pp);
+      /* MACD 副图（G155）：同样在 leftCut 裁剪里 —— 左侧留白区内不画任何行情内容。
+       * 放在均线之后：两个 pane 互不重叠，先后只影响同一帧里的绘制顺序。 */
+      this._macdPaneDraw();
       if (this.overlaysRender) this.overlaysRender(ctx, this);
       if (this.drawingsRender) this.drawingsRender(ctx, this);
-      /* RSI 副图同样受「左侧留白不画行情」约束，所以放在同一处裁剪内 */
-      this._rsiView(pl);
-      this._macdView(pl);
       if (cut > 0) ctx.restore();
       this._nowLine(pl);
       if (this.mouse) this._crosshair(pl);
+      /* 回退竖线（G161）：画在十字光标之后 —— 回退态下 app 会把 this.mouse 置空，
+       * 两者本来也不会同时出现；放在这里是为了让它永远压在行情与画线之上。 */
+      if (this.rewindIdx != null) this._rewindLine(pl);
+      /* 画线层的轴栏价位标签（G150，2026-11-24）：由调用方挂上来，**必须画在十字光标之后** ——
+       * 点中一条水平射线的那一刻，光标正好停在这条线的价位上，两个标签会重叠；
+       * 要读到的是「这条线自己的价格」，所以它得压在光标标签（与最新价标签）上面。 */
+      if (this.axisTagRender) this.axisTagRender(ctx, this);
       /* 外框（左 / 下那一圈 1px 实线）已按需求撤掉（2026-10-19）：没有边框托底，画面更透气 */
     },
 
@@ -1200,16 +1493,24 @@
 
     _fmtTime: function (t) {
       var d = new Date(t);
+      /* 周几放在最前方（2026-12-02 用户要求）。时间轴刻度与十字光标的时间标签共用这个格式，
+       * 两处自然一致，不会出现「轴上带周几、光标上不带」。 */
+      var wk = fmtWeek(t) + ' ';
       if (this.interval < 86400000) {
-        return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+        return wk + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
       }
-      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+      return wk + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
     },
 
     _timeGrid: function (pl) {
       var ctx = this.ctx;
       var vc = this.visibleCount();
-      var step = niceIndexStep(Math.max(1, Math.ceil(64 / this.cw)));
+      /* 步长不再按固定 64px 估：标签前面多了「周X 」之后宽度涨了约 1/3，
+       * 固定基数会让相邻刻度贴在一起。改成**实测一条标签的宽度**（+12px 间隙）再换算成根数，
+       * 取整仍交给 niceIndexStep；64 作下限，保证不至于因为测到短样本反而变密。 */
+      var sIdx = Math.min(this.maxIndex, Math.max(this.firstVisibleIndex(), 0));
+      var sW = (this.data[sIdx] ? ctx.measureText(this._fmtTime(this.data[sIdx].t)).width : 64) + 12;
+      var step = niceIndexStep(Math.max(1, Math.ceil(Math.max(64, sW) / this.cw)));
       var first = Math.ceil(this.offset / step) * step;
       var dayLbl = this._dayLabelX || [];      // 交易日日期标注的位置，避让不入画
       ctx.textAlign = 'center';
@@ -1221,9 +1522,15 @@
         var x = this.x(i);
         if (x < pl.x || x > pl.x + pl.w) continue;
         var hit = false;
-        for (var q = 0; q < dayLbl.length; q++) if (Math.abs(dayLbl[q] - x) < 34) { hit = true; break; }
+        /* 避让半径跟着标签实际宽度走（旧值 34 是按「MM-DD HH:MM」的半宽拍的） */
+        for (var q = 0; q < dayLbl.length; q++) if (Math.abs(dayLbl[q] - x) < sW / 2 + 22) { hit = true; break; }
         if (hit) continue;                      // 让日期标注独占该处，避免两行字重叠
-        ctx.fillText(this._fmtTime(this.data[i].t), x, pl.y + pl.h + 12);
+        var lbl = this._fmtTime(this.data[i].t);
+        /* 边缘那一条本来是居中画、左右各裁掉半截 —— 标签加宽后，被裁掉的正好是「周X」。
+         * 把文字横坐标钳进绘图区（两侧各留 2px），保证一条都读得全；刻度本身的位置不动。 */
+        var halfW = ctx.measureText(lbl).width / 2;
+        var tx = Math.min(Math.max(x, pl.x + halfW + 2), pl.x + pl.w - halfW - 2);
+        ctx.fillText(lbl, tx, pl.y + pl.h + 12);
       }
       ctx.textAlign = 'left';
     },
@@ -1303,6 +1610,73 @@
       ctx.restore();
     },
 
+    /* 右侧轴栏的价格标签（G150，2026-11-24）：给画线层调用 —— 选中「水平射线」时
+     * 在价格轴上标出它所在位置的价位（锁定后拖不动，只能靠这条标签读数）。
+     * 几何 / 字号与上面「最新价」「十字光标」两个标签完全一致（贴 plot 右缘 +2、高 18、
+     * 文字内缩 7、11px）；底色用调用方给的颜色（= 那条线自己的颜色，与线一眼对得上），
+     * 字色按底色亮度自动取深 / 浅，浅色线（黄 / 青）也读得清。
+     * 返回是否真的画了：价位不在可视区内 ⇒ false，轴栏不留悬空标签。 */
+    drawPriceTag: function (ctx, price, color) {
+      var p = Number(price);
+      if (!isFinite(p) || !color) return false;
+      var pl = this.plot;
+      var y = this.y(p);
+      if (!(y >= pl.y && y <= pl.y + pl.h)) return false;
+      var label = p.toFixed(this.priceDigits);
+      var dark = luminance(color) > 0.55;          // 浅底色 → 深字；深底色 → 白字
+      ctx.save();
+      ctx.font = '11px ' + FONT;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      var tw = ctx.measureText(label).width + 10;
+      ctx.fillStyle = color;
+      ctx.fillRect(pl.x + pl.w + 2, y - 9, tw, 18);
+      ctx.fillStyle = dark ? '#131722' : '#fff';
+      ctx.fillText(label, pl.x + pl.w + 7, y + 1);
+      ctx.restore();
+      return true;
+    },
+
+    /* ---------------- 回退竖线（G161，2026-11-26） ----------------
+     * 回退模式下把「当前指针指着的那一根 K 线」标出来：一条贯穿主图 + 副图的长竖线。
+     * 与十字光标刻意做出区分（否则用户分不清自己在挑起点还是在读数）：
+     *   · 十字光标 = 虚线 + 灰色 + 横线 + 右轴价格 + 底部时间；
+     *   · 回退竖线 = **实线 + 纯白 + 只有竖向**。
+     * ★ 2026-11-26 凭用户要求：**这条线上不带任何文字**（原底部时间标签已删）。
+     *   "指着哪一根"改由图例左侧那行时间/开高低收报出来 —— 那里本来就是读数区，
+     *   再在盘面上压一个标签，既挡 K 线又和十字光标的时间标签混在一起。
+     * 线宽固定 1px（与全局画线口径一致，不随缩放变粗）。
+     * 只画在绘图区里（横向按 plot 裁剪）：右侧价格轴、左侧留白区都不画 ——
+     * 竖线要落在一根真实 K 线上，落到留白里等于指着空气。 */
+    _rewindLine: function (pl) {
+      if (!this.data.length) return;
+      var i = clamp(Math.round(this.rewindIdx), 0, this.data.length - 1);
+      var ctx = this.ctx;
+      var x = Math.round(this.x(i)) + 0.5;      // +0.5 压在设备像素中心，1px 才不会发虚
+      var mp = this.macdPane || this.pricePane; // 有副图就一路画到副图底部
+      var y0 = pl.y, y1 = mp.y + mp.h;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pl.x, 0, pl.w, this.h);
+      ctx.clip();
+      ctx.strokeStyle = REWIND_COLOR;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x, y1);
+      ctx.stroke();
+      /* 顶端一个小三角：竖线很长，视线容易从中段飘出去，给个"这是选点线"的头 */
+      ctx.fillStyle = REWIND_COLOR;
+      ctx.beginPath();
+      ctx.moveTo(x - 4, y0);
+      ctx.lineTo(x + 4, y0);
+      ctx.lineTo(x, y0 + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    },
+
     _crosshair: function (pl) {
       var ctx = this.ctx;
       var m = this.mouse;
@@ -1316,20 +1690,22 @@
       ctx.beginPath(); ctx.moveTo(x, pl.y); ctx.lineTo(x, pl.y + pl.h); ctx.stroke();
       ctx.restore();
 
-      /* 数值标签：鼠标落在副图里时改显该处的指标读数（底色跟随对应线色）——
-       * MACD 副图显示 DIF，RSI 副图显示 RSI，主图仍是价格。
-       * 这三条都只是**悬停读数**，不是常驻刻度：副图右侧的静态数值已按需求去掉。 */
-      var mp = this.macdPane, rp = this.rsiPane;
-      var inMacd = !!(mp && m.y >= mp.y);
-      var inRsi = !inMacd && !!(rp && m.y >= rp.y - this.RSI_PANE_GAP / 2);
-      var lp, labBg;
-      if (inMacd) { lp = this.macdAt(m.y).toFixed(4); labBg = this.macdDifColor || '#42a5f5'; }
-      else if (inRsi) { lp = this.rsiAt(m.y).toFixed(2); labBg = this.rsiColor || '#7e57c2'; }
-      else { lp = this.priceAt(m.y).toFixed(this.priceDigits); labBg = C.labelBg; }
-      ctx.fillStyle = labBg;
+      /* 数值标签（G155）：主图区报价格、MACD 副图区报该处的指标读数 ——
+       * 两个 pane 的纵轴不是同一个坐标系，若在副图里照报「价格」，
+       * priceAt() 会给出远超区间的胡话（比如负几千）。 */
+      var mp = this.macdPane;
+      var lp;
+      if (mp && m.y >= mp.y) {
+        var mlo = this._macdLo, mhi = this._macdHi;
+        var mv = mhi - (m.y - mp.y) / (mp.h || 1) * (mhi - mlo);
+        lp = this._fmtInd(mv, Math.abs(mhi - mlo) / 4);
+      } else {
+        lp = this.priceAt(m.y).toFixed(this.priceDigits);
+      }
+      ctx.fillStyle = C.labelBg;
       var w = ctx.measureText(lp).width + 10;
       ctx.fillRect(pl.x + pl.w + 2, y - 9, w, 18);
-      ctx.fillStyle = (inMacd || inRsi) ? '#fff' : C.labelText;
+      ctx.fillStyle = C.labelText;
       ctx.textAlign = 'left';
       ctx.fillText(lp, pl.x + pl.w + 7, y + 1);
 
@@ -1347,6 +1723,26 @@
       }
     }
   };
+
+  /* ---- 旧字段兼容层（2026-11-13）----
+   * 多条均线上线后，showEMA / emaLen / emaColor 这三个老名字统一映射到**第一条**：
+   * 「指标」面板上那套静态控件管的仍然是第一条，自动化与回归用例也照旧读这三个名字。
+   * 写到 emaLen 会走 setEMA（钳制 + 重算），与以前的语义逐字一致。 */
+  Object.defineProperty(KLineChart.prototype, 'showEMA', {
+    get: function () { var e = this.emas && this.emas[0]; return !!(e && e.on); },
+    set: function (v) { var e = this.emas && this.emas[0]; if (e) e.on = !!v; },
+    configurable: true
+  });
+  Object.defineProperty(KLineChart.prototype, 'emaLen', {
+    get: function () { var e = this.emas && this.emas[0]; return e ? e.len : 20; },
+    set: function (v) { this.setEMA({ len: v }); },
+    configurable: true
+  });
+  Object.defineProperty(KLineChart.prototype, 'emaColor', {
+    get: function () { var e = this.emas && this.emas[0]; return e ? e.color : '#ffd700'; },
+    set: function (v) { this.setEMA({ color: v }); },
+    configurable: true
+  });
 
   global.KLineChart = KLineChart;
   global.ChartConst = C;                       // 当前生效的调色板（会被用户配色改写）

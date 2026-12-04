@@ -8,7 +8,7 @@
  *   · 自定义：系统取色器 / 手填 #hex，回车生效，「加入常用」顺手收藏
  *
  * 选中的颜色仍然写回原 input（改 value + 派发 input 事件），
- * 所以 app.js 里既有的同步（syncRsiUI / applyTheme / syncToolUI）与存档逻辑一行都不用改。
+ * 所以 app.js 里既有的同步（applyEma / applyTheme / syncToolUI）与存档逻辑一行都不用改。
  * ========================================================= */
 (function (global) {
   'use strict';
@@ -30,11 +30,11 @@
   ];
 
   /* 需要接上调色板的取色控件（新增颜色项时把 id 加进这张表；
+   * 2026-11-19：RSI / MACD 副图下线，那八个色槽的 id 一并移除；
    * 真实浏览器里还会再扫一遍 input[type=color] 兜底，所以漏了也不会没人管） */
   var TARGET_IDS = [
     'colorPick',
-    'colEma', 'colRsiLine', 'colRsiUp', 'colRsiDn', 'colRsiSig',
-    'colMacdDif', 'colMacdDea', 'colMacdUp', 'colMacdDn',
+    'colEma',
     'colBg', 'colCandleUp', 'colCandleDn', 'colBorderUp', 'colBorderDn', 'colWickUp', 'colWickDn'
   ];
 

@@ -142,11 +142,21 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .toolbar .period-box{height:20px;padding:0 5px;flex:0 0 auto;}
 .toolbar .period-box select{min-width:66px;height:17px;font-size:9.5px;}
 .toolbar .period-box .lbl{font-size:8.5px;}
-
 /* ================= 主体 ================= */
 .main{flex:1;display:flex;min-height:0;}
 .chart-wrap{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--panel);position:relative;}
 .chart-wrap.fs{position:fixed;inset:0;z-index:60;}
+/* ---- 全屏专用入口（2026-11-23 G147）----
+   原生全屏（requestFullscreen）只渲染 fullscreen 元素及其子树，顶栏的「指标」按钮
+   不在其中 ⇒ 全屏后指标面板彻底没有入口。工具栏里的备用按钮靠这两条规则只在该态出现，
+   平时 display:none 不占宽度（工具栏是单行布局，多一个常驻按钮会挤压既有内容）。
+   两种全屏都要覆盖：:fullscreen = 原生全屏；.chart-wrap.fs = API 不可用时的降级全屏。 */
+.fs-only{display:none;}
+.chart-wrap:fullscreen .fs-only{display:inline-flex;align-items:center;}
+.chart-wrap.fs .fs-only{display:inline-flex;align-items:center;}
+/* JS 维护的同一判据（updateFsButton 里 toggle('fs-on')）：isFullscreen() 认 webkit 前缀，
+   而老 WebKit 不认 :fullscreen —— 这条才是跨浏览器都成立的那一道。 */
+.chart-wrap.fs-on .fs-only{display:inline-flex;align-items:center;}
 
 /* ---- 工具栏 ----
    2026-10-10（第二次改版）：需求由「放不下就折行」改为「**单行完整展示、不换行、不溢出**」。
@@ -217,6 +227,40 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   text-shadow:0 1px 2px rgba(0,0,0,.6);letter-spacing:.01em;
 }
 .legend b{font-weight:600;color:var(--text);}
+/* 标签里的「高 / 低」（2026-11-19）：整组沿用 .legend 的暗色，数值走上面那条 .legend b
+   的亮色加粗；这里只补一句不换行 —— 否则窗口一窄就断成「高 3598.83」/「低 3550.21」两行。 */
+.legend .lg-hl{white-space:nowrap;}
+
+/* ---- 图例里的快捷开关芯片（EMA 2026-11-29 G171/G171b）----
+   左上角就剩这一颗芯片，**只有一颗键、只做一件事**：EMA 全部显示 / 全部隐藏。
+   （G171b 当天定口：具体几根、各自周期颜色回指标面板调，这里不掺和 ⇒ ▾ 与逐条列表已撤）
+   ★ 2026-11-30（G177）：同款的 MACD 芯片当天加、当天按用户要求撤掉了 ——
+     副图显示 / 隐藏只认顶栏「指标」面板里那颗 MACD 开关，左上角不再有第二颗芯片。
+   ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
+     所以这里必须把 .lg-ema 重新打开 auto —— 否则芯片根本点不到。
+     打开后芯片那一小块会吞掉鼠标事件（十字光标在那儿停住），
+     这是可接受的最小代价：挪开就恢复。
+   ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
+.legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
+.legend .lg-ema{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
+/* 2026-12-01（G184）：图例行首现在并排两颗芯片（EMA / ZIG），靠这条把它们隔开 4px；
+   仍是 flex:0 0 auto，图例文本怎么变长都推不动它们。 */
+.legend .lg-ema + .lg-ema{margin-left:4px;}
+.lg-ema-btn{
+  display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
+  border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
+  color:var(--text-mute);font-size:9.5px;font-weight:600;letter-spacing:.05em;
+  cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s,opacity .12s;
+}
+.lg-ema-btn:hover{background:var(--panel-3);border-color:var(--line-strong);}
+/* 芯片里的「线」图标：开着＝第一条均线的实际颜色（JS 写 background）；
+   关掉时清掉内联色、退回 currentColor 的暗灰，配合整颗芯片变暗。 */
+.lg-ema-ic{display:inline-block;width:10px;height:2px;border-radius:1px;background:currentColor;}
+.lg-ema.on .lg-ema-btn{color:var(--text);border-color:var(--line-strong);background:var(--panel-2);opacity:1;}
+/* 关掉的状态要「一眼可辨」：文字转灰 + 整颗压到 55% + 图标只剩一丝。
+   文案恒定（EMA / MACD，都不报条数 / 参数），所以状态全靠这三处颜色 / 明暗表达。 */
+.lg-ema.off .lg-ema-btn{color:var(--text-mute);border-color:var(--line);opacity:.55;}
+.lg-ema.off .lg-ema-ic{opacity:.3;}
 .drop-hint{
   position:absolute;inset:8px;border:2px dashed var(--accent);border-radius:6px;
   background:var(--accent-soft);color:var(--accent);display:none;
@@ -286,13 +330,19 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .rp:hover{background:var(--panel-3);color:var(--text);border-color:var(--line-strong);}
 .rp:active{transform:translateY(.5px);}
 .rp.wide{padding:0 8px;font-size:10.5px;}
+/* 回退按钮（2026-11-26）：待选态常亮（琥珀），不可用（持仓 / 没有可退的 K 线）时置灰。
+   :disabled 的几条规则必须排在 :hover 之后 —— 选择器权重相同，排在前面会被悬停高亮盖掉，
+   鼠标一放上去又亮起来，看着像还能点。 */
+.rp.on{background:rgba(240,160,32,.18);color:var(--warn);border-color:var(--warn);}
+.rp:disabled{opacity:.5;cursor:not-allowed;background:var(--panel-2);color:var(--text-mute);border-color:var(--line);}
+.rp:disabled:hover{background:var(--panel-2);color:var(--text-mute);border-color:var(--line);}
 /* 2026-09-24 六次调整：自动播放功能整体删除 —— ▶ 按钮（.rp.primary 两条规则）、
    播放中的 .playing 光晕、10x 倍速全部移除，回放条上再没有任何「播放」类控件；
    可点的按钮只剩右侧「🎲 随机起点」。五次调整删掉的是 ⏮ 回到起点 / ⏭ 下一根 /
    .speeds 四个倍速档 / .rp-info 时间信息 / .status 播放状态文本。
    右侧一簇「随机起点 / 起始日期」仍靠分隔条的 margin-left:auto 推到最右（见上），
    回放条保持单行。 */
-/* ---- 起始日期：原生日期框 + 随日历浮出的「一日 / 全部」选项（2026-09-24 四次调整） ----
+/* ---- 起始日期：原生日期框 + 随日历浮出的「之前 / 全部」选项（2026-09-24 四次调整；2026-11-22 两档定稿） ----
    日期选择仍是浏览器原生控件（弹层自带「年 → 月 → 日」逐层逐级切换，不可扩展）；
    两个选项改成紧贴日期框上方的浮条（原因见下）—— 点开日期控件（聚焦 = 系统日历弹出）时出现、
    选完日期或失焦（日历关闭）时消失，相当于挂在日历弹层上，平时不占工具栏宽度。 */
@@ -303,7 +353,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .mini input[type="date"]::-webkit-calendar-picker-indicator{
   opacity:1;cursor:pointer;margin-left:2px;
 }
-/* 日期跳转的「可看范围」两档：一日 / 全部 —— 只作用于「下一次」日期跳转。
+/* 日期跳转的「显示模式」两档：之前 / 全部 —— 只作用于「下一次」日期跳转。
    绝对定位：不参与工具栏排布，收起后工具栏仍是原来的单行。
    ★ 放在日期框**上方**：系统日历弹层是浏览器原生顶层控件、会盖住日期框下方整块区域
      （2026-09-24 真机实测：弹层上沿距日期框下沿仅 ~2px，浮条放下面就完全看不见），
@@ -429,7 +479,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .fav-rate{margin-left:5px;}
 .fav-rate.none{color:var(--text-mute);}
 .fav-member-list{margin-top:5px;border-top:1px solid var(--line-soft);padding-top:4px;}
-/* 成员条目 = 两段式：① 方向标签 + 盈亏百分比 + 备注画笔 + 移出按钮（单行不折）；② 备注（仅在已写备注时出现）。
+/* 成员条目 = 两段式：① 方向标签 + 盈亏点数 + 复盘画笔 + 移出按钮（单行不折）；② 备注（仅在已写备注时出现）。
    2026-09-20 需求：历史交易的备注要在收藏夹里能看到、能展开收起、也能就地编辑，故备注独占一行。 */
 .fav-member{
   display:flex;flex-direction:column;gap:1px;cursor:pointer;
@@ -472,10 +522,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* 收藏夹侧的复盘入口：与历史侧 .rv-box 同款，只是嵌在成员条目的备注位置上 */
 .fav-rv-box{margin:1px 0 2px 22px;}
 .fav-rv-box textarea{min-height:44px;}
-/* 收藏夹成员里再窄一档（比侧栏还少 22px 缩进）：锁定块内边距与字号各收一点，
- * 六段才不会被挤成一条竖条（2026-10-27 与历史侧同步后新增） */
-.fav-rv-box .rv-lock{padding:5px 6px;margin-bottom:5px;}
-.fav-rv-box .rv-lock-row{font-size:10.5px;}
 /* .fav-empty（空收藏夹占位文案）已于 2026-09-20 按用户要求删除 */
 /* 弹窗内的名称输入行 */
 .fav-rm{
@@ -566,13 +612,44 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 }
 /* 当日胜率：与「N 笔」同栏同字号，仅用轻微亮色区分，保证分组头单行不折行 */
 .hist-day-rate{margin-left:4px;color:var(--text-dim);white-space:nowrap;}
-/* 盈亏**只显示百分比**（2026-09-20 需求）：原先「金额 + (百分比)」两栏合并为一栏 ——
-   历史卡片与收藏夹成员行共用同一个 pnlPctTxt() 口径，两处列表显示完全一致。
-   定宽右对齐，缺 entry/qty 的旧记录留空占位，保证「画笔 / 星标」两列仍水平对齐。 */
+/* 盈亏**只显示点数**（G141 · 2026-11-22 取代百分比）：一栏「+8.2点」——
+   历史卡片与收藏夹成员行共用同一个 pnlPtsTxt() 口径，两处列表显示完全一致。
+   定宽右对齐，缺开 / 平仓价的旧记录留空占位，保证「画笔 / 星标」两列仍水平对齐。 */
 .hist-pnl{margin-left:auto;font-weight:600;font-size:11px;min-width:54px;text-align:right;}
+/* 盈亏比（R 倍数，2026-11-24 G148）：紧跟盈亏点数，格式 1R / 2.5R / -1R。
+   定宽右对齐 —— 倍数位宽不一（2R / 10.5R），定宽才不会把后面的画笔 / 星标推得忽左忽右。
+   「待填」是盈利单还没填的状态：可点（打开平仓面板补填），用虚线提示它是个入口。 */
+/* 盈亏点数 ↔ 盈亏比的分隔（2026-11-24）：一条 10px 竖细线，两边各留 8px 空白
+   （卡片本身还有 4px gap，所以竖线离点数 8px、离倍数 8px，左右等距）。
+   竖线用绝对定位的 ::before 画，**不用 border-left** —— 边框高度会被行高带着走、也会撑高卡片，
+   而这两栏是「+2.5」和「2.5R」两个并排的数字，需要的是一条短而居中、只做分栏提示的线。
+   留白替代原来的 margin-left:6px（13 − 6 = 净增 7px，卡片左侧 margin-left:auto 还有富余），
+   后面「画笔 / 星标」两列的落点基本不动。
+   ★**定宽 38px（不是 min-width）**：这一栏是右锚定的 flex 项，宽度一随文本伸缩
+   （「5R」13px / 「2.5R」21.7px / 「待填」22px），它的左边缘就跟着忽左忽右，
+   挂在它左边缘上的竖线自然**上下错位**（2026-11-24 用户反馈的正是这个）。
+   定宽后左边缘恒定 ⇒ 竖线一条直线、盈亏数字也右对齐在同一条线上。
+   38px = 内容 25px（「2.5R」21.7 + 余量）+ 留白 13px。 */
+.hist-r{
+  position:relative;flex:0 0 auto;font-size:11px;font-weight:600;width:38px;text-align:right;
+  padding-left:13px;margin-left:0;box-sizing:border-box;font-variant-numeric:tabular-nums;
+}
+.hist-r::before{
+  content:'';position:absolute;left:4px;top:50%;width:1px;height:10px;margin-top:-5px;
+  background:var(--line-strong);
+}
+/* 没有 R 值（缺开 / 平仓价的老记录，两栏都是空的）→ 收掉留白与竖线：
+   否则卡片右侧会孤零零挂一条线，看起来像个空栏。 */
+.hist-r.none{padding-left:0;}
+.hist-r.none::before{display:none;}
+.hist-r.need{
+  color:var(--warn);opacity:.9;cursor:pointer;
+  text-decoration:underline dotted;text-underline-offset:2px;
+}
+.hist-r.need:hover{opacity:1;}
 /* 【已移除】合并组角标 .hist-grp（2026-10-04 定稿）：
    被一次性合并结算的那几笔在历史列表里不做任何特殊标注、不单独区分展示，
-   与普通交易的卡片完全一致 —— 只保留「方向 + 盈亏百分比 + 画笔 + 星标」四件套。
+   与普通交易的卡片完全一致 —— 只保留「方向 + 盈亏点数 + 画笔 + 星标」四件套。
    记录里的 groupId / groupIdx / groupQty 仅作关联留档，不参与渲染，故此处样式一并删除。 */
 /* 星标（2026-09-20 改造）：不再是可点的「收藏」按钮，而是**收藏夹归类的派生指示** ——
    已归入任一收藏夹的记录显示金色实心★；未归类的记录**完全不渲染该元素**（既无空心☆、也不可点）。
@@ -620,6 +697,20 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .modal-head b{font-weight:600;}
 .modal-x{border:0;background:transparent;color:var(--text-mute);font-size:14px;padding:1px 5px;border-radius:var(--radius-sm);}
 .modal-x:hover{color:var(--text);background:var(--panel-3);}
+/* 指标面板顶部的「隐藏 / 显示指标」总开关（2026-11-19）。
+ * 靠右紧贴关闭按钮：modal-head 是 space-between，三个子元素时中间那个会飘到正中，
+ * 所以用 margin-left:auto 把它压到右侧。隐藏态加 .on 高亮，一眼看得出当前是藏着的。 */
+.ind-hide{
+  margin-left:auto;margin-right:6px;padding:2px 8px;font-size:11px;line-height:1.6;
+  border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
+  color:var(--text-mute);cursor:pointer;white-space:nowrap;
+}
+.ind-hide:hover{color:var(--text);border-color:var(--text-mute);}
+.ind-hide.on{color:#fff;border-color:var(--accent);background:var(--accent);}
+/* 隐藏态下顶栏「指标」按钮变灰，提示图表上的指标此刻是藏起来的 */
+#btnIndicator.is-hidden-ind{opacity:.55;}
+/* 全屏备用入口与顶栏那颗同一个变灰口径（隐藏指标时一起变淡，免得以为指标丢了） */
+#btnIndicatorFs.is-hidden-ind{opacity:.55;}
 .modal-body{padding:12px 14px;}
 .modal-foot{display:flex;gap:6px;align-items:center;padding:8px 14px;border-top:1px solid var(--line);}
 .modal-foot .spacer{flex:1;}
@@ -638,23 +729,33 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 
 /* ---- 斐波那契比例设置 ---- */
 .modal-sm{width:360px;}
-/* RSI 指标设置面板（2026-10-10）：左侧标签 + 右侧控件两列网格；
-   色块用原生 <input type=color>，与画线工具栏的颜色选择同一套外观。 */
-.rsi-on{display:flex;margin-bottom:9px;font-size:11px;}
-.rsi-grid{display:grid;grid-template-columns:auto 1fr;gap:7px 10px;align-items:center;}
-.rsi-grid>label{font-size:10.5px;color:var(--text-dim);}
-.rsi-num{
+/* 指标 / 外观面板的通用控件（2026-11-19 由原来的 rsi-* 改名）：
+   左侧标签 + 右侧控件两列网格；色块用原生 <input type=color>，
+   与画线工具栏的颜色选择同一套外观。 */
+.ind-on{display:flex;margin-bottom:9px;font-size:11px;}
+.ind-grid{display:grid;grid-template-columns:auto 1fr;gap:7px 10px;align-items:center;}
+.ind-grid>label{font-size:10.5px;color:var(--text-dim);}
+/* ★ 网格子项允许收缩（min-width:0）：input[type=number] / select 自带固有宽度
+ *   （number 默认约 170px），默认的 min-width:auto 会让它们把 1fr 撑破 —— 三组
+ *   「标签 + 输入框」挤一行时（ind-r3 / ind-r2），窄屏下面板一缩，最右边那格就会跑出面板。
+ *   加这一条之后列宽完全由网格说了算，控件上的 width:100% 才真的是「这一列多宽就多宽」。 */
+.ind-grid>*{min-width:0;}
+.ind-num{
   width:100%;height:24px;border:1px solid var(--line);border-radius:var(--radius-sm);
   padding:0 7px;background:var(--panel-2);color:var(--text);font-size:11px;
   font-variant-numeric:tabular-nums;transition:border-color .12s,box-shadow .12s;
 }
-.rsi-num:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(41,98,255,.16);outline:none;}
-.rsi-col{
-  width:100%;height:24px;padding:1px;border:1px solid var(--line);border-radius:var(--radius-sm);
-  background:var(--panel-2);cursor:pointer;
+.ind-num:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(41,98,255,.16);outline:none;}
+/* 色块（2026-11-27 G162 改版）：原来 width:100% 铺满一整列 —— 一个色块占一行、
+   又长又空，七个颜色排下来把面板撑得老高。现在统一是 **22px 方形**：
+   省掉大半横向空间，七个色还能两列并排。 */
+.ind-col{
+  width:22px;height:22px;padding:0;border:1px solid var(--line-strong);border-radius:5px;
+  background:var(--panel-2);cursor:pointer;justify-self:start;
+  -webkit-appearance:none;appearance:none;
 }
-.rsi-col::-webkit-color-swatch-wrapper{padding:0;}
-.rsi-col::-webkit-color-swatch{border:none;border-radius:2px;}
+.ind-col::-webkit-color-swatch-wrapper{padding:0;}
+.ind-col::-webkit-color-swatch{border:none;border-radius:4px;}
 /* 外观面板里的座右铭输入框（2026-10-19）：与其它输入框同一尺寸，占满整行 */
 .motto-inp{
   width:100%;height:24px;border:1px solid var(--line);border-radius:var(--radius-sm);
@@ -683,25 +784,89 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* ---- 快捷键设置（.km-row / .km-name / .km-key）已于 2026-10-10 整体删除：
         自定义快捷键功能连同工具栏「快捷键」按钮与设置弹窗一并移除，样式不再需要。 ---- */
 
-/* ---- RSI 副图分隔条（2026-10-10） ----
-   副图上边界那一条 9px 高的拖拽条：上下拖 = 压缩 / 拉伸副图高度，双击回到默认。
-   left/top/width 由 js/app.js 的 syncRsiSplit() 跟随副图矩形（chart.rsiPane）同步；
-    RSI 关闭或绘图区放不下副图时它自己 hidden。
-   ★ 副图区域没有任何「设置入口」了（原左上角悬停浮出的图标条已按用户要求取消），
-     指标设置统一走顶栏「指标」按钮 → #indModal。 */
-.rsi-split{
-  position:absolute;z-index:11;height:9px;cursor:ns-resize;background:transparent;
-}
-.rsi-split::before{
-  content:'';position:absolute;left:0;right:0;top:4px;height:1px;
-  background:var(--line-strong);opacity:0;transition:opacity .12s,background .12s;
-}
-.rsi-split:hover::before,.rsi-split.dragging::before{opacity:1;background:var(--accent);}
-
-/* 指标设置弹窗里的分组（EMA 一段、RSI 一段） */
-.ind-sec + .ind-sec{margin-top:12px;padding-top:11px;border-top:1px solid var(--line);}
+/* 指标设置弹窗里的分组（2026-11-19 起只剩 EMA 一段，规则保留给后续新增分组用）
+   2026-11-27（G162）改版：每段头顶多出「折叠箭头 + 标题 + 开关」这一行，见下。 */
+.ind-sec + .ind-sec{margin-top:10px;padding-top:9px;border-top:1px solid var(--line);}
 .ind-sec-t{font-size:11px;color:var(--text);font-weight:600;letter-spacing:.04em;margin-bottom:8px;}
-
+/* ---- 指标分组头（G162）：[⌄ 折叠] 标题 ................ [开关] ---- */
+.ind-sec-h{display:flex;align-items:center;gap:7px;min-height:20px;}
+/* 没有折叠箭头的组（均线交叉 / 十字光标）：补上和箭头同等宽度的左内边距，
+   四组的标题才能在一条竖线上对齐，不会一深一浅地缩进。 */
+.ind-sec-h.plain{padding-left:25px;}
+/* 组头里的标题不再自带下边距 —— 收起时这一行就是整段，留着下边距会白白多出一截 */
+.ind-sec-h .ind-sec-t{margin-bottom:0;flex:1 1 auto;min-width:0;}
+/* 折叠箭头：纯 CSS 画的 V 形，收起指右、展开指下。aria-expanded 就是唯一状态源
+   （app 侧只翻这个属性 + 对应的 body[hidden]，样式不必再记一份状态）。 */
+.ind-fold{
+  flex:0 0 auto;width:18px;height:18px;padding:0;border:0;border-radius:4px;
+  background:transparent;color:var(--text-mute);cursor:pointer;position:relative;
+  transition:color .12s;
+}
+.ind-fold::before{
+  content:'';position:absolute;left:6px;top:5px;width:5px;height:5px;
+  border-right:1.4px solid currentColor;border-bottom:1.4px solid currentColor;
+  transform:rotate(-45deg);transition:transform .16s ease;
+}
+.ind-fold:hover{color:var(--text);background:var(--panel-3);}
+/* 展开态指下。两个选择器认同一件事：.on 是 app 翻转的类（DOM 桩里也能验），
+   aria-expanded 是读屏用的属性 —— 同一个状态，不必二选一。 */
+.ind-fold[aria-expanded="true"]::before,
+.ind-fold.on::before{transform:rotate(45deg);}
+/* 可折叠的正文：收起用 hidden 属性（display:none），不占位也不参与 tab 序 */
+.ind-sec-b{margin-top:9px;}
+.ind-sec-b[hidden]{display:none;}
+/* ---- 开关（G162）：替代原来那排「☑ 显示 XXX」复选框 ---- */
+.sw{flex:0 0 auto;display:inline-flex;align-items:center;cursor:pointer;position:relative;}
+.sw input{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;}
+.sw-tr{
+  display:block;width:28px;height:15px;border-radius:8px;position:relative;
+  background:var(--panel-3);border:1px solid var(--line);
+  transition:background .14s,border-color .14s;
+}
+.sw-tr::after{
+  content:'';position:absolute;left:1px;top:1px;width:11px;height:11px;border-radius:50%;
+  background:var(--text-mute);transition:transform .14s,background .14s;
+}
+.sw input:checked + .sw-tr{background:var(--accent);border-color:var(--accent);}
+.sw input:checked + .sw-tr::after{transform:translateX(13px);background:#fff;}
+.sw input:focus-visible + .sw-tr{box-shadow:0 0 0 2px rgba(41,98,255,.28);}
+.sw:hover .sw-tr{border-color:var(--text-mute);}
+/* ---- 面板里的几种行式（G162 压缩行数；G172 收窄） ----
+   ind-r2：两个「标签 + 控件」一行（快线 / 慢线；振荡 MA / 占位）
+   ind-ema：单条均线的「周期 + 级别 + 颜色」
+   ind-colors：色块两列并排（G172 起 MACD 只剩两个色槽：MACD 线 / 零轴）
+   ★ ind-r3（三个数字框一行）2026-11-29 随 MACD 的「信号」周期一起删掉了 ——
+     那一行现在只有快线 / 慢线两对，用 ind-r2 就够。别再往面板上加三列的行式。 */
+.ind-grid.ind-r2{grid-template-columns:auto 1fr auto 1fr;gap:7px 8px;}
+.ind-grid.ind-ema{grid-template-columns:auto 52px auto 1fr auto 22px;gap:7px 8px;}
+/* 色块排成「标签 + 方块」两列。★ justify-content:start 是关键：auto 轨道默认会把剩余
+   空间全吃掉，于是右列那颗方块被推到面板最右边、与自己的标签隔着一大片空白（2026-11-27
+   真机截图里正是这样）。改成靠左排，两列紧挨着，一眼看得出哪个方块配哪个标签。 */
+.ind-grid.ind-colors{grid-template-columns:auto 22px auto 22px;gap:6px 10px;margin-top:9px;justify-content:start;}
+/* 空占位（某行右半留白用）：只占网格位置，不撑宽 */
+.ind-gap{display:block;}
+/* 方形色块要求包装层也是 22px —— .pal-wrap 默认 width:100%，这里按用途收窄
+   （只有指标面板的色卡要方，别处的取色控件不受影响） */
+.ind-grid.ind-colors .pal-wrap,
+.ind-grid.ind-ema .pal-wrap{width:22px;height:22px;}
+/* 多条 EMA 均线（2026-11-13）：一行一条 —— 左上是「勾选 + EMA N」，右侧两列网格放
+   周期 / 级别 / 颜色，右上角一个删除叉。第一条不可删（它是面板上的静态控件），
+   所以删除键只出现在动态行里。 */
+.ema-row{position:relative;padding:2px 0 4px;}
+.ema-row + .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
+.ema-row .ind-grid{margin-top:6px;}
+.ema-on{margin-bottom:0;display:flex;align-items:center;gap:6px;}
+.ema-on-txt{font-weight:600;font-variant-numeric:tabular-nums;}
+.ema-lv{cursor:pointer;padding:0 4px;}
+.ema-del{
+  position:absolute;top:2px;right:0;width:18px;height:18px;line-height:15px;padding:0;
+  border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
+  color:var(--text-dim);font-size:12px;cursor:pointer;transition:background .12s,color .12s,border-color .12s;
+}
+.ema-del:hover{background:#e34d59;border-color:#e34d59;color:#fff;}
+.ema-list:empty{display:none;}
+.ema-list .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
+.ema-add{width:100%;margin-top:9px;font-size:11px;padding:5px 0;}
 @media (max-width:1100px){
   .side{width:220px;flex-basis:220px;}
 }
@@ -731,23 +896,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .ds-def.on .star{color:var(--accent);}
 .ds-def:disabled{color:var(--text-mute);opacity:.5;cursor:not-allowed;}
 
-/* ============ 随机起点设置弹窗（2026-10-20）============
-   入口 = 回放条「🎲 随机起点」的右键；左键仍是直接执行一次随机。
-   四个标的各一行勾选（可多选，至少留一项），勾选结果立即落盘（kline_random_pick_v1）。
-   口径与「指标」「外观」两个面板一致：改完立即生效、下次打开自动恢复。 */
-.rand-list{display:flex;flex-direction:column;gap:2px;}
-.rand-row{
-  display:flex;align-items:flex-start;gap:6px;margin:0;padding:4px 6px;
-  font-size:11px;color:var(--text);white-space:normal;line-height:1.5;
-  border-radius:var(--radius-sm);transition:background .12s;
-}
-.rand-row:hover{background:var(--panel-2);}
-.rand-row input{margin-top:2px;flex:0 0 auto;}
-.rand-row .rand-name{font-weight:600;flex:0 0 54px;}
-.rand-row .rand-desc{color:var(--text-dim);font-size:10px;}
-.rand-row input:disabled + .rand-name{color:var(--text-mute);}
-.rand-pick-count{font-size:10.5px;color:var(--text-dim);margin-top:8px;line-height:1.5;word-break:break-all;}
-
 /* ============ 调色板：方格色块（2026-10-21）============
    页面上每个取色控件外面都包了一层 .pal-wrap：里面仍是原生 input[type=color]（当前颜色就靠它显示，
    值一变色块自己跟着变，app 里的同步逻辑一行都不用改），上面盖一层透明 .pal-hit 接点击 ——
@@ -760,7 +908,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 }
 .pal-hit:hover{box-shadow:0 0 0 2px rgba(41,98,255,.55);}
 /* 参数面板里色块本来就是整格宽，外层也要跟着撑满 */
-.rsi-grid .pal-wrap{width:100%;}
+.ind-grid .pal-wrap{width:100%;}
 /* .chk 里原来那 4px 左间距挪到外层，避免缩进翻倍 */
 .chk .pal-wrap{margin-left:4px;}
 .chk .pal-wrap .color-pick{margin-left:0;}
@@ -840,7 +988,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .pal-err.ok{color:#2ebd85;}
 .pal-err.bad{color:#e34d59;}
 
-/* 历史卡片 / 收藏夹的「复盘」编辑框（备注区里唯一可编辑的区域） */
+/* 第 6 段「复盘」框（2026-10-27 G82）：备注位里唯一可编辑的区域。
+ * 上方 1~5 段是只读锁定块，这里的小标题与它同一套六段编号，一眼能看出「这段能改」。 */
 .rv-edit{margin-top:6px;}
 .rv-edit-hd{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--text-dim);margin:0 0 4px;}
 .rv-edit-hd b{font-weight:600;color:var(--text);}
@@ -848,3 +997,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   font-family:inherit;font-size:11.5px;padding:5px 7px;border-radius:var(--radius-sm);
   border:1px solid var(--line);background:var(--panel-3);color:var(--text);}
 .rv-edit textarea:focus{outline:none;border-color:var(--accent);}
+
+
+/* 顶栏 .btn 的开启态（指标面板打开 / 当前标的已是默认数据）：沿用 .rp.on 那套中性高亮口径，不自造新配色 */
+.btn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);}

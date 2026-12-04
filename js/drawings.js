@@ -1,6 +1,6 @@
 /* =========================================================
  * drawings.js —— 画线工具
- *  支持：线段 / 射线 / 水平线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
+ *  支持：线段 / 水平射线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
  *  锚点以 (K线索引 i, 价格 p) 存储，缩放平移后位置自动保持正确
  *  每种工具可自定义颜色与线型（实线/虚线），设置保存在本地
  * ========================================================= */
@@ -14,6 +14,14 @@
   var FIBEXT_LEVELS = [0.618, 1, 1.618, 2, 2.618];
   var CFG_KEY = 'kline_replay_toolcfg_v1';
   var DEFAULT_COLOR = '#f0a020';
+  /* 画线粗细（G139，2026-11-22 定稿）：**固定 1px，不设任何调整入口**。
+   *  G136 曾做过「工具级可选线宽 + 工具栏下拉」，同日按用户要求整体撤掉 ——
+   *  模型、存档字段、UI 三处一并删除，只留这个常量。所有画线工具
+   *  （线段 / 趋势 / 水平射线 / 测量 / 矩形 / 文字 / 箭头 / 回撤 / 拓展）
+   *  统一走它；斐波那契的 0.9× / 1.4× 倍数也乘它（→ 0.9 / 1.4，档间粗细关系不变）。
+   *  选中 +0.8 / 悬停 +0.4 是「高亮手感」不是可配项，照旧留着。
+   *  G139：0.8 → 1，与均线的 1px（G138）统一成同一个视觉厚度。 */
+  var LINE_W = 1;
   /* 画布底色（与 chart.js PALETTES.dark.bg 一致）—— 只用于给「盈亏比数值」描一圈光晕，
    * 使其在无实心底色的前提下依然能压在 K 线 / 色带之上清晰可读 */
   var BG = '#131722';
@@ -30,11 +38,38 @@
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     return dist(px, py, x1 + t * dx, y1 + t * dy);
   }
-  function distToLine(px, py, x1, y1, x2, y2) {
-    var dx = x2 - x1, dy = y2 - y1;
-    var L = dx * dx + dy * dy;
-    if (L === 0) return dist(px, py, x1, y1);
-    return Math.abs((px - x1) * dy - (py - y1) * dx) / Math.sqrt(L);
+
+  /* ---------- 框选删除的几何基元（G104，2026-11-06） ----------
+   * 矩形统一用 {x0,y0,x1,y1}，且**保证 x0 ≤ x1 / y0 ≤ y1**（构造时归一）。
+   * 只有四个小函数：点是否在框内 / 两矩形是否相交 / 两线段是否相交 /
+   * 单条线段是否碰框（端点入框 **或** 与四条边线任一相交）。 */
+  function rectNorm(ax, ay, bx, by) {
+    return {
+      x0: Math.min(ax, bx), y0: Math.min(ay, by),
+      x1: Math.max(ax, bx), y1: Math.max(ay, by)
+    };
+  }
+  function ptInRect(x, y, r) {
+    return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+  }
+  function rectsOverlap(a, b) {
+    return a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0;
+  }
+  /* 标准「跨立」判定：两条线段真正穿过彼此才算交（端点恰好落在对方身上由
+   * 调用方先用 ptInRect 兜住，这里不必再管共线 / 相切那几种退化情形）。 */
+  function segCross(ax, ay, bx, by, cx, cy, dx2, dy2) {
+    function cr(ox, oy, px, py, qx, qy) { return (px - ox) * (qy - oy) - (py - oy) * (qx - ox); }
+    var d1 = cr(cx, cy, dx2, dy2, ax, ay), d2 = cr(cx, cy, dx2, dy2, bx, by);
+    var d3 = cr(ax, ay, bx, by, cx, cy), d4 = cr(ax, ay, bx, by, dx2, dy2);
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+  }
+  /* 线段 [x1,y1]→[x2,y2] 是否「碰」到框：端点入框，或从框边掠过（两端都在框外也算）。 */
+  function segHitRect(x1, y1, x2, y2, r) {
+    if (ptInRect(x1, y1, r) || ptInRect(x2, y2, r)) return true;
+    return segCross(x1, y1, x2, y2, r.x0, r.y0, r.x1, r.y0)   // 上边
+        || segCross(x1, y1, x2, y2, r.x1, r.y0, r.x1, r.y1)   // 右边
+        || segCross(x1, y1, x2, y2, r.x0, r.y1, r.x1, r.y1)   // 下边
+        || segCross(x1, y1, x2, y2, r.x0, r.y0, r.x0, r.y1);  // 左边
   }
   /* hex 颜色转 rgba（半透明填充用） */
   function hexA(hex, a) {
@@ -45,7 +80,11 @@
     return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
   }
   /* 每种工具需要的锚点数 */
-  var NEED = { segment: 2, ray: 2, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+  var NEED = { segment: 2, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+
+  /* 画线归属：2026-11-29 起只有一张图，每条画线都画、都能点中 ——
+   * 曾经为 SMT 分屏右图加的 d.side 归属与按侧过滤（G169）已随分屏功能整体删除，
+   * 老数据里若还残留 side:'R' 字段，按普通字段忽略即可（不读、不判）。 */
   var RECT_FILL_A = 0.14;     // 矩形内部填充透明度（浅淡半透明，随颜色可调）
   /* 矩形交互区（无边框设计）：
    *  RECT_CORNER_R —— 四角缩放半径（px）：距角点 < RECT_CORNER_R 为「角部缩放区」，
@@ -54,10 +93,13 @@
    *                  对应左右边线中点那枚正方形手柄；拖动仅横向伸缩，上下宽度恒定；
    *  RECT_BAND     —— 边缘抓取带宽（px）：距矩形任一边 < RECT_BAND 视为「边缘区」，可选中；
    *                  其中上/下边线区域为「整体拖动」，左右边线的余量同样整体拖动；
+   *  RECT_EDGE_W_MIN —— 窄矩形（宽 ≤ 2×RECT_EDGE_W）的拉伸带宽（px）：这种矩形两侧边带
+   *                  会互相重叠、盖满整条内部，收窄到 3px 后中间那段才能留给「整体拖动」。
    * 中心填充区（距各边均 ≥ RECT_BAND）不参与命中——直接点击视为点击图表。
    * 优先级：四角 > 左右拉伸 > 整体拖动 > 中心穿透（故 RECT_CORNER_R < RECT_EDGE_W）。 */
   var RECT_BAND = 8;
   var RECT_EDGE_W = 8;
+  var RECT_EDGE_W_MIN = 3;
   var RECT_CORNER_R = 5;
 
   /* 画线锁定（2026-11-01）：
@@ -78,6 +120,24 @@
   var TEXT_SCALE_MIN = 0.4;    // 最小 40%：再小连手柄都抓不住，字也糊成一团
   var TEXT_SCALE_MAX = 6;      // 最大 600%：再大一块标注就吃掉整个绘图区
   var TEXT_SCALE_HANDLE = -7;  // 命中编码：文字框右下角缩放柄（与矩形 -1~-6 不冲突）
+  /* 盈亏工具的「右边界水平拉伸柄」（G182，2026-11-30）。
+   * 位置固定在 (矩形右边界 x = x(p2.i), 开仓线 y = y(p1.p)) 的交点 ——
+   * 也就是用户圈出来的那一处。它只改**右边界索引**，一点价都不碰：
+   *   · 上下界（止盈价 / 止损价）恒定 ⇒ 盈亏比、右侧刻度、离场判定全都不受影响；
+   *   · 与「拖止盈/止损端点」（handle 1/2，横纵都能动）是两回事，互不抢：
+   *     端点在右边界上但 y 是止盈/止损价，本柄的 y 是开仓价，除非价格退化否则不重合。
+   * 命中半径比端点略大（方形 9px 半宽）：它是唯一的横向编辑入口，抓不准就等于没有。 */
+  var PNL_EDGE_HANDLE = -8;    // 命中编码：盈亏工具右边界水平拉伸柄（与矩形 / 文字不冲突）
+  var PNL_EDGE_R = 9;          // 命中半宽（px，方形判定）
+  /* 拉伸柄的可用性判据（绘制与命中共用，一处改两处同时生效）。
+   * **窄矩形让位**：左右边界相距不到 2×PNL_EDGE_R 时，右边缘上已经挤着止盈 / 止损两枚端点圆点，
+   * 再塞一枚 9px 半宽的方头会互相抢命中 —— 而那种宽度下拉 TP / SL 端点本来就能改右边界
+   * （handle 1/2 横纵通吃）。所以「空间不够就不提供这枚柄」，画也不画、判也不判。
+   * 这条同时保住了既有语义：点矩形中部（含开仓线中点）永远不产生任何横向位移。 */
+  function pnlEdgeOk(chart, d) {
+    if (!d || !d.p1 || !d.p2) return false;
+    return Math.abs(chart.x(d.p2.i) - chart.x(d.p1.i)) >= PNL_EDGE_R * 2;
+  }
 
   function Drawings() {
     this.items = [];
@@ -97,6 +157,11 @@
     this.TEXT_SCALE_MIN = TEXT_SCALE_MIN;
     this.TEXT_SCALE_MAX = TEXT_SCALE_MAX;
     this.TEXT_SCALE_HANDLE = TEXT_SCALE_HANDLE;
+    /* 盈亏工具右边界拉伸柄：app 判命中 / 拿光标样式都走这个出口，不硬编码 -8 */
+    this.PNL_EDGE_HANDLE = PNL_EDGE_HANDLE;
+    /* 拉伸柄是否正被拖动（G182 的视觉反馈开关）。
+     * app 在进入 pnlEdge 拖拽时置 true、onUp 第一行置 false —— 画线层只读它，不猜。 */
+    this.pnlEdgeActive = false;
     this.toolCfg = this._loadCfg();
     this._applyCfg();
   }
@@ -156,7 +221,6 @@
       item.id = this.seq++;
       item.color = item.color || this.color;
       item.dash = (item.dash == null) ? this.dash : !!item.dash;
-      item.width = item.width || 1.6;
       item.locked = !!item.locked;     // 锁定标记（2026-11-01）：新建的画线默认不锁
       if ((item.type === 'fib' || item.type === 'fibext') && (!item.levels || !item.levels.length)) {
         item.levels = this.getDefaultLevels(item.type);
@@ -314,6 +378,18 @@
           continue;
         }
         var pts = this._points(chart, d);
+        /* 盈亏工具：**右边界水平拉伸柄**（G182）—— 判在端点之前。
+         * 它固定在 (右边界, 开仓线) 交点，与止盈/止损端点的 y 不同，正常情况下互不抢占；
+         * 退化情形（止盈价 == 开仓价）时让位给端点 —— 那不是「拉宽窄」的场景。
+         * 未选中也参与判定：和端点圆点同一口径（图上本来就看得到那枚方头），
+         * 先点选再拖没有必要多一步。 */
+        if ((d.type === 'longpnl' || d.type === 'shortpnl') && pnlEdgeOk(chart, d)) {
+          var exX = chart.x(d.p2.i), exY = chart.y(d.p1.p);
+          if (Math.abs(x - exX) <= PNL_EDGE_R && Math.abs(y - exY) <= PNL_EDGE_R &&
+              Math.abs(y - chart.y(d.p2.p)) > PNL_EDGE_R) {
+            return { id: d.id, handle: PNL_EDGE_HANDLE };
+          }
+        }
         for (var pi = 0; pi < pts.length; pi++) {
           /* 盈亏工具：开仓点固定，不提供单独手柄（点开仓线 = 整体拖动） */
           if ((d.type === 'longpnl' || d.type === 'shortpnl') && pi === 0) continue;
@@ -358,14 +434,35 @@
       var nearL = Math.abs(x - x0), nearR = Math.abs(x - x1);
       var nearT = Math.abs(y - y0), nearB = Math.abs(y - y1);
       /* 1) 四角缩放：距角点 RECT_CORNER_R 内 → 优先级最高（该半径小于左右拉伸带宽度，
-       *    保证只有在真正落在角上时才缩放；离角稍远一点即回落到左右拉伸/整体拖动） */
-      if (nearL <= RECT_CORNER_R && nearT <= RECT_CORNER_R) return -1;   // 左上
-      if (nearR <= RECT_CORNER_R && nearT <= RECT_CORNER_R) return -2;   // 右上
-      if (nearR <= RECT_CORNER_R && nearB <= RECT_CORNER_R) return -3;   // 右下
-      if (nearL <= RECT_CORNER_R && nearB <= RECT_CORNER_R) return -4;   // 左下
-      /* 2) 左右拉伸：命中左右边线整条竖边（与正方形手柄位置一致，仅左右方向生效） */
+       *    保证只有在真正落在角上时才缩放；离角稍远一点即回落到左右拉伸/整体拖动）
+       * ★ 2026-11-30（G174）窄矩形修复：矩形比 2×RECT_CORNER_R 还窄时，左右两侧会**同时**
+       *   落进角点半径，旧版按写死的 -1/-2/-3/-4 顺序判定 ⇒ 恒定「左优先」，抓右上角被抓成
+       *   左上角，于是被拖的是左边缘、右边缘不动，看着就是「抓右边结果左边跳」。
+       *   这里改成：两侧都够得着时取**更近的那一侧**；上下同理。宽矩形两侧只有一侧够得着，
+       *   结果与旧版逐字一致。 */
+      var sideX = null;
+      if (nearL <= RECT_CORNER_R && nearR <= RECT_CORNER_R) sideX = (nearL <= nearR) ? 'L' : 'R';
+      else if (nearL <= RECT_CORNER_R) sideX = 'L';
+      else if (nearR <= RECT_CORNER_R) sideX = 'R';
+      var sideY = null;
+      if (nearT <= RECT_CORNER_R && nearB <= RECT_CORNER_R) sideY = (nearT <= nearB) ? 'T' : 'B';
+      else if (nearT <= RECT_CORNER_R) sideY = 'T';
+      else if (nearB <= RECT_CORNER_R) sideY = 'B';
+      if (sideX && sideY) {
+        if (sideX === 'L') return sideY === 'T' ? -1 : -4;   // 左上 / 左下
+        return sideY === 'T' ? -2 : -3;                      // 右上 / 右下
+      }
+      /* 2) 左右拉伸：命中左右边线整条竖边（与正方形手柄位置一致，仅左右方向生效）
+       * ★ G174：窄矩形（宽 ≤ 2×RECT_EDGE_W）里两侧边带会**互相重叠、盖满整条内部**。
+       *   若还是一律报 -5，已选中的窄矩形一按就变拉伸、边缘立刻跳一格 —— 想挪位置
+       *   却变成改宽度，这就是「错位」的另一半来源。窄矩形的拉伸带因此收窄到
+       *   RECT_EDGE_W_MIN（真的贴着某条边才算拉伸），中间那段让给「整体拖动」。 */
       if (nearL <= RECT_EDGE_W || nearR <= RECT_EDGE_W) {
-        if (y >= y0 - RECT_BAND && y <= y1 + RECT_BAND) return -5;
+        var narrow5 = (wn <= RECT_EDGE_W * 2);
+        var tol5 = narrow5 ? RECT_EDGE_W_MIN : RECT_EDGE_W;
+        var nearEdge5 = (nearL <= tol5 || nearR <= tol5);
+        if (!(narrow5 && selected && x > x0 && x < x1 && !nearEdge5) &&
+            y >= y0 - RECT_BAND && y <= y1 + RECT_BAND) return -5;
       }
       /* 3) 上/下边缘区：整体拖动（不改变形状） */
       if ((nearT <= RECT_BAND || nearB <= RECT_BAND) && x >= x0 - RECT_BAND && x <= x1 + RECT_BAND) return -6;
@@ -384,7 +481,7 @@
     _hitBody: function (chart, d, x, y) {
       var p = this._points(chart, d);
       if (d.type === 'hline') {
-        // 仅命中锚点右侧（射线延伸方向）的水平段
+        // 仅命中锚点右侧（延伸方向）的水平段
         var hx = chart.x(d.p1.i);
         return x >= hx - HIT && Math.abs(y - chart.y(d.p1.p)) <= HIT;
       }
@@ -408,16 +505,7 @@
          * 已选中时整块可命中（中心区整体拖动）；此处仅作兜底，语义与 hitTest 保持一致 */
         return this._hitRect(chart, d, x, y, this.selectedId === d.id) != null;
       }
-      if (d.type === 'segment' || d.type === 'ray' || d.type === 'trend') {
-        if (d.type === 'ray') {
-          // 射线：只命中 p1→p2 方向的延长线上
-          var dx = p[1].x - p[0].x, dy = p[1].y - p[0].y;
-          var L = dx * dx + dy * dy;
-          if (!L) return false;
-          var t = ((x - p[0].x) * dx + (y - p[0].y) * dy) / L;
-          if (t < 0) return false;
-          return distToLine(x, y, p[0].x, p[0].y, p[1].x, p[1].y) <= HIT;
-        }
+      if (d.type === 'segment' || d.type === 'trend') {
         return distToSeg(x, y, p[0].x, p[0].y, p[1].x, p[1].y) <= HIT;
       }
       if (d.type === 'fib') {
@@ -472,9 +560,152 @@
       return a;
     },
 
+    /* ================= 框选删除（G104，2026-11-06） =================
+     * 命中口径 = **穿框即算**（与 Windows 资源管理器框选、AutoCAD 的「交叉选择」一致）：
+     *   · 画线有任何一段落进框内 → 命中；
+     *   · 只是从框边掠过、两端都在框外（框边经过这条线）→ 同样命中；
+     *   · 完全在框外 → 保留。
+     * 因此判定必须走**真实几何**，不能只比外接盒：一条从左上划到右下的长斜线，
+     * 外接盒整个罩住选框，但它本身根本不经过框 —— 只比外接盒就会把它误删。
+     *
+     * 两类图形按「可见即所占区域」处理（走 _areaOf 的面积相交，而不是线几何）：
+     *   · rect    —— 无边框设计，画面上只有中间那层半透明填充，**没有可"掠过"的边线**；
+     *   · measure / text / arrow —— 有半透明块 / 方框 / 实心图标，占的是面积。
+     *   面积相交 = 外接盒相交，对这几个类型就是最贴近眼睛的判据。
+     *
+     * 锁定项**不在这里过滤**：几何判定只回答「碰没碰到」，
+     * 「锁定的不删」由 boxDelete 按 d.locked 统一执行（与 removeSelected /
+     * clearUnlocked 同一口径 —— 全项目只有这一条铁律：锁住的不被任何规则删掉）。
+     * ============================================================== */
+
+    /* 一条画线在屏幕上实际画出的**线段**集合（判定「框边擦过」用）。
+     * 没有线段可言的类型（rect / text / arrow / measure）返回空数组，交给 _areaOf。 */
+    _segsOf: function (chart, d) {
+      var p = this._points(chart, d), pl = chart.plot, out = [], i;
+      switch (d.type) {
+        case 'segment':
+          if (p[1]) out.push([p[0].x, p[0].y, p[1].x, p[1].y]);
+          break;
+        /* trend = 双向延伸（仅历史数据里还有）：与 _segment(extend=true) 同一套算法 */
+        case 'trend':
+          if (!p[1]) break;
+          var dxT = p[1].x - p[0].x, dyT = p[1].y - p[0].y;
+          if (Math.abs(dxT) < 0.01) {
+            out.push([p[0].x, pl.y - 20, p[0].x, pl.y + pl.h + 20]);
+          } else {
+            var kT = dyT / dxT, xa = pl.x - 20, xb = pl.x + pl.w + 20;
+            out.push([xa, p[0].y + (xa - p[0].x) * kT, xb, p[0].y + (xb - p[0].x) * kT]);
+          }
+          break;
+        /* 水平射线：锚点 K 线 → 主图右边界（与 _hline 一致，只向右） */
+        case 'hline':
+          out.push([chart.x(d.p1.i), chart.y(d.p1.p), pl.x + pl.w, chart.y(d.p1.p)]);
+          break;
+        case 'fib': {
+          if (!p[1]) break;
+          var lv1 = (d.levels && d.levels.length >= 2) ? d.levels : FIB_LEVELS;
+          var xsF = Math.min(p[0].x, p[1].x);
+          var xeF = Math.max(Math.max(p[0].x, p[1].x), xsF + 28);   // 与 _fib 同口径
+          for (i = 0; i < lv1.length; i++) {
+            var yF = chart.y(d.p1.p + (d.p2.p - d.p1.p) * lv1[i]);
+            out.push([xsF, yF, xeF, yF]);
+          }
+          break;
+        }
+        case 'fibext': {
+          if (!p[1]) break;
+          /* A→B；有 C 时再补 B→C 与各比例投影水平线（C 的 x → 右边界） */
+          out.push([p[0].x, p[0].y, p[1].x, p[1].y]);
+          if (!d.p3 || !p[2]) break;
+          out.push([p[1].x, p[1].y, p[2].x, p[2].y]);
+          var lv2 = (d.levels && d.levels.length) ? d.levels : FIBEXT_LEVELS;
+          var diffE = d.p2.p - d.p1.p;
+          for (i = 0; i < lv2.length; i++) {
+            var yE = chart.y(d.p3.p + diffE * lv2[i]);
+            out.push([p[2].x, yE, pl.x + pl.w, yE]);
+          }
+          break;
+        }
+        /* 盈亏工具：开仓 / 止盈 / 止损三条横线（横向范围 = 开仓 x → 右边界 x） */
+        case 'longpnl':
+        case 'shortpnl': {
+          if (!p[1]) break;
+          var x0N = Math.min(p[0].x, p[1].x), x1N = Math.max(p[0].x, p[1].x);
+          out.push([x0N, p[0].y, x1N, p[0].y]);
+          out.push([x0N, p[1].y, x1N, p[1].y]);
+          if (p[2]) out.push([x0N, p[2].y, x1N, p[2].y]);
+          break;
+        }
+      }
+      return out;
+    },
+
+    /* 一条画线在屏幕上占据的**面积**（矩形框选判定用）；纯线类返回 null。 */
+    _areaOf: function (chart, d) {
+      var p = this._points(chart, d);
+      if (d.type === 'rect' || d.type === 'measure') {
+        if (!p[1]) return null;
+        return rectNorm(p[0].x, p[0].y, p[1].x, p[1].y);
+      }
+      if (d.type === 'text') {
+        var tr = this._textRect(chart, d);
+        return rectNorm(tr.x, tr.y, tr.x + tr.w, tr.y + tr.h);
+      }
+      if (d.type === 'arrowup' || d.type === 'arrowdown') {
+        /* 与 _arrow 的几何同口径：整体半高 = (头部 9s + 箭身 13s) / 2，半宽 = 头部 8s */
+        var s = this._zoomK(chart);
+        return rectNorm(p[0].x - 8 * s, p[0].y - 11 * s, p[0].x + 8 * s, p[0].y + 11 * s);
+      }
+      return null;
+    },
+
+    /* 单条画线是否被框「碰到」——线段穿框，或面积与框相交，二者任一成立即算命中 */
+    intersectsRect: function (chart, d, r) {
+      if (!d || !d.p1 || !r) return false;
+      var segs = this._segsOf(chart, d), i;
+      for (i = 0; i < segs.length; i++) {
+        var s = segs[i];
+        if (segHitRect(s[0], s[1], s[2], s[3], r)) return true;
+      }
+      var a = this._areaOf(chart, d);
+      return !!(a && rectsOverlap(a, r));
+    },
+
+    /* 框选删除的**判定入口**：返回 { ids, locked }
+     *   ids    —— 要删的画线 id（已排除锁定项）
+     *   locked —— 落在框内、但因锁定而保留的条数
+     * 只判定、不落地：删不删、怎么删、清不清选中态，由 app 拿 ids 走 removeIds()。
+     * 这样「锁定不删」这条规则只有一处实现（下面的 d.locked 判断），
+     * 与 removeSelected / clearUnlocked 完全同口径。 */
+    boxDelete: function (chart, r) {
+      var ids = [], locked = 0, i, d;
+      for (i = 0; i < this.items.length; i++) {
+        d = this.items[i];
+        if (!this.intersectsRect(chart, d, r)) continue;
+        if (d.locked) locked++;
+        else ids.push(d.id);
+      }
+      return { ids: ids, locked: locked };
+    },
+
+    /* 批量删除（按 id）：返回真正删掉的条数；若选中项在其中，顺带清空 selectedId */
+    removeIds: function (ids) {
+      if (!ids || !ids.length) return 0;
+      var set = {}, i;
+      for (i = 0; i < ids.length; i++) set[ids[i]] = 1;
+      var before = this.items.length;
+      this.items = this.items.filter(function (d) { return !set[d.id]; });
+      if (this.selectedId != null && set[this.selectedId]) this.selectedId = null;
+      return before - this.items.length;
+    },
+
     /* ---------- 渲染 ---------- */
     render: function (ctx, chart) {
-      var pl = chart.plot;
+      /* 裁剪到**价格区**而不是整块绘图区（G155，2026-11-25）：MACD 副图打开后 plot
+       * 里多出一块副图，而画线的 y 是按价格算的 —— 价位若落在主图可见区间之外
+       * （典型是锁定后视口移动），整条线会越过主图下沿画进副图里穿帮。
+       * 没有副图时 pricePane 就是 plot 本身，逐像素与从前一致。 */
+      var pl = chart.pricePane || chart.plot;
       ctx.save();
       ctx.beginPath();
       ctx.rect(pl.x, pl.y, pl.w, pl.h);
@@ -490,17 +721,40 @@
       ctx.restore();
     },
 
+    /* 选中「水平射线」时，在右侧价格轴打一条价位标签（G150，2026-11-24）
+     * 需求（用户原话）：「水平射线，锁定状态下，点击进入交互状态，在右侧标签栏显示
+     *   水平线所在位置价格标签。」
+     * 场景：水平射线一旦锁定就拖不动，光看图猜不出它的准确价位 —— 选中（点一下即进入
+     *   交互状态；锁定项同样可以被选中，见 hitTest 的 d.locked 分支）时在轴上标出价格。
+     * **只在锁定态显示**（G151，同日用户追加「仅当锁定时显示」）：未锁定能直接拖，
+     *   价位随拖动实时可见，再标一条反而和光标标签挤在一起。所以判据是
+     *   「选中 ∧ 类型=hline ∧ 已锁定」三者同时成立。
+     * 分工：**这里只决定「该标谁」**，实际的轴栏绘制交给 chart.drawPriceTag() ——
+     *   轴的字号 / 几何 / 配色本来就归 chart 管，画线层不重复维护一套轴坐标。
+     * 调用方：chart.axisTagRender（app 接线，render 末尾回调）—— 它排在十字光标之后，
+     *   所以点线那一刻光标标签不会把这条价位压掉。
+     * 只管 type === 'hline'：其余画线（线段 / 矩形 / 斐波…）选中时轴栏保持干净。 */
+    axisTag: function (ctx, chart) {
+      if (this.hidden) return;
+      if (this.selectedId == null) return;
+      var d = this.getById(this.selectedId);
+      if (!d || d.type !== 'hline' || !d.p1) return;
+      if (!d.locked) return;                             // G151：未锁定不标
+      if (typeof chart.drawPriceTag !== 'function') return;
+      chart.drawPriceTag(ctx, d.p1.p, d.color || DEFAULT_COLOR);
+    },
+
     /* 单条画线渲染（绘制中的预览也走这里） */
     drawItem: function (ctx, chart, d, sel, hov) {
       var pl = chart.plot;
       ctx.save();
-      ctx.lineWidth = (d.width || 1.6) + (sel ? 0.8 : 0) + (hov ? 0.4 : 0);
+      /* 统一线宽 LINE_W（G139 固定 1px）；选中 / 悬停的高亮加厚是固定手感 */
+      ctx.lineWidth = LINE_W + (sel ? 0.8 : 0) + (hov ? 0.4 : 0);
       ctx.strokeStyle = d.color;
       ctx.fillStyle = d.color;
       ctx.setLineDash(d.dash ? [6, 4] : []);
       switch (d.type) {
         case 'segment': case 'trend': this._segment(ctx, chart, d, d.type === 'trend'); break;
-        case 'ray': this._ray(ctx, chart, d); break;
         case 'hline': this._hline(ctx, chart, d); break;
         case 'fib': this._fib(ctx, chart, d); break;
         case 'fibext': this._fibext(ctx, chart, d); break;
@@ -508,7 +762,7 @@
         case 'arrowup': case 'arrowdown': this._arrow(ctx, chart, d); break;
         case 'measure': this._measure(ctx, chart, d); break;
         case 'rect': this._rect(ctx, chart, d); break;
-        case 'longpnl': case 'shortpnl': this._pnl(ctx, chart, d); break;
+        case 'longpnl': case 'shortpnl': this._pnl(ctx, chart, d, sel, hov); break;
       }
       ctx.setLineDash([]);
       /* 锁定态（2026-11-01，同日第二轮）：**什么都不加画** ——
@@ -588,39 +842,19 @@
       ctx.stroke();
     },
 
-    /* 射线：从 p1 经 p2 方向延伸到图表边缘 */
-    _ray: function (ctx, chart, d) {
-      var x1 = chart.x(d.p1.i), y1 = chart.y(d.p1.p);
-      var x2 = chart.x(d.p2.i), y2 = chart.y(d.p2.p);
-      var dx = x2 - x1, dy = y2 - y1;
-      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
-      var pl = chart.plot;
-      // 取足够大的延伸系数到达边界
-      var t = 1e5;
-      if (dx > 0) t = Math.min(t, (pl.x + pl.w + 20 - x1) / dx);
-      else if (dx < 0) t = Math.min(t, (pl.x - 20 - x1) / dx);
-      if (dy > 0) t = Math.min(t, (pl.y + pl.h + 20 - y1) / dy);
-      else if (dy < 0) t = Math.min(t, (pl.y - 20 - y1) / dy);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1); ctx.lineTo(x1 + dx * t, y1 + dy * t);
-      ctx.stroke();
-    },
-
     _hline: function (ctx, chart, d) {
       var y = chart.y(d.p1.p);
       var pl = chart.plot;
-      var xl = chart.x(d.p1.i);   // 射线起点：锚点所在的K线中央竖轴
+      var xl = chart.x(d.p1.i);   // 水平射线起点：锚点所在的K线中央竖轴
       ctx.beginPath();
       ctx.moveTo(xl, y); ctx.lineTo(pl.x + pl.w, y);   // 仅向右延伸的水平射线
       ctx.stroke();
     },
 
-    _fmtLv: function (lv) {
-      return String(Math.round(lv * 1000) / 1000);
-    },
-
     /* 斐波那契回撤：比例可用 d.levels 自定义
-     * 无背景填充，水平线只覆盖 A→B 的横向范围，不向右无限延长 */
+     * 无背景填充，水平线只覆盖 A→B 的横向范围，不向右无限延长。
+     * G136（2026-11-22）：**不再标比例数字** —— 用户要求「纯线条即可」，
+     * 故这里只画线（0 / 1 两条边界线依旧实线、中间档虚线，线宽随「粗细」档位缩放）。 */
     _fib: function (ctx, chart, d) {
       var p1 = d.p1.p, p2 = d.p2.p;
       var levels = (d.levels && d.levels.length >= 2) ? d.levels : FIB_LEVELS;
@@ -633,23 +867,20 @@
         var price = p1 + (p2 - p1) * lv;
         var y = chart.y(price);
         ctx.strokeStyle = d.color;
-        ctx.lineWidth = (lv === 0.5 ? 1.4 : 0.9) * (d.width || 1.6);
+        ctx.lineWidth = (lv === 0.5 ? 1.4 : 0.9) * LINE_W;
         ctx.setLineDash(d.dash && (lv === 0 || lv === 1) ? [6, 4] : (lv === 0 || lv === 1) ? [] : [4, 3]);
         ctx.beginPath();
         ctx.moveTo(xs, y); ctx.lineTo(xe, y);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.font = '10px ' + FONT;
-        ctx.fillStyle = d.color;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(this._fmtLv(lv), xs + 4, y - 2);   // 线左侧仅显示比例，不含价格
       }
       ctx.restore();
     },
 
     /* 斐波那契扩展（AB=CD）：A=p1, B=p2, C=p3
-     * 以 B→A 的价差（带方向）从 C 投影：D = C + ratio × (B - A) */
+     * 以 B→A 的价差（带方向）从 C 投影：D = C + ratio × (B - A)
+     * G136（2026-11-22）：**全部文字标注下线**（比例数字 + A/B/C 端点字母），只留线条 ——
+     * 用户要求「不需要数字标注，纯线条即可」；A→B→C 参考折线与各档投影水平线照旧。 */
     _fibext: function (ctx, chart, d) {
       var pl = chart.plot;
       var A = d.p1, B = d.p2, C = d.p3;
@@ -664,10 +895,6 @@
         ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
         ctx.stroke();
         ctx.globalAlpha = 1;
-        ctx.font = '10px ' + FONT;
-        ctx.fillStyle = d.color;
-        ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-        ctx.fillText('A', ax, ay + 4); ctx.fillText('B', bx, by + 4);
         ctx.restore();
         return;
       }
@@ -689,24 +916,13 @@
         var price = C.p + diff * lv;
         var y = chart.y(price);
         ctx.strokeStyle = d.color;
-        ctx.lineWidth = (lv === 1 ? 1.4 : 0.9) * (d.width || 1.6);
+        ctx.lineWidth = (lv === 1 ? 1.4 : 0.9) * LINE_W;
         ctx.setLineDash(d.dash ? [6, 4] : (lv === 1 ? [] : [4, 3]));
         ctx.beginPath();
         ctx.moveTo(cx, y); ctx.lineTo(pl.x + pl.w, y);
         ctx.stroke();
         ctx.setLineDash([]);
-        var label = (lv === 1 ? '1' : this._fmtLv(lv));   // 线左侧仅显示比例/标识，不含价格；1.0 线标简洁「1」，避免 AB=CD 冗长遮挡
-        ctx.font = '10px ' + FONT;
-        ctx.fillStyle = d.color;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(label, cx + 4, y - 2);
       }
-      // A/B/C 端点小标签
-      ctx.font = '10px ' + FONT;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      ctx.fillStyle = d.color;
-      ctx.fillText('A', ax, ay + 4); ctx.fillText('B', bx, by + 4); ctx.fillText('C', cx, cy + 4);
       ctx.restore();
     },
 
@@ -822,8 +1038,9 @@
       ctx.restore();
     },
 
-    /* 测量工具：半透明矩形（虚线边缘）+ 中央标注「K线根数 + 波动百分比」
-     * 两点对角确定矩形；根数 = |i2-i1| + 1（含两端）；百分比 = (p2-p1)/p1 × 100，带正负号
+    /* 测量工具：半透明矩形（虚线边缘）+ 中央标注「K线根数 + 波动百分比 + 变化金额」
+     * 两点对角确定矩形；根数 = |i2-i1| + 1（含两端）；百分比 = (p2-p1)/p1 × 100，带正负号；
+     * 金额 = p2-p1 的价格差，精度跟随价格轴（chart.priceDigits），同样带正负号。
      * 临时标注：保留在图表上，点击其他位置自动消失 */
     _measure: function (ctx, chart, d) {
       var x1 = chart.x(d.p1.i), y1 = chart.y(d.p1.p);
@@ -845,15 +1062,19 @@
       ctx.fillStyle = d.color;
       ctx.beginPath(); ctx.arc(x1, y1, 2.6, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(x2, y2, 2.6, 0, Math.PI * 2); ctx.fill();
-      // 中央统计标注：K线根数 + 波动百分比
+      // 中央统计标注：K线根数 + 波动百分比 + 变化金额（三行，同一竖列居中）
       var n = Math.round(Math.abs(d.p2.i - d.p1.i)) + 1;      // 含两端的K线根数
       var base = d.p1.p || 1;
       var pct = (d.p2.p - d.p1.p) / base * 100;
+      var diff = d.p2.p - d.p1.p;                             // 变化金额 = 两端价格差
+      var pd = chart.priceDigits > 0 ? chart.priceDigits : 2; // 精度跟随价格轴（缺省 2 位）
       var txt1 = n + ' 根';
       var txt2 = (pct >= 0 ? '+' : '-') + Math.abs(pct).toFixed(2) + '%';
+      var txt3 = (diff >= 0 ? '+' : '-') + Math.abs(diff).toFixed(pd);
       ctx.font = '10px ' + FONT;
       var w1 = ctx.measureText(txt1).width, w2 = ctx.measureText(txt2).width;
-      var w = Math.max(w1, w2) + 12, h = 30;
+      var w3 = ctx.measureText(txt3).width;
+      var w = Math.max(Math.max(w1, w2), w3) + 12, h = 42;
       var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       // 标注框夹在图表区内：默认中点上方，放不下换下方
       var pl = chart.plot;
@@ -870,6 +1091,7 @@
       ctx.textBaseline = 'middle';
       ctx.fillText(txt1, bx + w / 2, by + 9);
       ctx.fillText(txt2, bx + w / 2, by + 21);
+      ctx.fillText(txt3, bx + w / 2, by + 33);
       ctx.restore();
     },
 
@@ -955,7 +1177,7 @@
      *   做多：止盈在开仓上方(红色区)、止损在开仓下方(绿色区)
      *   做空：止盈在开仓下方(红色区)、止损在开仓上方(绿色区)
      *   开仓线始终为紫色虚线 */
-    _pnl: function (ctx, chart, d) {
+    _pnl: function (ctx, chart, d, sel, hov) {
       var long = d.type === 'longpnl';
       var x1 = chart.x(d.p1.i), yEntry = chart.y(d.p1.p);
       var yTP = d.p2 ? chart.y(d.p2.p) : yEntry;
@@ -978,25 +1200,12 @@
 
       /* 矩形左右边界：左 = 开仓列，右 = 止盈索引列 */
       var rx = Math.min(x1, x2), rw = Math.max(1, Math.abs(x2 - x1));
-      var cx = rx + rw / 2;
       var pl = chart.plot;
 
-      /* 价格与幅度计算 */
-      var entryPrice = d.p1.p;
-      var tpPrice = d.p2 ? d.p2.p : entryPrice;
-      var slPrice = d.p3 ? d.p3.p : entryPrice;
-      var tpAmt = Math.abs(tpPrice - entryPrice);
-      var slAmt = Math.abs(slPrice - entryPrice);
-      var tpPct = tpAmt / (entryPrice || 1) * 100;
-      var slPct = slAmt / (entryPrice || 1) * 100;
-      /* 点数口径（2026-10-20 需求）：chart.pointUnit 由 app 在每次 setData 后写入 ——
-       * 欧美 1 点 = 0.0001（pip），其余标的 1 点 = 1 个价格单位。
-       * unit ≠ 1 时止盈 / 止损标签改标「+150点」，其余标的照旧标百分比（行为不变）。 */
-      var ptU = chart.pointUnit > 0 ? chart.pointUnit : 1;
-      var ptLabel = function (name, amt, pct, sign) {
-        if (ptU === 1) return name + ' ' + sign + pct.toFixed(2) + '%';
-        return name + ' ' + sign + String(Math.round(amt / ptU * 10) / 10) + '点';
-      };
+      /* G136（2026-11-22）：止盈 / 止损的**文字标注整体下线**（用户要求「不需要标注这些文字」）——
+       * 原先那两行「止盈 +0.08% / 止损 -0.06%」（点数标的下为「+150点」）连同
+       * ptU / ptLabel 与百分比计算一并删除；止盈止损的价位只由红/绿两条横线表达，
+       * 唯一的文字只剩右上角的盈亏比纯数值（见 4b）。 */
       /* 盈亏比 = 止盈距离 ÷ 止损距离（纯数值），见 pnlRatio() */
       var rrRatio = this.pnlRatio(d);
 
@@ -1022,14 +1231,6 @@
         ctx.beginPath();
         ctx.moveTo(rx, yTP_line); ctx.lineTo(rx + rw, yTP_line);
         ctx.stroke();
-        /* 止盈标签：仅「止盈」+ 百分比（不显示价格与绝对幅度） */
-        ctx.font = '10px ' + FONT;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        var tpSign = long ? '+' : '-';
-        var tpTxt = ptLabel('止盈', tpAmt, tpPct, tpSign);
-        ctx.fillStyle = C_TP;
-        ctx.fillText(tpTxt, cx, yTP_line);
       }
 
       /* ---- 2. 止损带（淡绿透明填充 + 实线下边框）---- */
@@ -1044,14 +1245,6 @@
         ctx.beginPath();
         ctx.moveTo(rx, ySL_line); ctx.lineTo(rx + rw, ySL_line);
         ctx.stroke();
-        /* 止损标签：仅「止损」+ 百分比（不显示价格与绝对幅度） */
-        ctx.font = '10px ' + FONT;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        var slSign = long ? '-' : '+';
-        var slTxt = ptLabel('止损', slAmt, slPct, slSign);
-        ctx.fillStyle = C_SL;
-        ctx.fillText(slTxt, cx, ySL_line);
       }
 
       /* ---- 3. 开仓 → 止盈/止损 离场路径虚线 ----
@@ -1126,6 +1319,47 @@
       if (d.p2) { ctx.beginPath(); ctx.arc(x2, yTP, 3, 0, Math.PI * 2); ctx.fill(); }  // handle 1: 止盈（右端点）
       if (d.p3) { ctx.beginPath(); ctx.arc(x2, ySL, 3, 0, Math.PI * 2); ctx.fill(); }  // handle 2: 止损（右端点）
 
+      /* ---- 6. 右边界水平拉伸柄（G182，2026-11-30）----
+       * 用户原话：「请在盈亏比工具当前指定的位置新增一个可左右拖拽的拉伸控件……
+       *   拖动该控件时，仅沿水平方向拉伸或调整区域位置，保持上下界数值不变，
+       *   不影响纵向刻度、已有数据和相关计算逻辑。」
+       * 位置 = (矩形右边界, 开仓线) 交点 —— 与截图上圈出的地方一致。
+       * 造型特意做成「方头 + 左右双向箭头」：方头区别于止盈/止损的圆点（那两个是拖价格的），
+       * 箭头明示只有水平一个方向。
+       * ★★ 同日第二轮（用户：「不要直接显示，互动是显示按钮即可」）—— **默认不画**，
+       *   只在「互动中」才浮出来，三种情形任一成立即算互动：
+       *     · 悬停在该图形上（hov：鼠标扫过矩形本体或柄的命中区都算）；
+       *     · 已选中它（sel：点一下就进入交互状态，触摸端没有 hover，靠这条才摸得到）；
+       *     · 正在拖它（this.pnlEdgeActive，由 app 在进入 / 结束 pnlEdge 拖拽时拨）。
+       *   于是画布静止时干干净净，不再挂着一枚常驻小方框。
+       *   ⚠ hitTest 里的命中判定**不跟着隐去**（仍是那 9px 方框）：悬停到那儿照样给
+       *   ew-resize 光标并用 hov 把柄画出来，否则「先看见才能摸到、摸不到就看不见」成死结。
+       * 手柄只表达「能拖」；真正改数据的逻辑在 app 的 drag.mode === 'pnlEdge'。 */
+      var showEdge = (this.pnlEdgeActive === true) || !!sel || !!hov;
+      if (d.p2 && showEdge && pnlEdgeOk(chart, d)) {
+        var hX = Math.round(x2) + 0.5, hY = Math.round(yEntry) + 0.5, hR = 4;
+        /* 拖动中（G182 的视觉反馈）：方头填半透明同色 + 描边加粗，箭头也加粗一点。
+         * 由 app 在进入 / 结束 pnlEdge 拖拽时拨 this.pnlEdgeActive —— 画线层不去猜拖动状态。
+         * 矩形本来就会随拖动实时变宽，这层高亮只是让「我现在抓的就是它」更明确。 */
+        var act = (this.pnlEdgeActive === true);
+        ctx.beginPath();
+        ctx.rect(hX - hR, hY - hR, hR * 2, hR * 2);
+        ctx.fillStyle = act ? hexA(d.color, 0.4) : BG;
+        ctx.fill();
+        ctx.lineWidth = act ? 2.4 : 1.6;
+        ctx.strokeStyle = d.color;
+        ctx.stroke();
+        /* 左右各一段横线 + 两个箭头尖 */
+        ctx.beginPath();
+        ctx.moveTo(hX - hR - 5, hY); ctx.lineTo(hX + hR + 5, hY);
+        ctx.moveTo(hX - hR - 5, hY); ctx.lineTo(hX - hR - 1.5, hY - 2.4);
+        ctx.moveTo(hX - hR - 5, hY); ctx.lineTo(hX - hR - 1.5, hY + 2.4);
+        ctx.moveTo(hX + hR + 5, hY); ctx.lineTo(hX + hR + 1.5, hY - 2.4);
+        ctx.moveTo(hX + hR + 5, hY); ctx.lineTo(hX + hR + 1.5, hY + 2.4);
+        ctx.lineWidth = act ? 1.6 : 1;
+        ctx.stroke();
+      }
+
       ctx.restore();
     }
   };
@@ -1135,4 +1369,6 @@
   global.FIBEXT_LEVELS = FIBEXT_LEVELS;
   global.DRAW_NEED = NEED;
   global.DRAW_TEXT_SCALE = { MIN: TEXT_SCALE_MIN, MAX: TEXT_SCALE_MAX, HANDLE: TEXT_SCALE_HANDLE };
+  /* 对外只报「画线粗细是个固定值」，不提供任何写入口（G137） */
+  global.DRAW_LINE_W = LINE_W;
 })(window);
