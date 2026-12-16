@@ -1,6 +1,6 @@
 /* =========================================================
  * drawings.js —— 画线工具
- *  支持：线段 / 水平射线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
+ *  支持：线段 / 路径(折线) / 水平射线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
  *  锚点以 (K线索引 i, 价格 p) 存储，缩放平移后位置自动保持正确
  *  每种工具可自定义颜色与线型（实线/虚线），设置保存在本地
  * ========================================================= */
@@ -79,13 +79,37 @@
     if (isNaN(n)) return 'rgba(240,160,32,' + a + ')';
     return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
   }
-  /* 每种工具需要的锚点数 */
-  var NEED = { segment: 2, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+  /* 每种工具需要的锚点数
+   * ★ path（G200，2026-12-13）：顶点数**不封顶** —— 999 表示「永远不自动成图」，
+   *   点击只追加顶点、由右键收尾（app 的 contextmenu 分支）。别改成 2/3：
+   *   app 里 `pts.length >= need` 一到就 finishPending，折线会被截成两点。 */
+  var NEED = { segment: 2, path: 999, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+
+  /* 路径末端箭头（G201，2026-12-13）
+   * 用户原话：「路径结尾带上箭头」。
+   *  · 只画在**最后一个顶点**处，方向沿**最后一段**（p[n-2] → p[n-1]）；
+   *  · 尺寸是固定像素（不乘 _zoomK）—— 与「线宽恒 1px」同一口径，
+   *    缩放图表时折线和箭头一起停在同一个视觉重量上；
+   *  · 末段比箭头还短时按「段长的 60%」缩箭头（下限 3px），
+   *    免得一条小短线末尾挂着一只跟它一样长的大箭头。 */
+  var PATH_HEAD_L = 10;        // 箭头长度（px，顶点到箭尖）
+  var PATH_HEAD_RATIO = 0.4;   // 半宽 / 长度（总宽 = 0.8 × 长度）
 
   /* 画线归属：2026-11-29 起只有一张图，每条画线都画、都能点中 ——
    * 曾经为 SMT 分屏右图加的 d.side 归属与按侧过滤（G169）已随分屏功能整体删除，
    * 老数据里若还残留 side:'R' 字段，按普通字段忽略即可（不读、不判）。 */
   var RECT_FILL_A = 0.14;     // 矩形内部填充透明度（浅淡半透明，随颜色可调）
+  /* 矩形中虚线（G200，2026-12-13）
+   * 用户原话：「为矩形框提供一条非常淡的中虚线」。
+   *  · 位置 = 矩形**垂直中点**的那一条横线（区域中价线），横跨整个矩形宽度；
+   *  · 只有视觉，没有交互：不参与命中、没有手柄、锁不锁都一样画 ——
+   *    它表达的是「这块区域的中位价」，不是可编辑的第三条边；
+   *  · 「非常淡」是用透明度做出来的（透明度 0.3，只有填充色的两倍多），
+   *    不靠加粗/改色，所以换成任何工具颜色都不会突然变抢眼；
+   *  · 恒为虚线（与工具箱里的「实线/虚线」开关无关 —— 那条只管矩形填充的边框，
+   *    而矩形本身无边框，中虚线若跟着变成实线就成了「中间横穿一条实线」，太吵）。 */
+  var RECT_MID_A = 0.3;
+  var RECT_MID_DASH = [4, 4];
   /* 矩形交互区（无边框设计）：
    *  RECT_CORNER_R —— 四角缩放半径（px）：距角点 < RECT_CORNER_R 为「角部缩放区」，
    *                  拖动时同时改变该角的横纵坐标（对角固定）；
@@ -508,6 +532,14 @@
       if (d.type === 'segment' || d.type === 'trend') {
         return distToSeg(x, y, p[0].x, p[0].y, p[1].x, p[1].y) <= HIT;
       }
+      /* 路径（G200）：命中 = 落在**任意一段**折线上（线段本体，不含顶点 ——
+       * 顶点由 hitTest 的端点手柄分支以更大半径单独处理，两者不抢） */
+      if (d.type === 'path') {
+        for (var qi = 0; qi + 1 < p.length; qi++) {
+          if (distToSeg(x, y, p[qi].x, p[qi].y, p[qi + 1].x, p[qi + 1].y) <= HIT) return true;
+        }
+        return false;
+      }
       if (d.type === 'fib') {
         var p1p = d.p1.p, p2p = d.p2.p;
         var levels = (d.levels && d.levels.length >= 2) ? d.levels : FIB_LEVELS;
@@ -554,6 +586,18 @@
       return false;
     },
     _points: function (chart, d) {
+      /* ★ 路径（G200，2026-12-13）：顶点是一整组数组（d.pts），逐点映射 ——
+       * 这里做成**唯一入口**，于是手柄、命中、框选、预览全都自动跟着变长，
+       * 不必在每处各写一遍「路径有多少个点」。p1 / p2 只是首尾别名（同对象引用），
+       * 给那些「只知道 p1/p2」的老代码留个落脚点。 */
+      if (d.pts && d.pts.length) {
+        var arr = [];
+        for (var q = 0; q < d.pts.length; q++) {
+          var v = d.pts[q];
+          if (v && v.i != null) arr.push({ x: chart.x(v.i), y: chart.y(v.p) });
+        }
+        return arr;
+      }
       var a = [{ x: chart.x(d.p1.i), y: chart.y(d.p1.p) }];
       if (d.p2) a.push({ x: chart.x(d.p2.i), y: chart.y(d.p2.p) });
       if (d.p3) a.push({ x: chart.x(d.p3.i), y: chart.y(d.p3.p) });
@@ -585,6 +629,12 @@
       switch (d.type) {
         case 'segment':
           if (p[1]) out.push([p[0].x, p[0].y, p[1].x, p[1].y]);
+          break;
+        /* 路径（G200）：每一段都是真实线段 —— 框选才能「擦过任意一段就算碰到」 */
+        case 'path':
+          for (i = 0; i + 1 < p.length; i++) {
+            out.push([p[i].x, p[i].y, p[i + 1].x, p[i + 1].y]);
+          }
           break;
         /* trend = 双向延伸（仅历史数据里还有）：与 _segment(extend=true) 同一套算法 */
         case 'trend':
@@ -755,6 +805,7 @@
       ctx.setLineDash(d.dash ? [6, 4] : []);
       switch (d.type) {
         case 'segment': case 'trend': this._segment(ctx, chart, d, d.type === 'trend'); break;
+        case 'path': this._path(ctx, chart, d); break;
         case 'hline': this._hline(ctx, chart, d); break;
         case 'fib': this._fib(ctx, chart, d); break;
         case 'fibext': this._fibext(ctx, chart, d); break;
@@ -841,6 +892,51 @@
       }
       ctx.stroke();
     },
+
+    /* 路径 / 折线（G200，2026-12-13）
+     * 用户原话：「提供路径工具，允许我绘制折线路径，以右键结束最后一波」。
+     *  · 顶点存在 d.pts 里（长度不封顶），p1/p2 只是首尾别名；
+     *  · 渲染 = 顶点间直连的折线（一条 path 一次 stroke，拐点不额外加圆点、不加文字）；
+     *  · 绘制中（预览）由 previewItem 拼出「已落顶点 + 光标」再走同一个函数，
+     *    所以橡皮筋段和成品长得一模一样，不会到收尾那一下突然变形；
+     *  · 线型（实线/虚线）与颜色沿用工具的通用设置，与线段一致。
+     * G201（2026-12-13，同日）**末端带箭头**：
+     *  · 箭头尖就是最后一个顶点，方向沿最后一段；
+     *  · 折线本体在**箭头底边内侧**就收笔（不是画到顶点再盖一层），
+     *    否则半透明颜色下「线 + 箭头」叠在一起会比别处更浓，看着像接了个头；
+     *  · 箭头是 fill（实心三角），与线的 dash 无关 —— 虚线路径的箭头照样实心；
+     *  · 末两点重合（长度为 0）时只连线不画箭头，方向无从谈起，画了也是乱指。 */
+    _path: function (ctx, chart, d) {
+      var p = this._points(chart, d);
+      if (p.length < 2) return;
+      var n = p.length;
+      var a = p[n - 2], b = p[n - 1];
+      var dx = b.x - a.x, dy = b.y - a.y;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      if (!(len > 0.001)) {
+        ctx.beginPath();
+        ctx.moveTo(p[0].x, p[0].y);
+        for (var j = 1; j < n; j++) ctx.lineTo(p[j].x, p[j].y);
+        ctx.stroke();
+        return;
+      }
+      var ux = dx / len, uy = dy / len;
+      var hl = Math.min(PATH_HEAD_L, Math.max(len * 0.6, 3));   // 箭头长度
+      var hw = hl * PATH_HEAD_RATIO;                            // 箭头半宽
+      var baseX = b.x - ux * hl, baseY = b.y - uy * hl;         // 底边中点
+      ctx.beginPath();
+      ctx.moveTo(p[0].x, p[0].y);
+      for (var i = 1; i < n - 1; i++) ctx.lineTo(p[i].x, p[i].y);
+      ctx.lineTo(baseX + ux * hl * 0.15, baseY + uy * hl * 0.15);   // 收在底边里侧，接缝不留缝
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);                                      // 箭尖 = 末顶点
+      ctx.lineTo(baseX - uy * hw, baseY + ux * hw);
+      ctx.lineTo(baseX + uy * hw, baseY - ux * hw);
+      ctx.closePath();
+      ctx.fill();
+    },
+
 
     _hline: function (ctx, chart, d) {
       var y = chart.y(d.p1.p);
@@ -1095,7 +1191,8 @@
       ctx.restore();
     },
 
-    /* 矩形：两点确定对角，内部浅淡半透明填充（随当前工具颜色可调），边框沿用线型设置 */
+    /* 矩形：两点确定对角，内部浅淡半透明填充（随当前工具颜色可调），边框沿用线型设置
+     * G200（2026-12-13）：填充之上再加一条**非常淡的中虚线**（矩形垂直中点，横跨整个宽度）。 */
     _rect: function (ctx, chart, d) {
       var x1 = chart.x(d.p1.i), y1 = chart.y(d.p1.p);
       var x2 = chart.x(d.p2.i), y2 = chart.y(d.p2.p);
@@ -1106,6 +1203,17 @@
       /* 无边框设计：仅绘制中间填充颜色，不描边（填充色随当前工具颜色与透明度可调） */
       ctx.fillStyle = hexA(d.color, RECT_FILL_A);
       ctx.fillRect(rx, ry, rw, rh);
+      ctx.restore();
+      /* 中虚线：垂直中点 + 半像素对齐（1px 线压在像素中心才不糊），恒为虚线、恒为淡色 */
+      var midY = Math.round(ry + rh / 2) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = hexA(d.color, RECT_MID_A);
+      ctx.lineWidth = LINE_W;
+      ctx.setLineDash(RECT_MID_DASH);
+      ctx.beginPath();
+      ctx.moveTo(rx, midY); ctx.lineTo(rx + rw, midY);
+      ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
     },
 
@@ -1368,6 +1476,8 @@
   global.FIB_LEVELS = FIB_LEVELS;
   global.FIBEXT_LEVELS = FIBEXT_LEVELS;
   global.DRAW_NEED = NEED;
+  /* 路径末端箭头尺寸（G201）：只读，供测试与外部探针复算箭头几何 */
+  global.DRAW_PATH_HEAD = { L: PATH_HEAD_L, RATIO: PATH_HEAD_RATIO };
   global.DRAW_TEXT_SCALE = { MIN: TEXT_SCALE_MIN, MAX: TEXT_SCALE_MAX, HANDLE: TEXT_SCALE_HANDLE };
   /* 对外只报「画线粗细是个固定值」，不提供任何写入口（G137） */
   global.DRAW_LINE_W = LINE_W;

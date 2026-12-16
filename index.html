@@ -21,7 +21,7 @@
     </div>
     <div class="period-box ds-box" data-page-node-id="ukp5EfkjASEmmiEo0DU2PO">
       <span class="lbl" data-page-node-id="zWwFi7UE4TUZTTlGZjjHLj">标的</span>
-      <select id="selDataset" title="切换内置数据集（XAU / NQ）——只切本次会话，不改变默认数据" data-page-node-id="plm1ky7175y3tF22U1ZTbf"></select>
+      <select id="selDataset" title="切换内置数据集（XAU）——只切本次会话，不改变默认数据" data-page-node-id="plm1ky7175y3tF22U1ZTbf"></select>
       <!-- 默认数据的唯一入口：把当前标的设为「以后每次打开都用它」，不弹窗、不再询问 -->
       <button class="ds-def" id="btnSetDefault" hidden data-page-node-id="btnSetDefault01">
         <span class="star" data-page-node-id="dsDefStar0001">&#9733;</span><span id="dsDefTxt" data-page-node-id="dsDefTxt00001">设为默认</span>
@@ -47,10 +47,11 @@
         <div class="tool-group" id="toolGroup" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
           <button class="tool active" data-tool="select" title="选择 / 拖动画线" data-page-node-id="GOOzJy0w5ShJjuJn1sXNxX">选择</button>
           <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点；快捷键 Z 选中本工具" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
+          <button class="tool" data-tool="path" title="路径（折线）：逐点点击落拐点、点数不限，右键结束最后一笔（成图）；不足两点时右键＝取消；快捷键 P 选中本工具" data-page-node-id="rEcTtOoL0002PathToolBtn002">路径</button>
           <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
-          <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表；快捷键 A 选中本工具" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
+          <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表；框内还有一条非常淡的中虚线标出区域中价（纯视觉、不可拖）；快捷键 A 选中本工具" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
           <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
-          <button class="tool" data-tool="fibext" title="拓展（斐波那契拓展 AB=CD）：点击 A、B、C 三次；快捷键 Alt（单独按）选中本工具" data-page-node-id="IeM9xLGlRyCgLCNh4kBMio">拓展</button>
+          <button class="tool" data-tool="fibext" title="拓展（斐波那契拓展 AB=CD）：点击 A、B、C 三次（工具栏点选）" data-page-node-id="IeM9xLGlRyCgLCNh4kBMio">拓展</button>
           <button class="tool" data-tool="text" title="文字标注：点击一下放置" data-page-node-id="TAkgueiAbPuWJxJPt4GT7a">文字</button>
           <button class="tool" data-tool="arrowup" title="向上箭头：点击一下放置（看涨）" data-page-node-id="E3CCxbfUXIwZHVAzkL7D4C">↑箭头</button>
           <button class="tool" data-tool="arrowdown" title="向下箭头：点击一下放置（看跌）" data-page-node-id="umRhTGJQRAGkEL5FA0GSHY">↓箭头</button>
@@ -293,6 +294,7 @@
   </div>
 </div>
 
+<!-- ============ 一键删除确认弹窗（2026-09-17：批量删除必须先确认；单笔删除不弹） ============ -->
 <div class="modal-overlay" id="histWipeModal" hidden data-page-node-id="hIsTWipeModal001">
   <div class="modal modal-sm" data-page-node-id="hIsTWipeBody0001">
     <div class="modal-head" data-page-node-id="hIsTWipeHead0001">
@@ -589,12 +591,14 @@
      启动时不再弹窗询问，直接载入已指定的默认数据。 -->
 <div id="toast" class="toast" data-page-node-id="s078AlMvTvEbjtkZucNOW3"></div>
 
-<!-- 数据脚本按需加载（2026-11-15）：1 分数据单份约 47~54MB（100 万根上下）。
-     两份同时预载要多占几百 MB（实测 302 万根对象字面量 = 1076MB 堆 / 15.7 秒），
-     所以这里只预载默认标的 XAU，NQ 在「标的」下拉切过去时由 app.js 注入。
+<!-- 数据脚本按需加载（2026-11-15）：1 分数据单份约 53MB（102 万根）。
+     多份同时预载要多占几百 MB（实测 302 万根对象字面量 = 1076MB 堆 / 15.7 秒），
+     所以这里只预载默认标的 XAU，其余标的在「标的」下拉切过去时由 app.js 注入。
      这个开关一经打开，dropdown 里没注入过的标的也能先显示（标签见 DS_LABELS）。
      2026-11-21（G133）：品种改为 XAU + NQ，预载脚本仍是 xau.js；旧的 xau5m.js 已删除。
-     2026-11-29：ES / XAG 与 SMT 分屏一并下线，内置标的回到 XAU + NQ 两份。 -->
+     2026-11-29：ES / XAG 与 SMT 分屏一并下线。
+     2026-12-10（G198）：NQ 下线，内置标的只剩 XAU。
+     2026-12-10（G199）：XAU 先扩成 2022-2026（86MB）后按用户要求改回 2024-2026（53MB）。 -->
 <script>window.__KLINE_LAZY_DATA__ = true;</script>
 <script src="js/data.js"></script>
 <script src="js/chart.js"></script>

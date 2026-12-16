@@ -5,6 +5,10 @@
  *  · 改单、撤单、平仓、浮动盈亏、成交记录、交易统计
  *  · 同一标的的多笔订单按「合并组」聚合（2026-10-04）
  *  · 每根K线只允许开仓成交一次 + 同时只允许存在一张挂单（2026-10-04）
+ *  · **有持仓时禁止再下单（G194，2026-12-05）** —— submit() 第一道闸，
+ *    市价 / 限价 / 突破一律拒绝；未成交挂单在有持仓时由 onNewBar 作废。
+ *    ★ 这条与「合并组」并不冲突：组与加仓的老代码全部留着服务老数据与回放，
+ *      只是页面侧再也产生不了加仓（用户要求「在我有持仓的时候禁止加仓」）。
  * 说明：撮合以"整根K线"为单位（无 tick 数据），采用跳空优先的保守撮合：
  *   若开盘价已越过触发价，按开盘价成交；否则按触发价成交。
  *   同一根K线内同时触及止损和止盈时，保守判定为**先止损**。
@@ -41,17 +45,27 @@
     return s.indexOf('.') < 0 ? s : s.replace(/0+$/, '').replace(/\.$/, '');
   }
 
-  /* ---- 2026-11-04（公开精简版）：开仓条件闸整体移除 ----
-   * 本文件不再有任何「下单前必须填够几项」的限制，也没有交易类型值域表：
-   *   · 下单 = 直接成交（市价 / 限价 / 突破），与精简前最终的成交口径一致；
-   *   · 订单 / 持仓 / 归档记录不再写面板那几项开仓说明字段
-   *     （orderKind 保留 —— 历史定位要靠它还原进场方式）；
-   *   · 老记录里残留的这些字段原样躺在 localStorage，读不出来的就不再展示。 */
+  /* ---- 开仓条件面板整段下线（G176 移除选项组 → G194，2026-12-05 面板全删）----
+   * 下单不再需要填写任何开仓理由，也没有「开仓条件」弹窗：
+   *   · 订单 / 持仓 / 成交 / 归档记录不再产生信号K / 进场理由 / 阻力位 / 价格位置
+   *     这些面板字段（老记录里已有的原值照旧读得出来，只是新单不再产出）；
+   *   · 加仓禁令见文件顶部：submit() 第一道闸 + onNewBar 作废未成交挂单。 */
 
   function TradingEngine(opts) {
     opts = opts || {};
     this.onChange = opts.onChange || function () { };
+    /* ★ 加仓禁令（G194，2026-12-05）：用户要求「在我有持仓的时候禁止加仓」——
+     * **默认开启**：有未平仓持仓时任何市价 / 限价 / 突破单一律拒绝（见 submit）。
+     * app.js 的 placeOrder 里还有同源的 UI 闸（hasOpenPosition），两道走同一个判据。
+     * blockAddon: false 只留给测试构造老场景用，页面永远不开。 */
+    this.blockAddon = opts.blockAddon !== false;
     this.reset();
+    /* ★ G197（2026-12-09）：当前图表周期毫秒，由 app 的 syncChart() 每次同步。
+     * 用途只有一个 —— 成交那一刻把它抄进持仓的 periodMs，用来回答
+     * 「这笔仓是在哪个周期上开的」（高周期禁止播放的判据，见 app.js higherPeriodPos）。
+     * ★ 刻意不放进 reset()：它是**外部上下文**而不是引擎状态，重置引擎不等于换了周期；
+     *   它也不进 snapshot / restore —— 快照里那段 positions 自己带着开仓周期。 */
+    this.periodMs = null;
   }
 
   TradingEngine.prototype = {
@@ -329,13 +343,19 @@
     },
     equityNow: function () { return this.realized + this.floating(); },
 
-    /* 2026-11-04 精简版：引擎不再做开仓条件校验（缺项清单与合成文字两个函数一并移除），
-     * 下单只看数量、行情与交易规则这三样。 */
+    /* ---------- 下单：不做任何开仓条件校验（开仓面板 G194 起已整段删除） ---------- */
 
     /* ---------- 下单 ---------- */
     submit: function (spec) {
-      /* 2026-11-04 精简版：没有开仓条件闸，直接进入数量 / 行情 / 交易规则校验。 */
-
+      /* ★★ G194 第一道闸：**有持仓禁止加仓**（2026-12-05，用户明确要求）。
+       * 判据用 positionGroups()（与 app.js 的 hasOpenPosition() 同一个函数、同一口径），
+       * 所以界面与引擎永远一致：界面显示「有持仓」时，这里一定也拒。
+       * 市价 / 限价 / 突破一律拒绝 —— 没有「同向才算加仓」的例外，反向也不行：
+       * 用户要的是「一次只做一笔」，平掉之后才能再开。
+       * 返回结构与既有错误一致（ok:false + msg + addon:true），由调用方 toast。 */
+      if (this.blockAddon && this.positionGroups().length) {
+        return { ok: false, msg: '已有持仓，禁止加仓（请先平仓）', addon: true };
+      }
       var qty = parseFloat(spec.qty);
       if (!(qty > 0)) return { ok: false, msg: '请填写正确的数量' };
       if (this.currentBar == null) return { ok: false, msg: '暂无行情数据' };
@@ -362,7 +382,7 @@
         price: spec.price != null && spec.price !== '' ? parseFloat(spec.price) : null,
         sl: spec.sl != null && spec.sl !== '' ? parseFloat(spec.sl) : null,
         tp: spec.tp != null && spec.tp !== '' ? parseFloat(spec.tp) : null,
-        /* 2026-11-04 精简版：订单不再携带面板那几项开仓说明字段。 */
+        /* 订单只记「这笔交易本身」：不再产出信号K / 进场理由 / 阻力位 / 价格位置。 */
         orderKind: spec.orderKind === 'breakout' ? 'breakout' : 'market',
         status: 'pending',
         createdIdx: this.currentIndex,
@@ -520,6 +540,22 @@
       this.currentBar = bar;
       this.currentIndex = idx;
       var changed = false;
+
+      /* ★ G194 加仓禁令的另一半（2026-12-05）：有持仓时把还没成交的挂单**作废**，
+       * 不让它在后面某根 K 线悄悄成交变成加仓。
+       * 为什么会有这种并存：submit() 只拦「下单这一刻已有持仓」，而「先挂限价单、
+       * 再市价开一笔」是合法序列 —— 市价那刻没有持仓，过了闸；挂单还在队列里等着。
+       * 剩下这一路必须在这里兜住，否则用户会莫名其妙多出一笔加仓。
+       * 标记 blockedAddon 只作留档（列表里仍能看到「已撤销」），不参与任何判定。 */
+      if (this.blockAddon && this.positionGroups().length) {
+        for (var c = 0; c < this.orders.length; c++) {
+          if (this.orders[c].status === 'pending') {
+            this.orders[c].status = 'canceled';
+            this.orders[c].blockedAddon = true;
+            changed = true;
+          }
+        }
+      }
 
       // 1) 挂单撮合 —— 每根K线只允许一笔开仓成交：本根已成交过就整段跳过，
       //    剩下满足条件的挂单**继续挂着**等后续K线，不会失效也不会被丢掉。
@@ -711,8 +747,15 @@
         entryIdx: idx,
         entryTime: o.filledTime,
         entryBs: bs, entryBe: be,          // 开仓桶基础K区间（周期无关）
+        /* G197（2026-12-09）：开仓那一刻的图表周期（毫秒），由 app 同步进来的
+         * engine.periodMs 抄下。切到**更高**周期后不许再播放（只能查看），判据在 app.js。
+         * 老快照 / 老记录里没有这个字段 ⇒ null ⇒ 一律不拦（向后兼容）。 */
+        periodMs: this.periodMs > 0 ? this.periodMs : null,
         sl: o.sl, tp: o.tp,
-        /* 2026-11-04 精简版：持仓不再携带开仓面板字段。 */
+        /* ★ G194：持仓里也不再带 resistance / priceMove / signalK（面板产物）。
+         * 老记录的这三个字段照旧读得出，只是新持仓不再产出。
+         * 合并组仍按「同方向并入」的老口径算，但 G194 起有持仓就禁止下单，
+         * 一个组在页面上永远只剩一笔 —— 这段逻辑留着服务老数据与回放。 */
         orderKind: o.orderKind || '',
         fee: fee,
         /* G189（2026-12-01）延迟结算：开仓原始手数 + 已发生的离场段。
@@ -875,7 +918,8 @@
           return { price: s.price, idx: s.idx, qty: s.qty, reason: s.reason,
             tpTier: s.tpTier, time: s.time, bs: s.bs, be: s.be, fee: s.fee };
         }),
-        /* 2026-11-04 精简版：归档不再带开仓面板字段。 */
+        /* ★ G194：成交记录里不再有 resistance / priceMove / signalK ——
+         * 开仓面板没了，这三项没有任何产出方。老记录里已有的值照旧显示。 */
         orderKind: pos.orderKind || '',
         /* 止损 / 止盈（G77 复盘面板「由系统自动判断并显示」的数据来源）。 */
         sl: pos.sl != null ? pos.sl : null, tp: pos.tp != null ? pos.tp : null,

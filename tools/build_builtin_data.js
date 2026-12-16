@@ -9,10 +9,15 @@
  *       node tools/build_builtin_data.js --shift-hours=0  不做时区换算（保持源文件墙上时钟）
  *
  * 源文件（MT5 导出，Tab 分隔，首行是 <DATE> <TIME> ... 表头）：
- *   D:/Source/K线数据/XAU_M1_2024_2026.csv   黄金 1 分 2024-01-02 → 2026-11-20
- *   D:/Source/K线数据/NQ_M1_2024_2026.csv    纳指 1 分 2024-01-02 → 2026-11-20
+ *   D:/Source/K线数据/XAU_M1_2024_2026.csv                     黄金 1 分 2024-01-02 → 2026-11-20
+ *   ★ 2026-12-10（G199）：只读这一份 —— 当天早些时候曾并入 2022-2023 那份源（拼成 1,731,706 根），
+ *     用户随后要求「改回原来的、删掉新增时间的 K 线内容」，于是把它撤出 csvs。
+ *     `XAUUSD_M1_202201030102_202312292356.csv` 仍在源目录（没删），要扩回去塞进 csvs 即可。
+ *   D:/Source/K线数据/NQ_M1_2024_2026.csv 仍在（源未删），但 NQ 已于 2026-12-10 整体下线，
+ *     JOBS 里不再有条目；要加回来照 XAU 的格式补一条即可。
  *   （2026-11-21 G133：品种重新洗牌为 **XAU + NQ**；旧的 BTC / EURUSD / NQ100 / XAU5M
  *     全部下线，源目录也从 D:/ 挪到 D:/Source/K线数据/）
+ *   （2026-12-10 G198：**NQ 下线**，只剩 XAU）
  *   列: <DATE> <TIME> <OPEN> <HIGH> <LOW> <CLOSE> <TICKVOL> <VOL> <SPREAD>
  *   日期写成 2024.01.02，时间写成 01:00:00；成交量取 TICKVOL（VOL 列全为 0）。
  *
@@ -57,26 +62,39 @@ const SHIFT_MS = (function () {
   return isFinite(n) ? Math.round(n * 3600000) : 6 * 3600000;
 })();
 
+/* 每个 job 用 `csvs` 数组按**时间正序**列出源文件 —— 多份会被拼成一条单调递增的序列
+ * （跨文件也强制 ts 递增，交叠处的重复根直接丢）。单份就写一个元素，别退回老的单数 csv 字段。
+ *
+ * 2026-12-10（G198）：用户「K 线数据里我加入了黄金再往前两年的，把数据整合到一起」——
+ *   XAU 变成 **2022-01 ～ 2026-11 四年一份**，由「2022-2023」「2024-2026」两份源拼成：
+ *     · XAUUSD_M1_202201030102_202312292356.csv   2022-01-03 → 2023-12-29（706,310 行）
+ *     · XAU_M1_2024_2026.csv                      2024-01-02 → 2026-11-20（1,025,396 行）
+ *   两份的墙上时钟形态一致（每个自然日 01:00~01:02 开、23:56~23:58 收，**全年不随夏令时漂移**），
+ *   所以同一个 --shift-hours=6 对两段都成立；衔接处 2023-12-29 → 2024-01-02 正好是跨年休市，
+ *   无交叠、无倒序。换源时的验证方法见文件头「两份源必须是同一经纪商口径」那段。
+ *
+ * 2026-12-10（G198）：**NQ（纳指）整体下线** —— 用户「删除网站 NQ 相关内容」。
+ *   任务条目删除，产物 data/nq.js 已删除，源 CSV 仍在 D:/Source/K线数据/ 下（未删）。
+ * 2026-11-29：ES（标普500）与 XAG（白银）两条随 SMT 分屏功能一并下线 —— 同上，源未删。
+ *   将来要再加回来，照下面 XAU 的格式补一个条目即可：
+ *   { csvs: [path.join(SRC_DIR, '<源文件>.csv'), ...], out: path.join(ROOT,'data','<id 小写>.js'),
+ *     id: '<ID>', name: '<ID> · <中文名>', dp: <报价小数位，缺省 2> }
+ *   dp 字段的用途见下面 toRow / formatRow：报价粒度比 2 位更细的品种必须显式给 dp，
+ *   否则 toFixed(2) 会把最小变动单位抹平、K 线实体变形。 */
 const JOBS = [
   {
-    csv: path.join(SRC_DIR, 'XAU_M1_2024_2026.csv'),
+    /* 2026-12-10（G199）：用户「黄金行情改回原来的，删掉新增时间的 K 线内容」——
+     *   2022-2023 那份源从 csvs 里撤掉，产物回到 2024-2026 的 1,025,396 根。
+     *   ★ csvs / 共享 prev 的多源拼接机制**保留**（build() 里一行没动）：
+     *     将来再要往前扩，把源按时间正序塞回来即可，别重写这套逻辑。
+     *     XAUUSD_M1_202201030102_202312292356.csv 仍在 D:/Source/K线数据/ 下（没有删）。 */
+    csvs: [
+      path.join(SRC_DIR, 'XAU_M1_2024_2026.csv'),
+    ],
     out: path.join(ROOT, 'data', 'xau.js'),
     id: 'XAU',
     name: 'XAU · 黄金',
   },
-  {
-    csv: path.join(SRC_DIR, 'NQ_M1_2024_2026.csv'),
-    out: path.join(ROOT, 'data', 'nq.js'),
-    id: 'NQ',
-    name: 'NQ · 纳指',
-  },
-  /* 2026-11-29：ES（标普500）与 XAG（白银）两条随 SMT 分屏功能一并下线 ——
-   *   任务条目删除，产物 data/es.js / data/xag.js 也已删除。
-   *   源 CSV 仍在 D:/Source/K线数据/ 下（未删），将来要再加回来，把条目照下面格式补上即可：
-   *   { csv: path.join(SRC_DIR, '<源文件>.csv'), out: path.join(ROOT,'data','<id 小写>.js'),
-   *     id: '<ID>', name: '<ID> · <中文名>', dp: <报价小数位，缺省 2> }
-   *   dp 字段的用途见下面 toRow / formatRow：报价粒度比 2 位更细的品种必须显式给 dp，
-   *   否则 toFixed(2) 会把最小变动单位抹平、K 线实体变形。 */
 ];
 
 const ONLY = (function () {
@@ -133,8 +151,14 @@ function labelOf(name, firstTs, lastTs) {
 
 async function build(job) {
   const t0 = Date.now();
-  const lastTs = readLastLine(job.csv);
-  if (!isFinite(lastTs)) throw new Error('读不到最后一根时间：' + job.csv);
+  /* 多源：按 csvs 的顺序依序读，拼成一条单调递增的序列（G198）。
+   * 顺序敏感 —— 先读的大文件时间在前，后读的必须整体更靠后，否则跨文件会被当成「重复/乱序」全丢。 */
+  const csvList = job.csvs && job.csvs.length ? job.csvs : [job.csv];
+  for (const f of csvList) {
+    if (!fs.existsSync(f)) throw new Error('源文件不存在：' + f);
+  }
+  const lastTs = readLastLine(csvList[csvList.length - 1]);
+  if (!isFinite(lastTs)) throw new Error('读不到最后一根时间：' + csvList[csvList.length - 1]);
 
   let cutTs = -Infinity;
   if (MONTHS > 0) {
@@ -157,31 +181,34 @@ async function build(job) {
   let headDone = false;
   let preamble = '';
 
-  const r = rl.createInterface({ input: fs.createReadStream(job.csv), crlfDelay: Infinity });
-  for await (const line of r) {
-    if (!line) { skipped++; continue; }
-    if (line.charCodeAt(0) === 0x3C) continue;         // '<' 表头
-    const c = line.split('\t');
-    if (c.length < 7) { bad++; continue; }
-    const ts = parseTs(c[0], c[1]);
-    const o = +c[2], h = +c[3], l = +c[4], cl = +c[5], v = +c[6];
-    if (!isFinite(ts) || !isFinite(o) || !isFinite(h) || !isFinite(l) || !isFinite(cl) || !isFinite(v)) { bad++; continue; }
-    if (ts <= prev) { dup++; continue; }
-    if (ts < cutTs) { cut++; prev = ts; continue; }    // 窗口外的老数据：只更新 prev 保证单调判断
-    if (!headDone) {
-      firstTs = ts;
-      preamble = '(function(){\n' +
-        '  window.__KLINE_DATASETS__ = window.__KLINE_DATASETS__ || {};\n' +
-        '  window.__KLINE_DATASETS__["' + job.id + '"] = { label: "' + labelOf(job.name, firstTs, lastTs) + '", rows: [\n';
-      out.write(preamble);
-      headDone = true;
+  /* 逐份源文件读入，共用同一个 prev —— 跨文件的重复/倒序根同样按 dup 丢掉（G198） */
+  for (let fi = 0; fi < csvList.length; fi++) {
+    const r = rl.createInterface({ input: fs.createReadStream(csvList[fi]), crlfDelay: Infinity });
+    for await (const line of r) {
+      if (!line) { skipped++; continue; }
+      if (line.charCodeAt(0) === 0x3C) continue;         // '<' 表头
+      const c = line.split('\t');
+      if (c.length < 7) { bad++; continue; }
+      const ts = parseTs(c[0], c[1]);
+      const o = +c[2], h = +c[3], l = +c[4], cl = +c[5], v = +c[6];
+      if (!isFinite(ts) || !isFinite(o) || !isFinite(h) || !isFinite(l) || !isFinite(cl) || !isFinite(v)) { bad++; continue; }
+      if (ts <= prev) { dup++; continue; }
+      if (ts < cutTs) { cut++; prev = ts; continue; }    // 窗口外的老数据：只更新 prev 保证单调判断
+      if (!headDone) {
+        firstTs = ts;
+        preamble = '(function(){\n' +
+          '  window.__KLINE_DATASETS__ = window.__KLINE_DATASETS__ || {};\n' +
+          '  window.__KLINE_DATASETS__["' + job.id + '"] = { label: "' + labelOf(job.name, firstTs, lastTs) + '", rows: [\n';
+        out.write(preamble);
+        headDone = true;
+      }
+      prev = ts;
+      /* 基本健全性：高不低于开收、低不高于开收（异常只计数，不丢数据） */
+      if (h < Math.max(o, cl) - 1e-9 || l > Math.min(o, cl) + 1e-9) bad++;
+      buf.push('[' + ts + ',' + price(o, job.dp) + ',' + price(h, job.dp) + ',' + price(l, job.dp) + ',' + price(cl, job.dp) + ',' + Math.round(v) + '],\n');
+      n++;
+      if (buf.length >= 4096) await flush();
     }
-    prev = ts;
-    /* 基本健全性：高不低于开收、低不高于开收（异常只计数，不丢数据） */
-    if (h < Math.max(o, cl) - 1e-9 || l > Math.min(o, cl) + 1e-9) bad++;
-    buf.push('[' + ts + ',' + price(o, job.dp) + ',' + price(h, job.dp) + ',' + price(l, job.dp) + ',' + price(cl, job.dp) + ',' + Math.round(v) + '],\n');
-    n++;
-    if (buf.length >= 4096) await flush();
   }
   await flush(true);
   out.write(']};\n})();\n');
@@ -197,7 +224,10 @@ async function build(job) {
 
 (async function () {
   for (const job of RUN) {
-    if (!fs.existsSync(job.csv)) { console.error('源文件不存在：' + job.csv); process.exit(1); }
+    const list = job.csvs && job.csvs.length ? job.csvs : [job.csv];
+    for (const f of list) {
+      if (!fs.existsSync(f)) { console.error('源文件不存在：' + f); process.exit(1); }
+    }
     await build(job);
   }
   console.log('完成。');

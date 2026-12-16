@@ -27,7 +27,7 @@
     baseKInterval: 3600000,                        // 基础K线周期(ms)
     follow: true,                                  // 向前步进时隐式跟随（手动平移后暂停跟随）
     sessions: null,               // 跳空分日扫描结果（mode / times / timesAll / gapMs / count），见 loadData
-    datasetId: null,              // 当前标的内置数据集 id（XAU / NQ）；CSV / 示例数据为 null
+    datasetId: null,              // 当前标的内置数据集 id（XAU）；CSV / 示例数据为 null
     tool: 'select',
     /* 显示范围模式（2026-11-22 G134 定稿：**只剩两档**）：
      *   'prevAll' = 「仅显示所选日期之前的数据」：左侧不设下限（可一直翻到数据开头），
@@ -317,6 +317,27 @@
           /* G146：有没有未平仓持仓（长按连播的总闸；与 sl 设没设无关）。
            * ★ 名字刻意不叫 holding —— replaySpace.holding() 是「空格按着没松」，两码事。 */
           hasPosition: function () { return hasOpenPosition(); }
+        };
+      },
+      /* 高周期禁播守卫（G197，2026-12-09）：只读状态，供自动化验证。
+       * cur()   = 当前周期毫秒；
+       * entry() = 第一笔未平仓持仓的开仓周期（null = 持仓没带周期 / 没有持仓）；
+       * blocked() 有没有被这道闸拦住；higher() 被拦时那个「更细的开仓周期」。 */
+      get periodGuard() {
+        return {
+          cur: function () { return curPeriodMs(); },
+          entry: function () {
+            var ps = (engine && engine.positions) || [];
+            for (var i = 0; i < ps.length; i++) {
+              if (ps[i] && ps[i].qty > 1e-9) return ps[i].periodMs == null ? null : ps[i].periodMs;
+            }
+            return null;
+          },
+          blocked: function () { return !!higherPeriodPos(); },
+          higher: function () {
+            var p = higherPeriodPos();
+            return p ? p.periodMs : null;
+          }
         };
       },
       /* 回退（G161，2026-11-26）：只读状态 + 三个显式动作。
@@ -995,13 +1016,25 @@
     if (!oldFull || !oldFull.length || oldFull === state.fullData) return;
     var items = drawings.items;
     for (var n = 0; n < items.length; n++) {
-      remapAnchor(items[n], 'p1', oldFull, prevMul);
-      remapAnchor(items[n], 'p2', oldFull, prevMul);
-      remapAnchor(items[n], 'p3', oldFull, prevMul);
+      var it = items[n];
+      remapAnchor(it, 'p1', oldFull, prevMul);
+      remapAnchor(it, 'p2', oldFull, prevMul);
+      remapAnchor(it, 'p3', oldFull, prevMul);
+      /* ★ 路径（G200）：顶点是一整组数组，p1/p2 只是首尾别名 ——
+       * 中间那些拐点必须逐点换算，否则切周期后折线只有首尾跟着走、中间原地不动。 */
+      if (it.pts && it.pts.length) {
+        for (var q = 0; q < it.pts.length; q++) remapPoint(it.pts[q], oldFull, prevMul);
+        it.p1 = it.pts[0];
+        it.p2 = it.pts[it.pts.length - 1];
+      }
     }
   }
   function remapAnchor(it, key, oldFull, prevMul) {
     var p = it[key];
+    if (!p || p.i == null) return;
+    remapPoint(p, oldFull, prevMul);
+  }
+  function remapPoint(p, oldFull, prevMul) {
     if (!p || p.i == null) return;
     if (typeof p.bi !== 'number' || !isFinite(p.bi)) {
       p.bi = anchorBaseIndexIn(oldFull, prevMul, p.i);   // 旧锚点一次性迁移到规范坐标
@@ -1224,13 +1257,13 @@
 
   /* 顶栏数据信息行（2026-09-20 简化）
    * ---------------------------------------------------------
-   * 需求：只保留标的简称 —— **XAU** / **NQ**，不再写「XAU5M」这种内部 id，
+   * 需求：只保留标的简称 —— **XAU**，不再写「XAU5M」这种内部 id，
    * 也不再显示「跳空日界 06:00/07:00」「自然日」这类日界信息（日界规则照旧生效，
    * 只是不在顶栏罗列：它属于实现细节，日常看盘用不到）。
    * 根数与周期没有丢：挪到悬停提示里，鼠标停在标的上即可看到。 */
   function updateDataInfo() {
     var per = DataUtil.periodText(chart.interval);
-    /* 简称跟着**当前数据集**走，不跟着 symbol —— G133 起 XAU / NQ 各是一族，
+    /* 简称跟着**当前数据集**走，不跟着 symbol —— G133 起 XAU / NQ 各是一族（G198 起只剩 XAU），
      * 两者恰好相等；但这条规则要留着：将来若再挂同族的第二套数据（如某品种的 5 分历史），
      * 按 symbol 取简称会让顶栏一直显示主 id、分不清当前看的是哪一套。 */
     var curId = state.datasetId || state.symbol || '';
@@ -1283,9 +1316,14 @@
    *   源目录 D:/Source/K线数据/），BTCUSDT / BTCUSDT5M / XAU5M 全部进 DS_DROPPED；
    *   DS_SYMBOL / DS_ALT / DS_SPAN 三张表清空 —— XAU 与 NQ 是**两个不同品种**，
    *   不再是同一家族的 1 分 ↔ 5 分姊妹集，各自独立存档、互不代偿。
-   * 现有内置数据 = **XAU（黄金）+ NQ（纳指）**，两份都是 1 分、都是 2024-01 → 2026-11、
-   *   都是北京时间口径；交易日按「跳空分日」划分，两份的日界洞各自对齐
-   *   （XAU 北京时间 05:58 收、NQ 05:59 收，各自 07:00 开）。
+   * 现有内置数据 = **XAU（黄金）一份**，1 分、2024-01 → 2026-11、北京时间口径；
+   *   交易日按「跳空分日」划分，日界洞在每个交易日北京时间 05:58 收、07:00 开。
+   * 2026-12-10（G198）：**NQ（纳指）整体下线** —— 用户原话「删除网站 NQ 相关内容」。
+   *   处理方式与 EURUSD / NQ100 / ES / XAG 同一套：data/nq.js 删除、注册表条目抹掉、
+   *   id 追加进 DS_DROPPED 由 purgeDroppedDatasets() 清浏览器里按标的分档的档案；
+   *   同一天用户先「加入了黄金再往前两年的」数据（XAU 由 2024-2026 扩成 2022-2026），
+   *   随后又要求「黄金行情改回原来的，删掉新增时间的 K 线内容」—— G199 把 2022-2023 那份源
+   *   从构建脚本的 csvs 里撤掉，产物回到 2024-2026 的 1,025,396 根；多源拼接机制保留未动。
    * 2026-11-27（G165）：**短暂加入过 ES（标普500）**，2026-11-28（G168）**加入过 XAG（白银）**；
    *   2026-11-29 两者随 SMT 分屏功能整体下线 —— 用户原话「请从当前项目中彻底删除与 SMT 策略、
    *   XAG、ES 以及分屏功能相关的内容」。处理方式与 EURUSD / NQ100 同一套：
@@ -1298,16 +1336,15 @@
    *   · 启动时**不再弹窗询问**，直接载入 DS_KEY 里的默认数据；从未设置过 → 列表第一个（XAU）。
    * ========================================================= */
   var DS_KEY = 'kline_default_dataset_v1';
-  /* 顺序即下拉顺序：XAU 在前（日常主力），NQ 居中，默认项仍是 list[0]，不惊动任何人的既有习惯。
+  /* 顺序即下拉顺序：XAU 在前（日常主力，G198 起也是唯一一个），默认项仍是 list[0]。
    * 【G133 · 2026-11-21】XAU5M（2020-2026 那份 5 分历史）随本次清洗下线 —— 用户只要求
    *   使用 source 文件夹里的两份 1 分数据；旧 5 分产物无源可重建，已备份后删除。
    * 【2026-11-29】ES / XAG 随 SMT 分屏一起下线，列表回到两份。 */
-  var DS_ORDER = ['XAU', 'NQ'];
+  var DS_ORDER = ['XAU'];
   var DS_INFO = {
-    XAU: { short: 'XAU', desc: '黄金 · 每个交易日北京时间 05:58 收、07:00 开（日界跳空）' },
-    NQ: { short: 'NQ', desc: '纳指 · 每个交易日北京时间 05:59 收、07:00 开（日界跳空）' }
+    XAU: { short: 'XAU', desc: '黄金 · 每个交易日北京时间 05:58 收、07:00 开（日界跳空）' }
   };
-  /* 家族表留空：XAU / NQ 是**两个不同品种**，各自按自己的 id 存档
+  /* 家族表留空：每个数据集按自己的 id 存档（G133 时是 XAU / NQ 两个品种，G198 起只剩 XAU）
    * （kline_replay_history_v1 / favs / 备注 / lastdate 天然分档，互不串味）。
    * 保留这两个空对象而不是删掉变量 —— loadData 那一行仍是 DS_SYMBOL[id] || id，
    * 妹妹集重试那段的 alt 判定读 DS_ALT[datasetId]，空表时自然走「不切换」分支。 */
@@ -1323,17 +1360,15 @@
    * 所以页面只预载默认标的这一份，其余在切过去时按需注入 <script>。
    * 标的切走时把它的原始数组置空（见 loadDatasetById），内存只留当前标的那一份。 */
   var DS_FILES = {
-    XAU: 'data/xau.js',
-    NQ: 'data/nq.js'
+    XAU: 'data/xau.js'
   };
   /* 按需加载时下拉框要能先显示条目/悬停标题，所以标签在这里留一份（必须与 data/*.js 里的 label 一致，
    * G25 段有断言比对） */
   var DS_LABELS = {
-    XAU: 'XAU · 黄金 1分 2024-2026',
-    NQ: 'NQ · 纳指 1分 2024-2026'
+    XAU: 'XAU · 黄金 1分 2024-2026'
   };
   function lazyDataOn() { return !!window.__KLINE_LAZY_DATA__; }
-  /* 已注入脚本的等待队列：连点两次「切到 NQ」只注入一次 */
+  /* 已注入脚本的等待队列：连点两次切同一个标的只注入一次 */
   var dsWait = [], dsLoadingId = null;
   function ensureDatasetScript(id, cb) {
     var ds = loadDatasets();
@@ -1368,7 +1403,7 @@
     try { localStorage.setItem(DS_KEY, id); } catch (e) { }
   }
 
-  /* ---- 已下线标的的一次性清理（2026-11-04：EURUSD；2026-11-12：NQ100）----
+  /* ---- 已下线标的的一次性清理（2026-11-04：EURUSD；2026-11-12：NQ100；2026-12-10：NQ）----
    * 移除一个内置标的，不只是把 data/*.js 删掉、注册表抹一行 —— 浏览器里还留着一批
    * 「按标的分档」的本地档案，键名/键值都带标的 id：
    *   · kline_replay_history_v1  { "EURUSD": [成交记录…] }
@@ -1385,7 +1420,7 @@
    *   所以很少留下独立键；但默认项 / 个别自动夹旁路可能存着 "XAU5M"，一并清掉更干净。
    * 【2026-11-29】ES 与 XAG 随 SMT 分屏下线，同样进表 —— 两者都曾是独立品种、各有自己的
    *   历史记录 / 收藏夹 / 备注 / 默认项，档案必须一起清，否则会留下永远切不回去的僵尸档。 */
-  var DS_DROPPED = ['EURUSD', 'NQ100', 'BTCUSDT', 'BTCUSDT5M', 'XAU5M', 'ES', 'XAG'];
+  var DS_DROPPED = ['EURUSD', 'NQ100', 'BTCUSDT', 'BTCUSDT5M', 'XAU5M', 'ES', 'XAG', 'NQ'];
   var DS_PURGE_KEY = 'kline_ds_purge_v1';
   function purgeDroppedDatasets() {
     var done = [];
@@ -1436,13 +1471,13 @@
   function loadDatasets() {
     var ds = window.__KLINE_DATASETS__ || {};
     /* 老页面 / 测试桩可能只塞了一份 window.__KLINE_DEFAULT__（示例行情）而没有按 id 注册，
-     * 那就挂到黄金这个 id 上 —— 它是 DS_ORDER 里的第一个（G133 起 XAU + NQ）。 */
+     * 那就挂到黄金这个 id 上 —— 它是 DS_ORDER 里的第一个（G198 起唯一一个）。 */
     if (!ds.XAU && window.__KLINE_DEFAULT__) {
       ds.XAU = { label: 'XAU · 示例 1分', rows: window.__KLINE_DEFAULT__ };
     }
     return ds;
   }
-  /* 下拉 / 选择器的条目顺序：先 XAU / NQ，其余按注册顺序追加 */
+  /* 下拉 / 选择器的条目顺序：先 XAU，其余按注册顺序追加 */
   function datasetIds() {
     var ds = loadDatasets();
     var lazy = lazyDataOn();
@@ -1487,7 +1522,7 @@
       return false;
     }
     var srcRows = d.rows;
-    /* symbol 取「家族主 id」—— G133 起 XAU / NQ 各是一族（DS_SYMBOL 为空），
+    /* symbol 取「家族主 id」—— G133 起各数据集自成一族（DS_SYMBOL 为空，G198 起只剩 XAU），
      * 这里恒等于 id；留着这层是给「同族第二套数据」留的口子：
      * 那种情况下历史记录 / 收藏夹 / 备注 / 日期记忆要两边共用一份。 */
     loadData(srcRows, DS_SYMBOL[id] || id);
@@ -1500,7 +1535,7 @@
     if (sel) sel.value = id;
     syncDefaultBtn();
     /* loadData() 内部那次 updateDataInfo() 跑在 datasetId 赋值**之前**，
-     * 顶栏简称会停在上一套数据集上（切 NQ 却还显示 XAU）。这里补一次。 */
+     * 顶栏简称会停在上一套数据集上（切过去却还显示上一套）。这里补一次。 */
     updateDataInfo();
     /* 开启页面 / 切换品种：载入后自动进行一次随机跳转（随机起点） */
     if (!opts || opts.random !== false) randomStart();
@@ -1530,7 +1565,7 @@
    *   · 「标的」下拉框        → 切当前标的（本次会话有效，**不影响默认**）；
    *   · 「设为默认」按钮（★） → 把当前标的写成默认，存 localStorage；
    *   · 启动时 loadSample → loadDefault 直接读默认项，不弹窗、不询问。
-   * 只有内置数据集（XAU / NQ）可以设为默认；导入的 CSV、示例数据不行。 */
+   * 只有内置数据集（XAU）可以设为默认；导入的 CSV、示例数据不行。 */
   function setDefaultDataset(id) {
     var ids = datasetIds();
     var target = id || state.datasetId;
@@ -2133,7 +2168,7 @@
    *            那个限制的原由已经不存在）。
    *     数据里没有的时段（周末、每日休市、跳空）天然抽不到 —— 那些位置本来就没有 K 线，
    *     所以「随机」= 只在**有效交易时段**内均匀抽，绝不会抽进空档。
-   *   · 随机精度 = **一根基础 K 线**：内置的 XAU / NQ 都是 1 分数据，落点即分钟级；
+   *   · 随机精度 = **一根基础 K 线**：内置的 XAU 是 1 分数据，落点即分钟级；
    *     导入的 CSV 若别的周期，就按它的基础周期走。不引入秒级 —— 数据没有秒级时间戳，
    *     落在「秒」上等于仍落在那一分钟里。
    *   · 分布 = 候选区间内**等概率**（每根 K 线概率相同），不再按交易日均分。按天均分会让
@@ -2504,14 +2539,63 @@
     return true;
   }
 
+  /* ============ 高周期禁止播放（G197，2026-12-09）============
+   * 用户要求：「当开仓在低级别周期上执行，禁止在高周期进行播放K线，但可以在高周期查看K线」。
+   * 为什么要这道闸：大周期一根 K = 小周期的几十根，持仓是在小周期上盯的，
+   *   一按空格就把整段行情一口气走完，等于既偷看又没法逐根复盘。
+   *
+   * 实现口径：
+   *   · 持仓上带 **开仓那一刻的周期毫秒**（pos.periodMs）：引擎 _fill 从 engine.periodMs 抄下，
+   *     app 在 syncChart() 里把这个「当前周期」持续同步给引擎（切周期不走 syncChart 也会
+   *     在 switchPeriod 之后经 syncChart 落一次）。positions 整块进快照 ⇒ 回退后自动跟着回滚。
+   *   · 判据：当前周期 > 任一笔未平仓持仓的开仓周期 ⇒ 不许往前推。
+   *     **只拦正向**：切周期看、平移缩放、往回退、日期 / 复盘跳转全都不拦（用户要的「可以查看」）。
+   *   · 老持仓没有 periodMs（G197 之前的快照 / 从存档读回来的老记录）⇒ 不拦，向后兼容。
+   *   · 与 G140 是两道独立的闸：G140 看「有没有止损」，本闸看「周期对不对得上」。
+   *     ★ 顺序上先判本闸 —— 切到高周期时，「周期不对」比「缺止损」更是当务之急。 */
+  function curPeriodMs() {
+    var b = state.baseKInterval, m = state.periodMul;
+    if (!(b > 0) || !(m > 0)) return 0;
+    return Math.round(b * m);
+  }
+  /* 返回第一笔「开仓周期比当前周期更细」的未平仓持仓（null = 放行） */
+  function higherPeriodPos() {
+    var cur = curPeriodMs();
+    if (!(cur > 0)) return null;
+    var ps = (engine && engine.positions) || [];
+    for (var i = 0; i < ps.length; i++) {
+      var p = ps[i];
+      if (!p || !(p.qty > 1e-9)) continue;
+      if (!(p.periodMs > 0)) continue;
+      if (p.periodMs < cur) return p;
+    }
+    return null;
+  }
+  function higherPeriodBlock(p) {
+    toast('开仓周期是 ' + DataUtil.periodText(p.periodMs) +
+      '，当前周期 ' + DataUtil.periodText(curPeriodMs()) +
+      ' 不能播放（K 线查看与切周期不受限）', 'err');
+    return true;
+  }
+
   /* ============ 持仓中禁止长按连播（G146，2026-11-23）============
    * 用户要求：「当我持仓时，不允许长按快速播放」。
    * 与 G140 是两道**互不取代**的闸：G140 管「能不能往前推」（缺止损就一步都不许走），
    * 本闸管「能不能连推」（持仓期间只许逐根单击，不许按住刷屏）。
-   * ★ 只管长按通道：单击是「看下一根」的基本操作，持仓时照样能用（受 0.5 秒闸约束）。
+   * ★ 只管长按通道：单击是「看下一根」的基本操作，持仓时照样能用（G197 起连间隔下限都没有）。
    * ★ 判定只看「有没有未平仓持仓」，与 sl / tp 设没设无关 —— 设了止损也照样不给连播。 */
   function hasOpenPosition() {
     return engine.positionGroups().length > 0;
+  }
+
+  /* 加仓阻断判据（G194，2026-12-05）：只回答「现在能不能开新仓」。
+   * 与 randomStartBlockReason() 分开 —— 那个还管「数据不足 / 没有起点」，
+   * 两件事别混成一份判据（改一个就顺手改了另一个是这个项目踩过的坑）。
+   * 返回 'nodata' / 'position' / null，文案由 placeOrder 决定。 */
+  function addonBlockReason() {
+    if (!state.data.length) return 'nodata';
+    if (hasOpenPosition()) return 'position';
+    return null;
   }
 
   /* 2026-09-24 六次调整（用户要求）：togglePlay / play / pause / setPlayVisual 四个函数
@@ -2519,6 +2603,10 @@
      回放只能逐根前进 —— step()（空格 / 长按空格）是唯一的推进入口。 */
   function step(n) {
     if (n > 0) {
+      /* ★ G197（2026-12-09）：开仓周期比当前周期细 ⇒ 这个周期不许播放（只能查看）。
+       * 排在 G140 前面：切到高周期时先告诉用户「周期不对」，比说「缺止损」更贴题。 */
+      var hp = higherPeriodPos();
+      if (hp) return higherPeriodBlock(hp);
       if (missingStopGroup()) return stopGuardBlock();   // 持仓没设止损：不推进（G140）
       state.follow = true;   // 手动向前推进时自动跟随最新K线
       /* ★ G189（2026-12-01）切到大周期后「下一步先补完当前K线」：
@@ -2537,33 +2625,36 @@
   }
 
   /* ============ 空格：单击一步 / 长按连播（G101，2026-11-06）============
-   * 用户要求（2026-11-23 最新口径）：单击空格 = 播放一次，**两次单击之间至少隔 0.5 秒**；
-   * 长按空格 = 连续播放；两种交互互不干扰。
+   * 用户要求（**2026-12-09 G197 最新口径**：「移除播放时固定的 0.5 秒间隔限制，使播放不再受
+   *   该间隔约束」）：单击空格 = 播放一次，**点得多快就走多快，没有任何间隔下限**；
+   *   长按空格 = 连续播放；两种交互互不干扰。
    * 间隔沿革：G101 五秒 → G105 四秒 → G109 一秒 → G128 半秒 → G129 全撤（0）→
-   *   G145 恢复 0.2 秒 → **G146 改 0.5 秒**（用户 2026-11-23：「改为0.5s，且当我持仓时，不允许长按快速播放」）。
+   *   G145 恢复 0.2 秒 → G146 改 0.5 秒 → **G197 再撤成 0（现行）**。
    *   ★ 只动了「单击闸」，长按门槛 350ms 与连播节拍 100ms 一律不变 —— 那两条是「长按多快」，
    *     跟两次单击之间隔多久没半点关系，别顺手一起动。
-   *   ★ 0.5 秒是**下限**不是节拍：慢于此爱怎么点怎么点，快于此的那一下直接作废
-   *     （不推进、也不吭声，见 G102）。想连着推就按住长按，或等这 0.5 秒过去。
+   *   ★ SPACE_GAP_MS = 0 时下面那条判据**恒真** = 不设上限：机制整段留着（改回 500 就恢复），
+   *     但页面口径就是「不隔」，别再把闸加回去。
    *
    * 判定方式（只看「按住多久」，不猜意图）：
-   *   · 空格 keydown = 一次按下的开始，当场按**单击**处理（立即 step 一根并记下时刻）
+   *   · 空格 keydown = 一次按下的开始，当场按**单击**处理（立即 step 一根）
    *     —— 「点一下就走一根」是绝大多数操作，不能让它干等长按判定；
    *   · 按住不松、到 SPACE_HOLD_MS 还没收到 keyup → 升级为**长按**：立刻补一根，
-   *     之后每 SPACE_REPEAT_MS 一根，走的是连播通道，**完全不受 0.5 秒限制**；
-   *   · keyup / 窗口失焦 = 本次按下结束；若这次已是长按，**把单击冷却清零** ——
-   *     长按不占用单击额度，松手后想单点立刻就能点（互不干扰①）；
-   *   · 冷却期内的按下（G146 起默认就有 0.5 秒冷却；SPACE_GAP_MS = 0 时才不存在）：
-   *     这一下不算单击（不推进、也不吭声），但**照样可以升级成长按**（互不干扰②；G146 持仓时不升级）。
+   *     之后每 SPACE_REPEAT_MS 一根，走的是连播通道；
+   *   · keyup / 窗口失焦 = 本次按下结束；若这次已是长按，把单击基准清零 ——
+   *     长按不占用单击通道（互不干扰①，G197 起单击本来也没有冷却）；
+   *   · 单击基准（spaceSingleAt）只剩「同一个值要不要更新」的记账作用，
+   *     G197 起不再拦任何一下（判据恒真）；
    * · **G146 起持仓不连播**：到长按门槛时若还有未平仓持仓，本次按住就地收摊
    *   （spaceDownAt 归零、holding() 立刻 false），只留 keydown 那一下单击；缺止损时
    *   step() 那条提示已经说过原因，不叠第二条；单击通道完全不受影响。
-   *   G140 管「能不能推」，G146 管「能不能连推」，两道闸各管一段、别互相顶替。
+   *   G140 管「能不能推」，G146 管「能不能连推」，G197 管「这个周期能不能推」，三道闸各管一段、别互相顶替。
    * · 浏览器自带的按键自动重复（e.repeat）一律忽略：连播节拍只由本文件驱动，
    *   否则系统 repeat 会和这里的节拍叠成双倍速，且不同系统的 repeat 频率还不一样。
    * · 节拍挂在 frame() 的 rAF 上（不另开 setTimeout）：页面切到后台 rAF 停摆，
    *   回放不会在后台偷偷推进；测试里 pump(n) 一帧一帧推，长短按都能精确复现。 */
-  var SPACE_GAP_MS = 500;        // 两次「单击」之间的最小间隔（毫秒）｜G145：0→200，G146：200→500（G129 曾取消）
+  /* G197（2026-12-09）：0 = 两次单击之间不设任何间隔下限（用户要求移除固定的 0.5 秒限制）。
+   * 机制保留（改回 500 即恢复旧行为），判据在 spaceKeyDown 里恒真。 */
+  var SPACE_GAP_MS = 0;          // 两次「单击」之间的最小间隔（毫秒）｜G145：0→200，G146：200→500，G197：500→0
   var SPACE_HOLD_MS = 350;       // 按住超过它就判定为长按
   var SPACE_REPEAT_MS = 100;     // 长按连播的步进节拍（≈ 10 根/秒）
   var spaceDownAt = 0;           // 本次按下的时刻（0 = 没按住）
@@ -2593,14 +2684,15 @@
     spaceDownAt = now;
     spaceLong = false;
     spaceLastTick = now;
-    /* 距上一次被接受的单击已满 SPACE_GAP_MS（G146：500ms；若改回 0，条件恒真 = 不设上限） */
+    /* G197（2026-12-09）：SPACE_GAP_MS = 0 ⇒ 条件恒真，**每一次按下都直接播放一根**，
+     * 不再有「点太快这一下作废」这回事（用户要求移除 0.5 秒间隔限制）。
+     * 机制与判据原样留着：改回 500 就恢复旧行为，不必重新发明。 */
     if (!spaceSingleAt || now - spaceSingleAt >= SPACE_GAP_MS) {
       spaceSingleAt = now;
       step(1);
       return;
     }
-    /* 2026-11-06（G102）：这一下**作废但不弹提示** —— 用户要求去掉「间隔不足」那条轻提示条。
-     * 行为完全不变（idx 不动、也不吃额度），只是不再说话；想连续推进就按住不放。 */
+    /* 走到这里只可能是 SPACE_GAP_MS > 0 的旧口径（G146~G196）：那一下作废但不吭声（G102）。 */
   }
   function spaceKeyUp() {
     if (!spaceDownAt) return;
@@ -2754,6 +2846,10 @@
   }
 
   function syncChart() {
+    /* ★ G197（2026-12-09）：把「当前周期毫秒」持续同步给引擎 —— 引擎在成交那一刻
+     * 把它抄进 pos.periodMs（高周期禁播的判据）。syncChart 是每次推进 / 切周期 /
+     * 复位都会过的汇合点，放这里一处就够，不必在每个调用点各写一遍。 */
+    if (engine) engine.periodMs = curPeriodMs();
     /* 前沿与可看范围：受限模式 = 只到回放点 + 下限锚定回放起点；解除模式 = 全量可见（见 applyDayScope） */
     applyDayScope();
     /* 可查看范围的下限锚定「回放起点」而不是当前回放点（2026-09-19 修正）：
@@ -2804,6 +2900,17 @@
     /* 斐波预览使用已保存的默认比例，确认后与预览一致 */
     if (pending.type === 'fib' || pending.type === 'fibext') {
       it.levels = drawings.getDefaultLevels(pending.type);
+    }
+    /* 路径预览（G200，2026-12-13）：顶点 = 已落下的全部顶点 + 光标位置（橡皮筋的收尾一段）。
+     * 只要凑够两点就先画出来 —— 于是「点第一个点、移动鼠标」那一刻就能看见正在拉的那一段，
+     * 与成图后的外观逐像素一致（同一个 _path 渲染）。 */
+    if (pending.type === 'path') {
+      var pvPts = pending.pts.slice();
+      if (pending.cur) pvPts.push(pending.cur);
+      it.pts = pvPts;
+      it.p1 = pvPts[0];
+      it.p2 = pvPts.length > 1 ? pvPts[pvPts.length - 1] : undefined;
+      return it;
     }
     /* 盈亏工具预览：开仓 = 首击位置（固定），止盈/止损 = 默认价，
      * 矩形右边界 = 鼠标当前位置（pending.cur.i），随右移实时拉伸 */
@@ -2958,6 +3065,21 @@
   function finishPending() {
     if (!pending) return;
     var need = window.DRAW_NEED[pending.type] || 2;
+    /* 路径（G200，2026-12-13）：顶点数不封顶，只有右键才收尾（见 contextmenu 分支）。
+     * 落地时把顶点整组抄进 d.pts，并让 p1/p2 指向首尾两个**同一对象** ——
+     * 老代码（命中手柄 / 框选 / 周期换算）只认 p1/p2，这样它们看到的就是折线的首尾。 */
+    if (pending.type === 'path') {
+      if (pending.pts.length < 2) return;      // 0/1 个点没有可落地的线段
+      var pPts = pending.pts.slice();
+      drawings.add({
+        type: 'path', pts: pPts,
+        p1: pPts[0], p2: pPts[pPts.length - 1]
+      });
+      pending = null;
+      setTool('select');
+      requestRender();
+      return;
+    }
     /* 盈亏工具仅需 2 个用户锚点（开仓 p1 + 止盈 p2），止损 p3 由下方自动对称生成，
      * 因此完成门槛按 2 点计算，而非 NEED=3 */
     var minPts = (pending.type === 'longpnl' || pending.type === 'shortpnl') ? 2 : need;
@@ -3265,7 +3387,16 @@
        *   想放弃画线的人很容易顺手点成挂单。
        * ★ select 状态下这段完全不进 —— 空白处右键照旧弹挂单菜单、命中画线照旧弹锁定菜单，
        *   已有画线一条都不动（cancelDrawTool 只清 pending / drawArm，不碰 drawings.items）。 */
-      if (state.tool !== 'select') { cancelDrawTool(); return; }
+      if (state.tool !== 'select') {
+        /* ★ 路径是唯一例外（G200，2026-12-13）：右键 = **结束最后一笔**，不是取消。
+         *   用户原话：「提供路径工具，允许我绘制折线路径，以右键结束最后一波」。
+         *   折线的顶点数本来就不封顶（DRAW_NEED.path = 999），没有一个「点数到齐」的
+         *   自动成图时机，右键就是它唯一的收尾手势 —— 这里必须先判它、再走 cancelDrawTool，
+         *   否则右键会把已经点好的整条路径一起丢掉。
+         *   不足 2 个点时没有可落地的线段，仍按取消处理（与其它工具完全一致）。 */
+        if (state.tool === 'path' && pending && pending.pts.length >= 2) { finishPending(); return; }
+        cancelDrawTool(); return;
+      }
       var p = mousePos(e);
       /* MACD 副图区（G155）：右键不弹任何菜单。那里的一条横线换算不出主图价格 ——
        * 若照旧弹「限价 xx / 突破 xx」，用户会拿着一个越界价下单；画线也不该落在副图里。 */
@@ -3425,25 +3556,53 @@
     submitCtxOrder(parts[0], parts[1]);
   }
 
-  /* 突破单方向判定（右键下单用）：买入价高于现价 = 向上突破（stop），低于现价 = 回踩限价（limit）；
-   * 卖出反之。与精简前「开仓条件」面板里的判定**逐字一致**，保证右键下单的成交类型不变。 */
-  function ctxOrderType(side, price) {
+  /* 单型判定（右键带价位时）：买入价高于现价 = 向上突破（stop）、低于现价 = 回踩限价
+   * （limit）；卖出反之。这是 G130 起的老口径，删面板时一字未改。 */
+  function orderTypeFor(side, price) {
     var cur = engine.price();
     if (cur == null || !(price > 0)) return 'stop';
     if (side === 'buy') return price > cur ? 'stop' : 'limit';
     return price < cur ? 'stop' : 'limit';
   }
 
-  function submitCtxOrder(type, side) {
-    /* 2026-11-04 精简版：不再过「开仓条件」面板，直接按右键点中的那一档提交。
-     * 单型沿用原判定（价位与现价的高低关系定 stop / limit），成交口径与精简前一致。 */
-    if (ctxPrice == null || !state.data.length) return;
-    var price = ctxPrice, otype = ctxOrderType(side, price);
-    var r = engine.submit({ type: otype, side: side, qty: 1, price: price });
-    if (!r.ok) { toast(r.msg, 'err'); return; }
+  /* 唯一的真正下单口（右键与 B/S 共用）。
+   * 预检顺序＝先判「能不能下单」，再派生单型 —— 别让用户按了键才被告知已被拦。 */
+  function placeOrder(side, price) {
+    /* ★ 加仓禁令（G194）：有持仓时先拦，文案与引擎闸一字不差 */
+    var ab = addonBlockReason();
+    if (ab === 'nodata') { toast('暂无行情数据', 'err'); return false; }
+    if (ab === 'position') { toast('已有持仓，禁止加仓（请先平仓）', 'err'); return false; }
+    var hasPrice = price != null && price > 0;
+    if (hasPrice && !engine.canPlaceOrder()) {
+      toast('同时只允许挂一张委托单，请先撤销或等它成交', 'err'); return false;
+    }
+    if (!hasPrice && !engine.canOpenHere()) {
+      toast('本根K线已交易过，每根K线只允许执行一次交易', 'err'); return false;
+    }
+    var p = hasPrice ? price : null;
+    var type = p == null ? 'market' : orderTypeFor(side, p);
+    var spec = { type: type, side: side, qty: 1,
+      orderKind: type === 'market' ? 'market' : 'breakout' };
+    if (type !== 'market') spec.price = p;
+    var r = engine.submit(spec);
+    if (!r.ok) { toast(r.msg, 'err'); return false; }
     afterMutation();
-    toast((otype === 'limit' ? '限价' : 'Stop') + (side === 'buy' ? '买入' : '卖出') +
-      '挂单 #' + r.id + ' @' + fmt(price), 'ok');
+    var buy = side === 'buy';
+    if (type === 'market') {
+      toast('市价' + (buy ? '买入' : '卖出') + ' 1手 #' + r.id + ' @' + fmt(engine.price()), 'ok');
+    } else {
+      toast((type === 'limit' ? '限价' : 'Stop') + (buy ? '买入' : '卖出') +
+        '挂单 #' + r.id + ' @' + fmt(p), 'ok');
+    }
+    return true;
+  }
+
+  function submitCtxOrder(type, side) {
+    /* ★ G194：开仓条件面板删除后，右键下单**直接提交**（不再经过任何弹窗）。
+     * 价位沿用右键点中的那一档 —— 单型由 placeOrder 按「价位 vs 现价」派生，
+     * 与删面板前 gateConfirm 里的口径一模一样。`type` 参数保留只为不动调用方。 */
+    if (ctxPrice == null || !state.data.length) return;
+    placeOrder(side, ctxPrice);
   }
 
   function onDown(e) {
@@ -3569,7 +3728,9 @@
          * 见 arrowSnapIndex。按下时判一次类型即可，拖动过程中类型不会变。 */
         arrow: isArrowType(it.type),
         start: { x: p.x, y: p.y },
-        orig: JSON.parse(JSON.stringify({ p1: it.p1, p2: it.p2, p3: it.p3 }))
+        /* ★ 路径（G200）额外带上整组顶点：整体拖动要同时平移每一个拐点，
+         * 只拷 p1/p2/p3 会把中间那些顶点落在原地（拖动后折线被拉变形）。 */
+        orig: JSON.parse(JSON.stringify({ p1: it.p1, p2: it.p2, p3: it.p3, pts: it.pts || null }))
       };
       if (pmode) {
         /* 拉伸柄的起始几何一次量好：
@@ -3764,7 +3925,11 @@
     } else if (drag.mode === 'handle') {
       var dh = drawings.getById(drag.id);
       if (dh) {
-        var pt = drag.handle === 0 ? dh.p1 : (drag.handle === 1 ? dh.p2 : dh.p3);
+        /* 路径（G200）：handle 的语义是**顶点在 d.pts 里的小标**（不再只有 0/1/2），
+         * 拖哪个拐点就只改哪个点，其余顶点一根像素都不动。 */
+        var pt = (dh.type === 'path' && dh.pts && drag.handle >= 0)
+          ? dh.pts[drag.handle]
+          : (drag.handle === 0 ? dh.p1 : (drag.handle === 1 ? dh.p2 : dh.p3));
         if (pt) {
           if (isPnlType(dh.type) && drag.handle >= 1) {
             /* 盈亏工具：止盈/止损线「自由拖动」——
@@ -3868,6 +4033,21 @@
           db.p1.i = arrowSnapIndex(p.x);
           db.p1.p = state.snap ? state.snap.p : chart.priceAt(p.y);
           syncAnchorBi(db.p1);                 // 索引变更后同步规范坐标（周期无关）
+        } else if (db.type === 'path' && db.pts && drag.orig.pts) {
+          /* 路径整体平移（G200，2026-12-13）：**每一个顶点同一位移**，
+           * 段数、拐角、长度比例原样保持。顶点逐个写、逐个同步规范坐标 bi，
+           * 于是「拖完整条路径再切周期」也不会散架（换算与线段同一套）。 */
+          var qdi = chart.idxAt(p.x) - chart.idxAt(drag.start.x);
+          var qdp = chart.priceAt(state.snap ? state.snap.y : p.y) - chart.priceAt(drag.start.y);
+          for (var qk = 0; qk < db.pts.length; qk++) {
+            var qo = drag.orig.pts[qk];
+            if (!qo) continue;
+            db.pts[qk].i = qo.i + qdi;
+            db.pts[qk].p = qo.p + qdp;
+            syncAnchorBi(db.pts[qk]);
+          }
+          db.p1 = db.pts[0];
+          db.p2 = db.pts[db.pts.length - 1];
         } else {
           var di = chart.idxAt(p.x) - chart.idxAt(drag.start.x);
           /* 整体平移（二次交互）：**全程自由**——位移量不取整、松手也不吸附
@@ -3912,13 +4092,26 @@
         if (drag.grabLeft == null) {
           var xL0 = chart.x(o1.i), xR0 = chart.x(o2.i);
           var p1IsLeft = xL0 <= xR0;
-          drag.grabLeft = Math.abs(drag.start.x - Math.min(xL0, xR0)) <=
-                          Math.abs(drag.start.x - Math.max(xL0, xR0));
+          /* ★ G202（2026-12-16）：零宽矩形（画成一条竖线，两锚点索引相同）——
+           *   左右边重合，按下位置分不出抓的是哪条边；旧版恒判「左边界」，
+           *   向右拖永远撞上「最小宽度 = 起始宽度 = 0」那道钳制 ⇒ 原地不动
+           *   （用户报的「画成竖线后无法水平拉开」）。
+           *   零宽时改由**拖动方向**定侧：向右拖＝拉右边界、向左拖＝拉左边界，对边不动。 */
+          var zeroW0 = Math.abs(o2.i - o1.i) < 1e-9;
+          if (zeroW0) {
+            drag.grabLeft = (p.x < drag.start.x);
+          } else {
+            drag.grabLeft = Math.abs(drag.start.x - Math.min(xL0, xR0)) <=
+                            Math.abs(drag.start.x - Math.max(xL0, xR0));
+          }
           drag.grabIsP1 = (drag.grabLeft === p1IsLeft);       // 被抓竖边的锚点归属
           /* 最小间距：1 根 K 线；但**绝不比矩形的起始宽度更宽** ——
            * 窄矩形（起始宽度已不足 1 根）若还按 1 根钳，第一次 mousemove 就会被
-           * 反向撑开到 1 根、看着像「边缘凭空跳了一下」。 */
-          drag.gapI = Math.min(1, Math.abs(o2.i - o1.i));
+           * 反向撑开到 1 根、看着像「边缘凭空跳了一下」。
+           * ★ G202：但**零宽**时必须是 1 —— 用 0 当间距会让钳制下限 = 对边自己，
+           *   两个方向里总有一个被锁死（零宽矩形的原宽就是 0，谈不上「撑开」）。 */
+          var spanI0 = Math.abs(o2.i - o1.i);
+          drag.gapI = spanI0 < 1e-9 ? 1 : Math.min(1, spanI0);
         }
         if (drag.mode === 'rectMove') {
           var mdi = chart.idxAt(p.x) - chart.idxAt(drag.start.x);
@@ -3977,6 +4170,9 @@
             var topIsP1 = chart.y(o1.p) <= chart.y(o2.p);
             var isLeft = drag.handle === -1 || drag.handle === -4;   // 左上 / 左下
             var isTop  = drag.handle === -1 || drag.handle === -2;   // 左上 / 右上
+            /* ★ G202：零宽矩形（竖线）左右边重合，角点手柄的左右侧同样按拖动方向定 ——
+             *   向右拖＝右边界展开、向左拖＝左边界展开，否则拖右角往右也会被钳回左边。 */
+            if (Math.abs(o2.i - o1.i) < 1e-9) isLeft = (p.x < drag.start.x);
             drag.idxIsP1 = isLeft ? leftIsP1 : !leftIsP1;   // 索引跟随光标的锚点
             drag.prcIsP1 = isTop ? topIsP1 : !topIsP1;      // 价格跟随光标的锚点
             drag.idxLeft = isLeft;                          // 被拖边在对角的哪一侧（钳制定向用）
@@ -4722,7 +4918,7 @@
           slimmed++;
         }
       }
-      /* 备注机制下线（2026-10-27 G82）：存量记录的 note 统一并进第 7 段「复盘」。
+      /* 备注机制下线（2026-10-27 G82）：存量记录的 note 统一并进第 3 段「复盘」。
        * 用户的旧备注不会丢 —— 并进 review 之后仍可在复盘框里任意修改 / 删掉。
        * 迁完把 note 清空（字段保留以免旧版本回读时报 undefined），之后不再读写它。 */
       var noteMerged = 0;
@@ -4742,7 +4938,7 @@
        * 背景：1 分数据从「经纪商服务器时间（GMT+2）」整体 +6 小时改成北京时间，改造之前
        *   在这份数据上做的记录，成交时间戳还停在旧口径 —— 不跟着挪就会整体偏 6 小时
        *   （进场 / 平仓落到 6 小时前的那几根K线上）。只有 1 分数据上的记录涉及这件事 ——
-       *   G133 起 XAU / NQ 两份都是 1 分、都是 +6h 换算后的北京时间口径。
+       *   G198 起唯一的 XAU 是 1 分、+6h 换算后的北京时间口径。
        *
        * ★ 2026-11-16 的回归（G122）：原来的判据是「baseMs === 60000 且没有 tz 就 +6h」——
        *   而改造**之后**归档的新记录同样是 baseMs === 60000、同样没有 tz（archiveTrade 当时
@@ -7257,7 +7453,7 @@
      * 落在当前数据集范围之外（现有数据只有 2024-01 起），如实说明比一句「找不到」有用。
      * G117：这一笔在当前数据集里找不到、但同族还有另一套数据时自动切过去再定位一次
      *   （只尝试一次 noSwitch，两套都不覆盖时不会来回弹跳）。G133 起 DS_ALT 为空
-     *   —— XAU 与 NQ 是两个品种，记录各自分档，不存在「这笔在另一个品种的数据里」。 */
+     *   —— G198 起 DS_ALT 里只剩一个标的，不存在「这笔在另一个品种的数据里」。 */
     if (!marker) {
       var why = tradeRangeMiss(rec);
       var alt = noSwitch ? null : DS_ALT[state.datasetId];
@@ -7368,12 +7564,10 @@
 
 
   /* 快捷开单：市价买入/卖出，数量固定 1 手（B 键买入、S 键卖出）。
-   * 2026-11-04 精简版：不再先过「开仓条件」面板，直接按当前价成交。 */
+   * G194 起与右键下单走同一个 placeOrder：加仓禁令与「每根 K 线只允许开仓一次」
+   * 都收在那里，这一层不再自己判。 */
   function quickOrder(side) {
-    var r = engine.submit({ type: 'market', side: side, qty: 1 });
-    if (!r.ok) { toast(r.msg, 'err'); return; }
-    afterMutation();
-    toast('市价' + (side === 'buy' ? '买入' : '卖出') + ' 1手 #' + r.id + ' @' + fmt(engine.price()), 'ok');
+    placeOrder(side, null);
   }
   /* 快捷全部平仓（C 键）—— 合并组口径（2026-10-04）：一次平掉所有组，
      返回值是**被平掉的持仓笔数**（组内成员总数），不是组数。 */
@@ -7581,11 +7775,14 @@
    * keysLoad / keysPersist / keyName / renderKeyRows、bindKeyModal / closeKeyModal /
    * handleKeyCapture / runAction，以及主 keydown 里的 keymap 匹配循环。
    * 仍然保留的固定快捷键（不依赖任何配置，始终生效）：
-   *   B/S/C 交易、Z/X/A 画线工具（线段 / 回撤 / 矩形）、空格 下一根、Tab 画线层显隐、Alt 拓展、
+   *   B/S/C 交易、Z/X/A 画线工具（线段 / 回撤 / 矩形）、空格 下一根、Tab 画线层显隐、
    *   Delete/Backspace 与单独 Ctrl 删除选中画线、Esc 取消。
+   * ★ G196（2026-12-09）：Alt 不再绑「拓展」工具，已从上面这份清单里移除；
+   *   拓展工具本身保留，只能从工具栏点选。
    * 注：用户此前自定义过的 'kline_replay_keys_v1' 不再读取，留在 localStorage 里不影响运行。 */
-  var altSolo = false;        // Alt 是否处于「单独按住」中（Alt = 斐波那契拓展工具）
-  var altPrevTool = 'select'; // 按 Alt 之前用的工具（按着 Alt 失焦时回滚用）
+  /* G196（2026-12-09）：Alt 不再是「拓展（斐波那契拓展）」的快捷键 ——
+   * 原来的 altSolo（按住中标记）与 altPrevTool（失焦回滚用的前一个工具）随之删除。
+   * 没有「按 Alt 自动切工具」这回事，也就不存在「残留拓展态要回滚」。 */
 
   /* 归一化按键：单字符统一小写，其余保留原样（方向键 / Escape 等） */
   function normKey(e) {
@@ -9065,8 +9262,10 @@
 
   /* ================= 键盘 ================= */
   function bindKeys() {
-    /* Alt 是画线工具「拓展（斐波那契拓展）」的固定快捷键（单独按）。但 Alt 在浏览器里另有默认行为：
-     * 「单独按 Alt」会把焦点交给菜单栏，此后应用再也收不到空格 / B / S 等按键 —— 必须吞掉。
+    /* ★ G196（2026-12-09）：Alt 已**不再是**「拓展」工具的快捷键（用户：「解除 alt 作为斐波那契拓展的
+     * 快捷键绑定」）。但这段「吞掉菜单栏」的监听**必须留着** —— 它防的不是快捷键冲突，而是浏览器行为：
+     * 「单独按 Alt」会把焦点交给菜单栏，此后应用再也收不到空格 / B / S 等按键，
+     * 用户随手按一下 Alt 就会觉得「键盘全废了」。与 Alt 是否绑工具无关，纯防坑。
      * 只在**干净的 Alt**（未同时按 Shift / Ctrl / Meta）时吞：Alt+← 返回、Alt+D 地址栏这类
      * 组合键由「后续那个键」的事件触发，与本监听无关，因此不受影响。
      * 捕获阶段注册：焦点在输入框里、或某个面板的 handler 调了 stopPropagation 时这里依然生效；
@@ -9147,19 +9346,12 @@
         requestRender();
         return;
       }
-      /* 固定快捷键 Alt（单独按）= 选中画线工具「拓展（斐波那契拓展 AB=CD）」
-       * —— 与 Z→线段 / X→回撤 同一口径，再按 Esc 可回到 select。
-       * 位置必须在那句「含 Alt 的组合键一律不处理」之前。
-       * 只认「干净的 Alt」：同时按住 Shift / Ctrl / Meta 的组合键一律不触发（Alt+Shift 切输入法、
-       * Ctrl+Alt+… 等都不会误切工具）。代价是系统级组合键（Alt+Tab / Alt+F4）会先切到拓展，
-       * 为此在下面的「单独 Alt」块里做了失焦回滚：若 Alt 还没松开就切走了窗口，工具自动还原。
-       * 2026-09-30 三次调整：与测量工具的快捷键分开（原二次调整曾与 CapsLock 互换）。 */
-      if (k === 'Alt' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        if (!altSolo) { altPrevTool = state.tool; altSolo = true; }
-        setTool('fibext');
-        return;
-      }
+      /* ★ G196（2026-12-09）：**Alt 不再是「拓展」工具的快捷键**。这里原来有一段
+       *   `k === 'Alt' && 干净的 Alt → setTool('fibext')`，随 altSolo / altPrevTool 与失焦回滚
+       *   一并删除。「拓展（斐波那契拓展 AB=CD）」工具本身**保留**，仍从工具栏点选，A/B/C 三点成图。
+       * ★ 别顺手把上面那个 swallowAltMenu 也删了 —— 它防的是「按一下 Alt 浏览器菜单栏抢走焦点、
+       *   之后空格 / B / S 全部失效」，与快捷键无关。于是 Alt 现在是个「按下什么也不发生
+       *   （也不会激活菜单栏）」的修饰键。 */
       /* Ctrl+C = 按数量平仓（G187，2026-12-01）：弹出数量输入面板，校验后**部分**平仓。
        * 位置必须在那句「含 Ctrl / Meta / Alt 的组合键一律 return」**之前**，否则永远走不到。
        * 单按 C 仍是全部平仓（见下面的 'c' 分支），两条互不影响。
@@ -9184,6 +9376,9 @@
       if (k === 'z') { e.preventDefault(); setTool('segment'); return; }
       if (k === 'x') { e.preventDefault(); setTool('fib'); return; }
       if (k === 'a') { e.preventDefault(); setTool('rect'); return; }
+      /* P = 路径（折线）工具（G200，2026-12-13）。单键 p 此前没有被占用
+       *（Ctrl+P 打印被上面那句「含 Ctrl / Meta / Alt 一律 return」挡住）。 */
+      if (k === 'p') { e.preventDefault(); setTool('path'); return; }
       /* 空格 = 回放推进（G101 起分单击 / 长按两种交互）：单击一步、满 1 秒才能再来一下，
        * 按住超过 350ms 转长按连播且不受间隔限制 —— 状态机见 step() 上方那一段。 */
       if (k === ' ') { e.preventDefault(); spaceKeyDown(e); return; }
@@ -9265,22 +9460,12 @@
       if (drawings.removeSelected()) { requestRender(); }      // 同 Delete：删除选中项
     });
 
-    /* 固定快捷键：单独按下 Alt → 选中画线工具「拓展（斐波那契拓展）」（切换动作在上面的主 keydown 里）。
-     * 这里只做两件收尾工作：
-     *  1) 松开 Alt → 复位「按住中」标记（下一次按 Alt 才会重新记录 prevTool）；
-     *  2) 失焦回滚 —— 按着 Alt 切走了窗口（Alt+Tab / 点到别的应用）时，
-     *     把工具还原成按 Alt 之前那个。否则回来时工具莫名其妙停在「拓展」上，
-     *     随手一点就在图表上留下一个 A 点。只有「Alt 尚未松开」才回滚，
-     *     正常按 Alt 切工具后 Alt 已松开，切窗口不受影响。 */
-    document.addEventListener('keyup', function (e) {
-      if (e.key === 'Alt') altSolo = false;
-    });
+    /* ★ G196（2026-12-09）：原来这里还有「松开 Alt 复位 altSolo」与「按着 Alt 失焦回滚工具」两段收尾，
+     * 随 Alt → 拓展 的绑定一起删除 —— 不再有 Alt 切换，也就没有残留的「拓展」态要回滚。
+     * 保留下来的 blur 收尾只服务空格长按与 CapsLock：这两者靠 keyup 复位，失焦时收不到 keyup。 */
     window.addEventListener('blur', function () {
       spaceKeyUp();                    // 空格按住时切走窗口：按松手处理，别把连播挂在后台
       capsHeld = false;                // CAPS 同理：失焦收不到 keyup，不复活位会一直停在「按着」
-      if (!altSolo) return;
-      altSolo = false;
-      setTool(altPrevTool);
     });
 
     /* Shift 水平约束的「实时重放」：
