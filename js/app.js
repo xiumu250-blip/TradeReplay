@@ -174,7 +174,10 @@
    * ★ 老记录没有 rMultiple：亏损与持平按同一规则**派生**（读的时候算，不写盘），
    *   盈利一律留空 —— 不替用户猜「赚了几倍」，也不伪造数据。
    * ★ 盈亏比与盈亏点数是**两个独立字段**：点数说行情走了多远，R 说这笔交易赚了几倍
-   *   风险，两者不互相推导（止损距离因人而异，没有可比对的唯一分母）。 */
+   *   风险，两者不互相推导（止损距离因人而异，没有可比对的唯一分母）。
+   * ★ G211（2026-12-20）：判据只看**离场时的盈亏 pnl**，不看 reason —— 止损离场同样适用：
+   *   亏损状态（pnl<0）才自动 -1R；止损被抬高后以盈利状态离场（pnl>0）不自动记 -1R，
+   *   留空待填（"待填"）。 */
   function rMulOf(rec) {
     if (!rec) return null;
     if (typeof rec.rMultiple === 'number' && isFinite(rec.rMultiple)) return rec.rMultiple;
@@ -189,7 +192,8 @@
     return v == null ? '' : trimNum(v) + 'R';
   }
   /* 这一笔**该不该让用户填**：只有盈利单要填（亏损 / 持平是系统给定）。
-   * 缺开平仓价（pnl 非数值）的老记录不必填 —— 面板那栏会写明「算不出盈亏比」。 */
+   * G211：只看 pnl > 0，不按 reason 豁免 —— 止损被抬高后盈利离场同样待填。
+   * 缺开平仓价（pnl 非数值）的老记录不必填。 */
   function rMulNeed(rec) {
     return !!rec && typeof rec.pnl === 'number' && isFinite(rec.pnl) && rec.pnl > 0;
   }
