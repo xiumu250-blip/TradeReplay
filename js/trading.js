@@ -61,8 +61,9 @@
     this.blockAddon = opts.blockAddon !== false;
     this.reset();
     /* ★ G197（2026-12-09）：当前图表周期毫秒，由 app 的 syncChart() 每次同步。
-     * 用途只有一个 —— 成交那一刻把它抄进持仓的 periodMs，用来回答
-     * 「这笔仓是在哪个周期上开的」（高周期禁止播放的判据，见 app.js higherPeriodPos）。
+     * 用途 —— 成交那一刻把它抄进持仓的 periodMs，回答「这笔仓是在哪个周期上开的」。
+     * ★ G203（2026-12-19）起「高周期禁播」那道闸撤了（app.js HIGHER_PERIOD_GATE = false），
+     *   这个字段照旧记着（老快照兼容 + 闸若改回 true 即刻可用），不再拦播放。
      * ★ 刻意不放进 reset()：它是**外部上下文**而不是引擎状态，重置引擎不等于换了周期；
      *   它也不进 snapshot / restore —— 快照里那段 positions 自己带着开仓周期。 */
     this.periodMs = null;
@@ -748,8 +749,9 @@
         entryTime: o.filledTime,
         entryBs: bs, entryBe: be,          // 开仓桶基础K区间（周期无关）
         /* G197（2026-12-09）：开仓那一刻的图表周期（毫秒），由 app 同步进来的
-         * engine.periodMs 抄下。切到**更高**周期后不许再播放（只能查看），判据在 app.js。
-         * 老快照 / 老记录里没有这个字段 ⇒ null ⇒ 一律不拦（向后兼容）。 */
+         * engine.periodMs 抄下。G197 曾据此「切到更高周期不许播放」，G203（2026-12-19）
+         * 用户要求允许高周期播放 ⇒ 闸撤下（app.js HIGHER_PERIOD_GATE = false），
+         * 字段照旧记着、老快照没有这个字段就是 null。 */
         periodMs: this.periodMs > 0 ? this.periodMs : null,
         sl: o.sl, tp: o.tp,
         /* ★ G194：持仓里也不再带 resistance / priceMove / signalK（面板产物）。

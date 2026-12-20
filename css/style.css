@@ -243,9 +243,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
 .legend .lg-ema{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
-/* 2026-12-01（G184）：图例行首现在并排两颗芯片（EMA / ZIG），靠这条把它们隔开 4px；
-   仍是 flex:0 0 auto，图例文本怎么变长都推不动它们。 */
-.legend .lg-ema + .lg-ema{margin-left:4px;}
+/* ★ 2026-12-20（G205）：ZIG 芯片撤掉后图例行首只剩 EMA 一颗，原先给两颗并排用的
+   相邻兄弟间距规则已无命中对象，一并删掉（不留死规则）。 */
 .lg-ema-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);

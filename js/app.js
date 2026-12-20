@@ -299,6 +299,7 @@
       get replaySpace() {
         return {
           singleGap: SPACE_GAP_MS, holdMs: SPACE_HOLD_MS, repeatMs: SPACE_REPEAT_MS,
+          holdBlock: HOLD_BLOCKS_LONGPRESS,
           lastSingle: function () { return spaceSingleAt; },
           holding: function () { return !!spaceDownAt; },
           isLong: function () { return spaceLong; },
@@ -319,12 +320,18 @@
           hasPosition: function () { return hasOpenPosition(); }
         };
       },
-      /* 高周期禁播守卫（G197，2026-12-09）：只读状态，供自动化验证。
+      /* 高周期禁播守卫（G197，2026-12-09；G203 撤闸）：只读状态，供自动化验证。
        * cur()   = 当前周期毫秒；
        * entry() = 第一笔未平仓持仓的开仓周期（null = 持仓没带周期 / 没有持仓）；
-       * blocked() 有没有被这道闸拦住；higher() 被拦时那个「更细的开仓周期」。 */
+       * cond() = 条件本身（当前周期 > 开仓周期）；blocked() = 闸开着且条件成立（G203 起恒 false）；
+       * higher() = 条件成立时那个「更细的开仓周期」。 */
       get periodGuard() {
         return {
+          /* G203（2026-12-19）：gate = 闸开着没（false = 高周期照常能播）；
+           * cond = 条件本身（当前周期比开仓周期粗），与闸无关，留着供对账；
+           * blocked = 真的会拦（闸开着 且 条件成立）。 */
+          gate: HIGHER_PERIOD_GATE,
+          cond: function () { return !!higherPeriodPos(); },
           cur: function () { return curPeriodMs(); },
           entry: function () {
             var ps = (engine && engine.positions) || [];
@@ -333,7 +340,7 @@
             }
             return null;
           },
-          blocked: function () { return !!higherPeriodPos(); },
+          blocked: function () { return HIGHER_PERIOD_GATE && !!higherPeriodPos(); },
           higher: function () {
             var p = higherPeriodPos();
             return p ? p.periodMs : null;
@@ -614,20 +621,6 @@
       },
       emaQuickToggle: function () { return emaQuickToggle(); },
       emaQuickSync: function () { return emaQuickSync(); },
-      /* ZigZag 快捷开关（G184，2026-12-01）：左上角那颗 ZIG 芯片。
-       * 与 EMA 那颗同一套外壳与 API —— 文案恒为「ZIG」（不带全称、不带说明），
-       * 只有一个动作：显示 / 隐藏整组 ZigZag。 */
-      get zigQuick() {
-        var box = $('zigQuick');
-        return {
-          text: ZIG_QUICK_TEXT,
-          on: !!zzConf.on,
-          cls: (box && box.className) ? String(box.className) : '',
-          icColor: ($('zigQuickIc') && $('zigQuickIc').style) ? String($('zigQuickIc').style.background || '') : ''
-        };
-      },
-      zigQuickToggle: function () { return zigQuickToggle(); },
-      zigQuickSync: function () { return zigQuickSync(); },
       get theme() { return themeRead(); },
       themeDefaults: THEME_DEFAULTS,
       resetTheme: function () {
@@ -1620,6 +1613,17 @@
     fr.readAsText(file, 'utf-8');
   }
 
+  /* ★ G204（2026-12-19）：下拉框选完立刻把焦点还给页面 —— 需求原话
+   * 「换周期后需要点击一下 K 线屏幕才能进入正常交互状态，解决这个问题」。
+   * 根因：全局 keydown 的第一道闸 inField 把 select 当「正在输入」（防止在下拉框里按字母
+   *   挑选项），而原生 <select> 选完不会自动还焦点 —— 焦点停在 #selPeriod 上时，
+   *   B/S/C、空格、Z/X/A/P、Tab、F、Enter、Delete 全被那道闸吞掉，只能先点一下画布
+   *   （焦点落回 body）才恢复。数据集下拉 / 指标面板里那几个下拉同一个毛病。
+   * 口径：与 G187 数量输入弹窗关掉时 inp.blur() 一致 —— 正事干完就把控制权交回画布。
+   *   inField 那道闸不撤：下拉展开 / 用 Tab 聚焦时，字母挑选项照旧不让快捷键抢走。 */
+  function releasePickFocus(el) {
+    if (el && el.blur) { try { el.blur(); } catch (err) { } }
+  }
   function bindTopbar() {
     buildDatasetOptions();
     /* 2026-09-19：示例数据也属于「切换数据」，不再弹提示（顶栏数据信息行会直接变）。
@@ -1630,10 +1634,14 @@
      * 早已移除，面板本来就打不开（死 UI），现把 DOM、绑定与样式一并清掉。 */
     var bSample = $('btnSample');
     if (bSample) bSample.onclick = function () { loadSample(true); };
-    $('selPeriod').onchange = function (e) { switchPeriod(parseInt(e.target.value, 10) || 1); };
+    $('selPeriod').onchange = function (e) {
+      switchPeriod(parseInt(e.target.value, 10) || 1);
+      releasePickFocus(e && e.target);                 // G204：选完周期把焦点还给画布
+    };
     var dsSel = $('selDataset');
     if (dsSel) dsSel.onchange = function (e) {
       if (e.target.value) loadDatasetById(e.target.value);
+      releasePickFocus(e && e.target);                 // G204：换标的同理
     };
     /* 默认数据的唯一设置入口：把当前标的写成「以后每次打开都用它」。
      * 这里**不做**「切换即改默认」—— 下拉框只切当前会话，避免误改。 */
@@ -2553,6 +2561,10 @@
    *   · 老持仓没有 periodMs（G197 之前的快照 / 从存档读回来的老记录）⇒ 不拦，向后兼容。
    *   · 与 G140 是两道独立的闸：G140 看「有没有止损」，本闸看「周期对不对得上」。
    *     ★ 顺序上先判本闸 —— 切到高周期时，「周期不对」比「缺止损」更是当务之急。 */
+  /* ★ G203（2026-12-19）：用户要求「允许高周期播放」⇒ G197 那道「高周期禁播」撤下。
+   * 机制原样留着（false ↔ true 即撤/恢复 G197）：持仓照旧记开仓周期 periodMs，
+   * higherPeriodPos() 照旧算得出「当前周期比开仓周期粗」，只是 step() 不再拿它拦人。 */
+  var HIGHER_PERIOD_GATE = false;
   function curPeriodMs() {
     var b = state.baseKInterval, m = state.periodMul;
     if (!(b > 0) || !(m > 0)) return 0;
@@ -2578,12 +2590,11 @@
     return true;
   }
 
-  /* ============ 持仓中禁止长按连播（G146，2026-11-23）============
-   * 用户要求：「当我持仓时，不允许长按快速播放」。
-   * 与 G140 是两道**互不取代**的闸：G140 管「能不能往前推」（缺止损就一步都不许走），
-   * 本闸管「能不能连推」（持仓期间只许逐根单击，不许按住刷屏）。
-   * ★ 只管长按通道：单击是「看下一根」的基本操作，持仓时照样能用（G197 起连间隔下限都没有）。
-   * ★ 判定只看「有没有未平仓持仓」，与 sl / tp 设没设无关 —— 设了止损也照样不给连播。 */
+  /* ============ 持仓中禁止长按连播（G146，2026-11-23；G203 撤闸）============
+   * 沿革：G146 用户要求「当我持仓时，不允许长按快速播放」→ G203（2026-12-19）又要求
+   *   「持仓时允许长按播放」⇒ 闸由下方 spaceTick 的 HOLD_BLOCKS_LONGPRESS = false 撤下。
+   * 判定口径（闸开着时）：只看「有没有未平仓持仓」，与 sl / tp 设没设无关；
+   * 只管长按通道（单击照旧），与 G140 是两道互不取代的闸。 */
   function hasOpenPosition() {
     return engine.positionGroups().length > 0;
   }
@@ -2603,10 +2614,13 @@
      回放只能逐根前进 —— step()（空格 / 长按空格）是唯一的推进入口。 */
   function step(n) {
     if (n > 0) {
-      /* ★ G197（2026-12-09）：开仓周期比当前周期细 ⇒ 这个周期不许播放（只能查看）。
-       * 排在 G140 前面：切到高周期时先告诉用户「周期不对」，比说「缺止损」更贴题。 */
-      var hp = higherPeriodPos();
-      if (hp) return higherPeriodBlock(hp);
+      /* ★ G203（2026-12-19）：用户要求「允许高周期播放」⇒ G197「高周期禁播」撤下。
+       * HIGHER_PERIOD_GATE = false 时这一段整段跳过：持仓开在哪个周期、当前切到多高的周期，
+       * 都照常往前推进（改回 true 即恢复 G197 口径）。 */
+      if (HIGHER_PERIOD_GATE) {
+        var hp = higherPeriodPos();
+        if (hp) return higherPeriodBlock(hp);
+      }
       if (missingStopGroup()) return stopGuardBlock();   // 持仓没设止损：不推进（G140）
       state.follow = true;   // 手动向前推进时自动跟随最新K线
       /* ★ G189（2026-12-01）切到大周期后「下一步先补完当前K线」：
@@ -2654,6 +2668,9 @@
    *   回放不会在后台偷偷推进；测试里 pump(n) 一帧一帧推，长短按都能精确复现。 */
   /* G197（2026-12-09）：0 = 两次单击之间不设任何间隔下限（用户要求移除固定的 0.5 秒限制）。
    * 机制保留（改回 500 即恢复旧行为），判据在 spaceKeyDown 里恒真。 */
+  /* ★ G203（2026-12-19）：用户要求「持仓时允许长按播放」⇒ G146 那道「持仓不连播」撤下。
+   * 改回 true 即恢复「持仓中不支持长按连播，请逐根单击播放」。 */
+  var HOLD_BLOCKS_LONGPRESS = false;
   var SPACE_GAP_MS = 0;          // 两次「单击」之间的最小间隔（毫秒）｜G145：0→200，G146：200→500，G197：500→0
   var SPACE_HOLD_MS = 350;       // 按住超过它就判定为长按
   var SPACE_REPEAT_MS = 100;     // 长按连播的步进节拍（≈ 10 根/秒）
@@ -2713,7 +2730,7 @@
       /* G146：持仓中不给连播。keydown 那一下单击已经走过了，这里到门槛就直接收摊 ——
        * spaceDownAt 归零 ⇒ holding() 立刻 false，不会每帧空转重判。
        * ★ 缺止损时 step() 那条 toast 已经把原因说清了，这里别再叠第二条。 */
-      if (hasOpenPosition()) {
+      if (HOLD_BLOCKS_LONGPRESS && hasOpenPosition()) {
         spaceDownAt = 0;
         spaceLong = false;
         if (!missingStopGroup()) toast('持仓中不支持长按连播，请逐根单击播放');
@@ -2726,8 +2743,8 @@
     }
     if (now - spaceLastTick < SPACE_REPEAT_MS) return;
     spaceLastTick = now;
-    /* G146 兜底：连播途中开了仓（面板挂着的单成交等），立刻停手、不吭声 */
-    if (hasOpenPosition()) { spaceDownAt = 0; spaceLong = false; return; }
+    /* G146 兜底（G203 起随 HOLD_BLOCKS_LONGPRESS=false 撤下）：连播途中开了仓，立刻停手、不吭声 */
+    if (HOLD_BLOCKS_LONGPRESS && hasOpenPosition()) { spaceDownAt = 0; spaceLong = false; return; }
     if (spaceCanStep()) step(1);
     else { spaceDownAt = 0; spaceLong = false; spaceSingleAt = 0; }   // 到底就停，别空转
   }
@@ -2847,8 +2864,8 @@
 
   function syncChart() {
     /* ★ G197（2026-12-09）：把「当前周期毫秒」持续同步给引擎 —— 引擎在成交那一刻
-     * 把它抄进 pos.periodMs（高周期禁播的判据）。syncChart 是每次推进 / 切周期 /
-     * 复位都会过的汇合点，放这里一处就够，不必在每个调用点各写一遍。 */
+     * 把它抄进 pos.periodMs（记下「这笔仓开在哪个周期」）。G203（2026-12-19）起
+     * 「高周期禁播」那道闸撤了，字段照旧同步（老快照兼容，闸改回 true 即刻可用）。 */
     if (engine) engine.periodMs = curPeriodMs();
     /* 前沿与可看范围：受限模式 = 只到回放点 + 下限锚定回放起点；解除模式 = 全量可见（见 applyDayScope） */
     applyDayScope();
@@ -8144,7 +8161,6 @@
         : (zzConf.col.zig || '#d1d4dc');
       else el.value = zzConf.col[ck];
     }
-    zigQuickSync();                        // G184：左上角那颗 ZIG 芯片跟着亮 / 暗
     return zzConf;
   }
   function zzResetAll() {
@@ -8422,45 +8438,10 @@
     return emaQuickShown();
   }
 
-  /* ---------------- ZigZag 快捷开关：左上角那颗 ZIG 芯片（G184，2026-12-01）----------------
-   * 用户原话：「为该指标在图表左上角添加快捷开关，开关文字只显示 ZIG，不要显示指标全称或额外说明」。
-   * ⇒ 与 EMA 芯片（G171b）**同一套外壳、同一套手感**，区别只有三处：
-   *   ① 文案恒为 'ZIG'（不报条数、不写「ZigZag 结构」全称、不加任何说明文字）；
-   *   ② 图标取 ZigZag 折线**当前实际生效色**（留空自动时就是主题文字色，与图上那条线同色）；
-   *   ③ 它只管 zzConf.on 一个布尔（与面板组头那颗开关是同一个值、同一条 zzPatch 通道）。
-   * ★ 不新增模型字段、不新增存档键：状态仍然只有 zzConf.on 一份，落盘仍走 kline_zigzag_v1。
-   * ★ 「隐藏指标」门帘（chart.hideIndicators）不归它管：那颗是整组临时盖住，芯片反映的是 on。 */
-  var ZIG_QUICK_TEXT = 'ZIG';
-  function zigQuickSync() {
-    var on = !!zzConf.on;
-    var box = $('zigQuick');
-    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
-    var tx = $('zigQuickTx');
-    if (tx && tx.textContent !== ZIG_QUICK_TEXT) tx.textContent = ZIG_QUICK_TEXT;
-    var ic = $('zigQuickIc');
-    if (ic && ic.style) {
-      /* 开着时取图上那条折线的实际色（chart 侧兜底过主题色）；关掉清掉内联色退回暗灰 */
-      var col = (on && chart && chart.zzLineColor) ? chart.zzLineColor() : '';
-      ic.style.background = col || '';
-    }
-    return on;
-  }
-  function zigQuickToggle() {
-    zzPatch({ on: !zzConf.on });        // 即时生效 + 落盘 + 面板回填 + 芯片同步，一次走完
-    return !!zzConf.on;
-  }
-  var zigQuickBound = false;
-  function bindZigQuick() {
-    zigQuickSync();                     // 首屏先把芯片与模型对齐
-    if (zigQuickBound) return !!zzConf.on;
-    zigQuickBound = true;
-    var btn = $('btnZigQuick');
-    if (btn) btn.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      zigQuickToggle();
-    };
-    return !!zzConf.on;
-  }
+  /* ★ G205（2026-12-20）：用户要求「取消zig的左上角快捷开关」—— G184 那颗 ZIG 芯片整颗撤掉
+   * （外壳 / 按钮 / 图标 / 文案四件套 + sync / toggle / bind 三个函数 + 对外句柄）。
+   * ZigZag 的显隐仍只有「指标」面板 ZigZag 组头那颗总开关（chkZigOn，走 zzPatch 通道）；
+   * 面板里的参数（depth / dev / 投影 / 折线 / 色槽）一行没动。EMA 芯片保留。 */
 
   /* ---------------- 均线交叉点亮点（2026-11-21 需求）----------------
    * 任意两条「正在显示」的均线相交处画一颗小亮点，一眼能看出交叉发生在哪。
@@ -8757,6 +8738,7 @@
     inpLen.addEventListener('change', function () { syncEmaUI(); });
     selMul.addEventListener('change', function () {
       emaPatch(idx, { ms: parseFloat(selMul.value) || 0 });
+      releasePickFocus(selMul);                        // G204：选完级别还焦点（否则空格/B/S 全哑）
     });
     col.addEventListener('input', function () {
       var v = normHex(col.value, null);
@@ -8873,7 +8855,6 @@
     zzLoad();                                   // 恢复 ZigZag 的配置（无存档则关着、摆动 10 根 / 反转 5%）
     emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
     bindEmaQuick();                             // G171：左上角那颗均线快捷开关接上（含首屏回填）
-    bindZigQuick();                             // G184：并排那颗 ZIG 快捷开关（ZigZag 结构显隐）
     cursorHLLoad();                             // 恢复「十字光标显示最高 / 最低价」的开关
     emaCrossLoad();                             // 恢复「均线交叉点亮点」的开关（默认开）
     var pop = $('indModal');
@@ -8980,7 +8961,10 @@
       })(macdNums[mi][0], macdNums[mi][1], macdNums[mi][2]);
     }
     if ($('selMacdOsc')) {
-      $('selMacdOsc').addEventListener('change', function () { macdPatch({ osc: this.value }); });
+      $('selMacdOsc').addEventListener('change', function () {
+        macdPatch({ osc: this.value });
+        releasePickFocus(this);                        // G204
+      });
     }
     /* 两个色槽（G157 / G172）：拖动取色器时 input 连续触发 —— 每一下都即时重绘，与均线色槽同一手感。
      * 用 addEventListener（不是 onX），因为要读 this.value。 */
@@ -9014,6 +8998,7 @@
     if ($('selEmaMul')) {
       $('selEmaMul').addEventListener('change', function () {
         emaPatch(0, { ms: parseFloat(this.value) || 0 });
+        releasePickFocus(this);                        // G204
       });
     }
     if ($('colEma')) {
