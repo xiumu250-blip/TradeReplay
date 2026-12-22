@@ -20,9 +20,9 @@
     startBase: 61,                // 回放起点：复位时回到的基础K线根数（周期无关）
     capIdx: -1,                   // 当前处于"未走完周期"的显示索引（K线仅按已播放基础K合成），-1=无
     capPristine: null,            // 该索引的完整闭合K线（用于走完后恢复）
-    /* 2026-09-24 六次调整：自动播放功能整体删除 —— playing / speed（10x 倍速）/
-     * baseInterval（播放间隔）三个字段随 play / pause / togglePlay 一并移除，
-     * 帧循环里再没有任何自动推进分支，回放只能逐根前进（空格 = 下一根）。 */
+    /* 2026-09-24 六次调整：state.playing / speed（10x 倍速）/ baseInterval 三个字段删除；
+     * ★ G217（2026-12-22）自动播放改以模块级开关 autoOn / autoAcc / autoLast 实现
+     *   （不占 state 字段）；★ G218：空格 = 单步 + 按住连播（松开即停），「=」= 开关自动播放。 */
     periodMul: 1,                                  // 周期聚合倍数（合并几根基础K线）
     baseKInterval: 3600000,                        // 基础K线周期(ms)
     follow: true,                                  // 向前步进时隐式跟随（手动平移后暂停跟随）
@@ -230,7 +230,8 @@
     try { localStorage.removeItem('kline_random_pick_v1'); } catch (e) { }
     /* 同上：RSI 副图 2026-11-19 整体下线，'kline_rsi_v1' 不再被读也不再被写，
      * 清掉免得日后翻出来以为还有这套指标（清的是配置，不涉及任何历史成交 / 画线）。
-     * ★ MACD 于 2026-11-25 按用户要求加回，'kline_macd_v1' 重新启用为它的配置档 ——
+     * ★ G213（2026-12-21）：MACD 副图整体删除（G155 加入 → G172 精简 → G209 加回慢线 → G213 删）；
+     * ★ G221（2026-12-22）：按用户「把macd指标加回来」恢复 —— 'kline_macd_v1' 重新启用为它的配置档，
      *   这里**不再清它**（清掉就等于每次启动都把用户的 MACD 设置抹回默认）。 */
     try { localStorage.removeItem('kline_rsi_v1'); } catch (e) { }
     canvas = $('chart');
@@ -297,19 +298,14 @@
       get replayTrade() { return replayTrade; },
       get hist() { return hist; },
       renderHistory: function () { return renderHistory(); },
-      /* 空格单击 / 长按（G101，2026-11-06）：只读状态 + 测试用冷却复位。
-       * 长按连播由 frame() 的 rAF 驱动，这里**不**提供「再推一根」的入口 ——
-       * 推进仍然只走 step()/seek()，保持「唯一推进入口」不变。 */
-      get replaySpace() {
-        return {
-          singleGap: SPACE_GAP_MS, holdMs: SPACE_HOLD_MS, repeatMs: SPACE_REPEAT_MS,
-          holdBlock: HOLD_BLOCKS_LONGPRESS,
-          lastSingle: function () { return spaceSingleAt; },
-          holding: function () { return !!spaceDownAt; },
-          isLong: function () { return spaceLong; },
-          resetCooldown: function () { spaceSingleAt = 0; }
-        };
-      },
+      /* 播放键（G217 定稿 + G218 空格长按连播 + G220 长按门槛，2026-12-22）：
+       * 空格 = 单击推一根、按住满 0.5s 后连续播放（松开即停）；「=」= 持续自动播放开关。 */
+      get stepKey() { return STEP_KEY; },
+      get autoKey() { return AUTO_KEY; },
+      get autoPlay() { return { on: autoOn, interval: AUTO_STEP_MS }; },
+      get spaceHold() { return holdOn; },
+      get spaceHoldDelay() { return HOLD_DELAY_MS; },
+      toggleAutoPlay: function () { return autoToggle(); },
       /* 播放前的止损守卫（G140）：只读状态，供自动化验证。
        * missing() 返回**首个缺止损的持仓组**（null = 放行），blocked() 是它的布尔版。 */
       get stopGuard() {
@@ -319,8 +315,8 @@
             return g ? { id: g.id, side: g.side, qty: g.qty, sl: g.sl } : null;
           },
           blocked: function () { return !!missingStopGroup(); },
-          /* G146：有没有未平仓持仓（长按连播的总闸；与 sl 设没设无关）。
-           * ★ 名字刻意不叫 holding —— replaySpace.holding() 是「空格按着没松」，两码事。 */
+          /* 有没有未平仓持仓（与 sl 设没设无关；旧 G146 的「持仓不连播」闸已随长按机制在 G215 删除，
+           * 这个口径仍被 addonBlockReason / 加仓阻断用到）。 */
           hasPosition: function () { return hasOpenPosition(); }
         };
       },
@@ -567,45 +563,12 @@
        * 注意它**不改** emaConfig 里的 on —— 门帘而已，刷新即恢复显示。 */
       get indicatorsHidden() { return indHidden; },
       setIndicatorsHidden: function (v) { return indHideApply(v); },
-      /* 均线交叉点亮点（G131，2026-11-21）：只读状态 + 切换入口，与面板勾选框同一个
-       * emaCrossApply，自动化不必模拟点击。注意它与「隐藏指标」互相独立：门帘盖住时
-       * 亮点跟着消失，但开关本身的取值不变。 */
-      get emaCrossMark() { return emaCross; },
-      setEmaCrossMark: function (v) { return emaCrossApply(v); },
-      /* MACD 配置（G157，2026-11-25）：只读句柄 + 重读存档 + 单键改色。
-       * 六色是 macdConf.col 的一份拷贝（改它不会影响内部状态，要改走 setMacdColor）；
-       * setMacdColor 与面板色槽走的是同一条 macdPatch 通道，落盘 / 重绘 / 回填一次不少。 */
-      get macdConfig() {
-        return {
-          on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
-          osc: macdConf.osc,
-          col: macdColNorm(macdConf.col)
-        };
-      },
-      reloadMacd: function () { return macdLoad(); },
-      setMacdColor: function (key, hex) {
-        var p = {}; p[key] = hex;
-        return macdPatch({ col: p });
-      },
-      /* ZigZag 配置（G183，2026-12-01；G186 换官方库逻辑）：只读句柄 + 重读存档 + 单键改色 + 单键改值。
-       * 与面板走同一条 zzPatch 通道（即时生效 / 落盘 / 回填一次不少），不另开第二套逻辑。 */
-      get zigzagConfig() {
-        return {
-          on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
-          project: zzConf.project, show: zzConf.show,
-          col: zzColNorm(zzConf.col)
-        };
-      },
-      reloadZigzag: function () { return zzLoad(); },
-      setZigzag: function (p) { return zzPatch(p || {}); },
-      setZigzagColor: function (key, hex) {
-        var p = {}; p[key] = hex;
-        return zzPatch({ col: p });
-      },
+      /* G223（2026-12-22）：均线交叉点亮点恒开（不再是可选项）⇒ 面板开关、存档键与
+       * 两个对外句柄一并退役（无 emaCrossMark / setEmaCrossMark）。 */
       /* 指标面板的折叠与均线总开关（G162，2026-11-27）：自动化不必去猜 DOM 的
        * aria-expanded —— 这里读的就是面板真正的状态（与 DOM 由同一处写入同步翻）。
        * 读写都走面板用的那两个函数，所以程序化操作与手点完全同一条路径。 */
-      get indFoldState() { return { macd: indFold.macd, ema: indFold.ema, zig: indFold.zig }; },
+      get indFoldState() { return { macd: indFold.macd, ema: indFold.ema, bos: indFold.bos }; },
       setIndFold: function (key, open) { return indFoldApply(key, open); },
       get emaAllVisible() { return emaAllOn; },
       setEmaAllVisible: function (v) { return emaAllApply(v); },
@@ -625,6 +588,36 @@
       },
       emaQuickToggle: function () { return emaQuickToggle(); },
       emaQuickSync: function () { return emaQuickSync(); },
+      /* MACD 副图（G155 加入 / G172 精简 / G209 加回慢线 / G213 删 / G221 恢复）：
+       * 只读句柄 + 重读存档 + 单键改色 + 整包改写。col 是三色的一份拷贝（改它不影响内部状态）；
+       * setMacdColor 与面板色槽走的是同一条 macdPatch 通道，落盘 / 重绘 / 回填一次不少。 */
+      get macdConfig() { return macdRead(); },
+      reloadMacd: function () { macdLoad(); return macdRead(); },
+      setMacdColor: function (key, hex) {
+        var p = {}; p[key] = hex;
+        return macdPatch({ col: p });
+      },
+      setMacdConfig: function (patch) { return macdPatch(patch || {}); },
+      macdReset: function () { return macdResetAll(); },
+      /* 左上角 MACD 快捷芯片（G212 加 / G213 删 / G221 恢复）：
+       * macdQuick 读出芯片**当前呈现的状态**（文案 / 亮暗 / 图标色），动作只有 quickToggle 一个，
+       * 走的与手点芯片是同一条路径（macdPatch），与面板 #chkMacdOn 同一个存档键。 */
+      get macdQuick() {
+        var box = $('macdQuick');
+        return {
+          text: MACD_QUICK_TEXT, on: !!macdConf.on,
+          cls: (box && box.className) ? String(box.className) : '',
+          icColor: ($('macdQuickIc') && $('macdQuickIc').style) ? String($('macdQuickIc').style.background || '') : ''
+        };
+      },
+      macdQuickToggle: function () { return macdQuickToggle(); },
+      macdQuickSync: function () { return macdQuickSync(); },
+      /* BOS / CHoCH 结构突破（G224，2026-12-22）：配置读写 + 当前结构事件（自动化据此核对线与条数）。 */
+      bosConfig: function () { return bosRead(); },
+      setBosConfig: function (patch) { return bosPatch(patch || {}); },
+      reloadBos: function () { return bosLoad(); },
+      bosReset: function () { return bosResetAll(); },
+      get bosEvents() { return (chart && chart._bosEvents) ? chart._bosEvents().slice() : []; },
       get theme() { return themeRead(); },
       themeDefaults: THEME_DEFAULTS,
       resetTheme: function () {
@@ -849,6 +842,10 @@
       state.capIdx = -1; state.capPristine = null;
     }
     syncChartBaseLimit();
+    /* G224：BOS / CHoCH 结构线也只在「已确认的 K」上推进 —— 当前周期桶没走完时，前沿那根是实时合成的
+     * 未收盘 K，状态机不许拿它当突破 K（与 Pine 的 barstate.isconfirmed 同一口径；
+     * 闭合序列走 state.fullData，这里只给「最远能画到哪一根」）。 */
+    if (chart) chart.bosLimit = (state.capIdx >= 0 && state.capIdx === state.idx) ? state.idx - 1 : Infinity;
   }
   /* 均线的「已播放边界」（2026-11-13）：跨级别均线取值时必须按已播放的基K根数钳制，
    * 否则那根「未走完」的显示K线会取到未来目标K线的 EMA —— 等于偷看行情。
@@ -910,6 +907,7 @@
     applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
     chart.setData(state.data);
     emaRefresh();                          // 换了数据：每条均线按自己的级别重算（2026-11-13）
+    bosRefresh();                          // G224：BOS / CHoCH 结构事件跟着新数据重算（闭合K线 = state.fullData）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.limitAnchor = state.startIdx;   // 可查看下限锚定回放起点（见 syncChart 注释）
     chart.resetPriceZoom();
@@ -966,6 +964,7 @@
     remapDrawings(oldFull, prevMul);
     chart.setData(state.data);
     emaRefresh();                          // 切了周期：「跟随当前周期」的那几条要按新周期重算
+    bosRefresh();                          // G224：BOS / CHoCH 也按新周期重算（它读的就是当前周期的闭合K线）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.cw = prevCw;                     // 保住用户的横向缩放（setData 会重置为 9）
     chart.resetPriceZoom();
@@ -2417,6 +2416,8 @@
     if (!state.data.length) { toast('请先载入数据', 'err'); return false; }
     if (hasOpenPosition()) { toast('持仓中不能回退，请先平仓', 'err'); return false; }
     if (state.idx <= 0) { toast('已经在数据开头，没有可回退的 K 线', 'err'); return false; }
+    autoStop();                                     // G217：进入回退态先停自动播放
+    holdStop();                                     // G218：空格连播也停
     pending = null; drawArm = null;                 // 半成品画线一概丢（原因见上方注释）
     closeCtxMenu();
     hoverOverlay = null; state.snap = null;
@@ -2534,10 +2535,10 @@
    *   组级 sl 由 engine.positionGroups() 汇总 —— 同一 groupId 的成员共用一条止损
    *   （modifyPosition 是合并组口径，逐笔 positions 上的值也一致），所以查组就够。
    *   挂单不算「已开仓」，不参与判定。
-   * 拦截点选在 step()：它是**唯一**的「往前推进一根」入口（空格单击 + 长按连播都走它）；
+   * 拦截点选在 step()：它是**唯一**的「往前推进一根」入口（播放键「=」走它）；
    *   日期跳转 / 复盘跳转 / 对外 seek 句柄都不经过这里，因此不会连坐。
    *   ★ 只拦正向（n > 0）：往回退不拦 —— 否则连回头看一眼之前的行情都不行。
-   * ★ 必须给一条 toast：静默阻断最容易让人以为空格键坏了（这与 G102「间隔不足不提示」不同，
+   * ★ 必须给一条 toast：静默阻断最容易让人以为播放键坏了（这与 G102「间隔不足不提示」不同，
    *   那条是「按太快」，这条是「缺前置条件」，不说用户根本无从知道差什么）。 */
   function missingStopGroup() {
     var gs = engine.positionGroups();
@@ -2594,11 +2595,10 @@
     return true;
   }
 
-  /* ============ 持仓中禁止长按连播（G146，2026-11-23；G203 撤闸）============
-   * 沿革：G146 用户要求「当我持仓时，不允许长按快速播放」→ G203（2026-12-19）又要求
-   *   「持仓时允许长按播放」⇒ 闸由下方 spaceTick 的 HOLD_BLOCKS_LONGPRESS = false 撤下。
-   * 判定口径（闸开着时）：只看「有没有未平仓持仓」，与 sl / tp 设没设无关；
-   * 只管长按通道（单击照旧），与 G140 是两道互不取代的闸。 */
+  /* ============ 有没有未平仓持仓（沿用 G146 的判定口径）============
+   * 沿革：G146 曾用它做「持仓不连播」闸 → G203 撤闸 → **G215 把长按连播整套删除**。
+   * 现在这里只剩一个共用判据：addonBlockReason（有持仓禁止加仓，G194）与
+   * stopGuard.hasPosition（自动化对账）都用它 —— 只看有没有未平仓持仓，与 sl / tp 无关。 */
   function hasOpenPosition() {
     return engine.positionGroups().length > 0;
   }
@@ -2614,8 +2614,8 @@
   }
 
   /* 2026-09-24 六次调整（用户要求）：togglePlay / play / pause / setPlayVisual 四个函数
-     连同 ▶ 按钮、10x 倍速、帧循环自动推进一起整体删除，回放不再有「自动播放」。
-     回放只能逐根前进 —— step()（空格 / 长按空格）是唯一的推进入口。 */
+     连同 ▶ 按钮、10x 倍速一起删除；G217（2026-12-22）又以「=」开关 + autoTick 加回持续自动播放。
+     step() 仍是唯一的「往前推进一根」入口：空格单步 / 空格长按连播 / 「=」自动播放节拍 / seek 都走它。 */
   function step(n) {
     if (n > 0) {
       /* ★ G203（2026-12-19）：用户要求「允许高周期播放」⇒ G197「高周期禁播」撤下。
@@ -2642,117 +2642,98 @@
     seek(state.idx + n);
   }
 
-  /* ============ 空格：单击一步 / 长按连播（G101，2026-11-06）============
-   * 用户要求（**2026-12-09 G197 最新口径**：「移除播放时固定的 0.5 秒间隔限制，使播放不再受
-   *   该间隔约束」）：单击空格 = 播放一次，**点得多快就走多快，没有任何间隔下限**；
-   *   长按空格 = 连续播放；两种交互互不干扰。
-   * 间隔沿革：G101 五秒 → G105 四秒 → G109 一秒 → G128 半秒 → G129 全撤（0）→
-   *   G145 恢复 0.2 秒 → G146 改 0.5 秒 → **G197 再撤成 0（现行）**。
-   *   ★ 只动了「单击闸」，长按门槛 350ms 与连播节拍 100ms 一律不变 —— 那两条是「长按多快」，
-   *     跟两次单击之间隔多久没半点关系，别顺手一起动。
-   *   ★ SPACE_GAP_MS = 0 时下面那条判据**恒真** = 不设上限：机制整段留着（改回 500 就恢复），
-   *     但页面口径就是「不隔」，别再把闸加回去。
-   *
-   * 判定方式（只看「按住多久」，不猜意图）：
-   *   · 空格 keydown = 一次按下的开始，当场按**单击**处理（立即 step 一根）
-   *     —— 「点一下就走一根」是绝大多数操作，不能让它干等长按判定；
-   *   · 按住不松、到 SPACE_HOLD_MS 还没收到 keyup → 升级为**长按**：立刻补一根，
-   *     之后每 SPACE_REPEAT_MS 一根，走的是连播通道；
-   *   · keyup / 窗口失焦 = 本次按下结束；若这次已是长按，把单击基准清零 ——
-   *     长按不占用单击通道（互不干扰①，G197 起单击本来也没有冷却）；
-   *   · 单击基准（spaceSingleAt）只剩「同一个值要不要更新」的记账作用，
-   *     G197 起不再拦任何一下（判据恒真）；
-   * · **G146 起持仓不连播**：到长按门槛时若还有未平仓持仓，本次按住就地收摊
-   *   （spaceDownAt 归零、holding() 立刻 false），只留 keydown 那一下单击；缺止损时
-   *   step() 那条提示已经说过原因，不叠第二条；单击通道完全不受影响。
-   *   G140 管「能不能推」，G146 管「能不能连推」，G197 管「这个周期能不能推」，三道闸各管一段、别互相顶替。
-   * · 浏览器自带的按键自动重复（e.repeat）一律忽略：连播节拍只由本文件驱动，
-   *   否则系统 repeat 会和这里的节拍叠成双倍速，且不同系统的 repeat 频率还不一样。
-   * · 节拍挂在 frame() 的 rAF 上（不另开 setTimeout）：页面切到后台 rAF 停摆，
-   *   回放不会在后台偷偷推进；测试里 pump(n) 一帧一帧推，长短按都能精确复现。 */
-  /* G197（2026-12-09）：0 = 两次单击之间不设任何间隔下限（用户要求移除固定的 0.5 秒限制）。
-   * 机制保留（改回 500 即恢复旧行为），判据在 spaceKeyDown 里恒真。 */
-  /* ★ G203（2026-12-19）：用户要求「持仓时允许长按播放」⇒ G146 那道「持仓不连播」撤下。
-   * 改回 true 即恢复「持仓中不支持长按连播，请逐根单击播放」。 */
-  var HOLD_BLOCKS_LONGPRESS = false;
-  var SPACE_GAP_MS = 0;          // 两次「单击」之间的最小间隔（毫秒）｜G145：0→200，G146：200→500，G197：500→0
-  var SPACE_HOLD_MS = 350;       // 按住超过它就判定为长按
-  var SPACE_REPEAT_MS = 100;     // 长按连播的步进节拍（≈ 10 根/秒）
-  var spaceDownAt = 0;           // 本次按下的时刻（0 = 没按住）
-  var spaceLong = false;         // 本次按下是否已升级为长按
-  var spaceLastTick = 0;         // 连播上一次步进的时刻
-  var spaceSingleAt = 0;         // 上一次被接受的单击时刻（冷却基准；0 = 没有冷却）
+  /* ============ 播放键（G217 定稿 + G218 长按连播 + G220 长按门槛，2026-12-22）============
+   * 用户要求：「单击播放下一根仍然由空格控制，=控制持续自动播放开关」→
+   *   「长按空格可以连续播放，但空格松开就要停下」→
+   *   「长按空格不是立马开始自动播放，按下大概0.5s后再开始响应」。
+   * 沿革：G101 空格分「单击一步 / 长按连播」→ G215 删掉长按、把「=」当单步键 →
+   *   G217：空格 = 单步、`=` = 持续自动播放开关 → G218：空格按住也走连播，松开即停 →
+   *   **G220**：加长按门槛 HOLD_DELAY_MS = 500ms（按住满 0.5 秒才开始连播）。
+   * 口径：
+   *   · 空格 keydown：立即推一根，同时进入「按住观察」态（holdOn）；此时**还不连播**；
+   *   · 按住累计满 HOLD_DELAY_MS（500ms）才起播：门槛那一帧立刻再推一根，此后每 AUTO_STEP_MS（100ms）一根；
+   *   · 不满 500ms 就松开的，只有按下那一下的一根（单击语义）；按住中途松开立即 holdStop()；
+   *   · 空格 keyup（或窗口失焦）：holdStop() 立刻停 —— 不等当前节拍走完、也不等门槛；
+   *   · 被 G140 拦下 / 推到最后一根 / reset / 进入回退 / 开启「=」自动播放：holdStop()。
+   *   · e.repeat 吞掉（连播节拍由 holdTick 自己按 rAF 时间戳累加，不依赖系统按键重复）。
+   * 「=」自动播放开关不变：autoOn / autoTick；按空格会先停自动播放再单步（手动接管）。
+   * 闸门不变：step() 里的 G140（持仓未设止损不许推）仍是唯一拦截；
+   *   回退待选态由 keydown 里那句「rewindOn 只认 Esc」挡在门外。 */
+  var STEP_KEY = ' ';
+  var AUTO_KEY = '=';
+  var AUTO_STEP_MS = 100;            // G219：自动播放 / 空格长按连播节拍回到最初版 100ms 一根（≈10 根/秒）
+  var HOLD_DELAY_MS = 500;           // G220：长按门槛 —— 按住满 0.5 秒后才开始连播
+  var autoOn = false, autoAcc = 0, autoLast = 0;
+  var holdOn = false, holdAcc = 0, holdLast = 0, holdWait = 0;   // G218/G220：空格长按态（holdWait = 按下后已按住的毫秒）
 
-  /* 单调时钟：优先 performance.now（与 rAF 同源，不受系统改时间影响） */
-  function spaceNow() {
-    return (typeof performance !== 'undefined' && performance && performance.now)
-      ? performance.now() : Date.now();
+  function autoStop() { autoOn = false; autoAcc = 0; autoLast = 0; }
+  function holdStop() { holdOn = false; holdAcc = 0; holdLast = 0; holdWait = 0; }
+  /* G218：空格按下 —— 先推一根，能继续推就进入连播态（松开即停） */
+  function holdStart() {
+    var len = state.data.length;
+    if (!len) { step(1); holdStop(); return; }
+    var before = state.idx;
+    var partial = (state.capIdx >= 0 && state.capIdx === state.idx);  // 桶没走完：这一步只是补完
+    step(1);
+    if (state.idx >= len - 1) { holdStop(); return; }                 // 已到最后一根
+    if (!partial && state.idx === before) { holdStop(); return; }     // 被守卫拦下（G140 等）
+    holdOn = true; holdAcc = 0; holdLast = 0; holdWait = 0;           // G220：先只观察、不满门槛不连播
   }
-  /* 还能不能往前推一根：停在数据末尾、或**持仓还没设止损**（G140）就没得推。
-   * 长按连播的节拍也查这里 —— 缺止损时按住不放会在原地停住，不会每 100ms 刷一次提示。
-   * ★ 这里**不**管「持仓不给连播」（G146）：本函数是 G140「能不能推」的共用口径，
-   *   把「能不能连推」混进来会让两种语义纠缠，长按也会停得没有理由（不弹提示）。 */
-  function spaceCanStep() {
-    if (!state.data.length || state.idx >= state.data.length - 1) return false;
-    return !missingStopGroup();
+  function autoToggle() {
+    if (autoOn) { autoStop(); toast('已暂停自动播放'); return false; }
+    if (!state.data.length) return false;
+    if (state.idx >= state.data.length - 1) { toast('已到最后一根K线，无法自动播放', 'err'); return false; }
+    holdStop();                      // G218：两种播放互斥（开了「=」就连播停掉）
+    autoOn = true; autoAcc = 0; autoLast = 0;
+    toast('已开启自动播放（每 ' + AUTO_STEP_MS + 'ms 一根，再按 = 或按空格单步即停）');
+    return true;
   }
-
-  function spaceKeyDown(e) {
-    if (e && e.repeat) return;                       // 系统自动重复：不听，节拍交给 spaceTick
-    var now = spaceNow();
-    /* 同一次按住的重复事件（个别环境丢了 keyup 也能自愈）：2 秒内的再次按下不算新的一次 */
-    if (spaceDownAt && now - spaceDownAt < 2000) return;
-    spaceDownAt = now;
-    spaceLong = false;
-    spaceLastTick = now;
-    /* G197（2026-12-09）：SPACE_GAP_MS = 0 ⇒ 条件恒真，**每一次按下都直接播放一根**，
-     * 不再有「点太快这一下作废」这回事（用户要求移除 0.5 秒间隔限制）。
-     * 机制与判据原样留着：改回 500 就恢复旧行为，不必重新发明。 */
-    if (!spaceSingleAt || now - spaceSingleAt >= SPACE_GAP_MS) {
-      spaceSingleAt = now;
+  /* 帧节拍：只在 autoOn 时推进；单帧跨度钳在 3 个间隔内（切后台回来不猛跳） */
+  function autoTick(now) {
+    if (!autoOn) return;
+    var t = (typeof now === 'number' && isFinite(now)) ? now : Date.now();
+    if (!autoLast) { autoLast = t; return; }
+    var dt = t - autoLast; autoLast = t;
+    if (!(dt > 0)) return;
+    if (dt > AUTO_STEP_MS * 3) dt = AUTO_STEP_MS;
+    autoAcc += dt;
+    var guard = 0;
+    while (autoOn && autoAcc >= AUTO_STEP_MS && guard++ < 10) {
+      autoAcc -= AUTO_STEP_MS;
+      var before = state.idx;
       step(1);
-      return;
+      if (state.idx === before || state.idx >= state.data.length - 1) { autoStop(); break; }
     }
-    /* 走到这里只可能是 SPACE_GAP_MS > 0 的旧口径（G146~G196）：那一下作废但不吭声（G102）。 */
   }
-  function spaceKeyUp() {
-    if (!spaceDownAt) return;
-    var wasLong = spaceLong;
-    spaceDownAt = 0;
-    spaceLong = false;
-    if (wasLong) spaceSingleAt = 0;                  // 长按不占单击额度
-  }
-  /* 每帧调用：判定「按住 → 长按」，并按节拍连播 */
-  function spaceTick() {
-    if (!spaceDownAt) return;
-    /* 回退待选态（G161）：正在挑起点，任何"往前推一根"都不能发生 ——
-     * 连播状态一并收摊（spaceDownAt 归零），退出回退后要重新按空格才继续。 */
-    if (rewindOn) { spaceDownAt = 0; spaceLong = false; return; }
-    var now = spaceNow();
-    if (!spaceLong) {
-      if (now - spaceDownAt < SPACE_HOLD_MS) return; // 还没到长按门槛
-      /* G146：持仓中不给连播。keydown 那一下单击已经走过了，这里到门槛就直接收摊 ——
-       * spaceDownAt 归零 ⇒ holding() 立刻 false，不会每帧空转重判。
-       * ★ 缺止损时 step() 那条 toast 已经把原因说清了，这里别再叠第二条。 */
-      if (HOLD_BLOCKS_LONGPRESS && hasOpenPosition()) {
-        spaceDownAt = 0;
-        spaceLong = false;
-        if (!missingStopGroup()) toast('持仓中不支持长按连播，请逐根单击播放');
-        return;
-      }
-      spaceLong = true;
-      spaceLastTick = now;
-      if (spaceCanStep()) step(1);                   // 长按的第一根
-      return;
+  /* G218/G220：空格长按连播节拍 —— 只在 holdOn 时推进（与 autoTick 同一套时间戳累加口径）。
+   * G220（2026-12-22）：加长按门槛 —— 按住不满 HOLD_DELAY_MS（500ms）不连播；
+   * 满 500ms 的那一帧立刻推一根（开始响应），此后每 AUTO_STEP_MS（100ms）推一根。 */
+  function holdTick(now) {
+    if (!holdOn) return;
+    var t = (typeof now === 'number' && isFinite(now)) ? now : Date.now();
+    if (!holdLast) { holdLast = t; return; }
+    var dt = t - holdLast; holdLast = t;
+    if (!(dt > 0)) return;
+    if (dt > AUTO_STEP_MS * 3) dt = AUTO_STEP_MS;
+    if (holdWait < HOLD_DELAY_MS) {
+      holdWait += dt;
+      if (holdWait < HOLD_DELAY_MS) return;      // 还没按满 0.5 秒：不连播（按住观察）
+      holdAcc = AUTO_STEP_MS;                    // 刚满门槛：立刻起播（门槛那一帧推一根）
+    } else {
+      holdAcc += dt;
     }
-    if (now - spaceLastTick < SPACE_REPEAT_MS) return;
-    spaceLastTick = now;
-    /* G146 兜底（G203 起随 HOLD_BLOCKS_LONGPRESS=false 撤下）：连播途中开了仓，立刻停手、不吭声 */
-    if (HOLD_BLOCKS_LONGPRESS && hasOpenPosition()) { spaceDownAt = 0; spaceLong = false; return; }
-    if (spaceCanStep()) step(1);
-    else { spaceDownAt = 0; spaceLong = false; spaceSingleAt = 0; }   // 到底就停，别空转
+    var guard = 0;
+    while (holdOn && holdAcc >= AUTO_STEP_MS && guard++ < 10) {
+      holdAcc -= AUTO_STEP_MS;
+      var before = state.idx;
+      step(1);
+      if (state.idx === before || state.idx >= state.data.length - 1) { holdStop(); break; }
+    }
   }
+
   function resetReplay() {
+    autoStop();                      // G217：换起点 / 换数据 / 换周期 / 复位一律停自动播放
+    holdStop();                      // G218：空格连播同样停
     /* 回退待选态（G161）：任何"换起点 / 换数据 / 换周期"的复位都意味着原先那根竖线指的
      * 已经不是同一根 K 线了，模式必须先退干净。resetReplay 是这些路径的唯一汇合点
      * （随机起点 / 起始日期 / 点历史记录 / 导入数据 / 切周期 / app.reset 都要过它），
@@ -3419,7 +3400,7 @@
         cancelDrawTool(); return;
       }
       var p = mousePos(e);
-      /* MACD 副图区（G155）：右键不弹任何菜单。那里的一条横线换算不出主图价格 ——
+      /* MACD 副图区（G155 / G221）：右键不弹任何菜单。那里的一条横线换算不出主图价格 ——
        * 若照旧弹「限价 xx / 突破 xx」，用户会拿着一个越界价下单；画线也不该落在副图里。 */
       if (typeof chart.inMacdPane === 'function' && chart.inMacdPane(p.x, p.y)) {
         closeCtxMenu();
@@ -3650,7 +3631,7 @@
     // 右侧价格轴：上下拖动缩放纵轴
     if (chart.hitAxisY(p.x)) { drag = { mode: 'axisY', lastY: p.y }; return; }
 
-    /* MACD 副图区（G155）：只接受「拖拽平移屏幕」这一种操作。
+    /* MACD 副图区（G155 / G221）：只接受「拖拽平移屏幕」这一种操作。
      * 副图的纵轴是 MACD 读数，和主图价格不是同一个坐标系 —— 在这里落笔、选中画线、
      * 拖挂单线、框选全都该无效，否则会拿一个越界的 y 去反算价格（算出几千点的胡话）。
      * 位置在框选判定**之前**：CAPS 拉着框划过副图也不该把主图的画线删掉。 */
@@ -3822,7 +3803,7 @@
         mx = chart.x(arrowDrag ? arrowSnapIndex(p.x) : Math.round(chart.idxAt(p.x)));
       }
     }
-    /* MACD 副图区（G155）：这一格只做两件事 —— 平移屏幕、看读数。
+    /* MACD 副图区（G155 / G221）：这一格只做两件事 —— 平移屏幕、看读数。
      * 悬停不再去 hitTest 主图的画线 / 挂单（副图里的 y 换算不出主图价格），
      * 画线预览也走不到这里；十字光标的右轴读数由 chart._crosshair 按区域切换。 */
     var inMacdPaneNow = (typeof chart.inMacdPane === 'function') && chart.inMacdPane(p.x, p.y);
@@ -4457,7 +4438,7 @@
     var pl = c.plot, pp = c.pricePane;
     ctx.save();
     ctx.beginPath();
-    /* 裁剪到价格区（G155）：MACD 副图打开后 plot 里多出一块副图，
+    /* 裁剪到价格区（G155 / G221）：MACD 副图打开后 plot 里多出一块副图，
      * 挂单 / 持仓线是按价格算 y 的，越出主图范围的部分不该画到副图上。
      * 没有副图时 pp 就是 pl 本身，行为与从前逐像素一致。 */
     ctx.rect(pp.x, pp.y, pp.w, pp.h);
@@ -4807,36 +4788,10 @@
    * 2026-09-23：鼠标每动一次 onMove 都会走到这里，旧实现无条件写 innerHTML
    * （每帧一次 HTML 解析 + 子节点重建 + 样式重算），十字光标跟手发飘。先比文本再写。 */
   var lastLegendHtml = null;
-  /* ---- 十字光标左上角标签：K 线最高 / 最低价（2026-11-19）----
+  /* ---- 十字光标左上角标签：K 线最高 / 最低价（2026-11-19 起；G223 恒开）----
    * 原先时间后面挂的是根数「(#286116)」（1 基），用户要求换成**这根 K 线的最高/最低价**，
-   * 根数不再显示；「指标」面板里要能一键关掉（关掉后标签只剩时间，「(当前)」标记照留）。
-   * 开关是纯显示偏好，所以单独一个存档键，不塞进 EMA 那份 kline_ema_v1 里。 */
-  var CURSOR_HL_KEY = 'kline_cursor_hl_v1';
-  var cursorHL = true;                        // 默认开：换掉根数之后它就是标签的一等公民
-  function cursorHLLoad() {
-    try { cursorHL = (localStorage.getItem(CURSOR_HL_KEY) === '0') ? false : true; }
-    catch (e) { cursorHL = true; }            // 没存过 / 存了坏值 / 隐私模式 → 一律当「开」
-    lastLegendHtml = null;                    // 强制下一帧重写，别让文本守卫以为没变
-    return cursorHL;
-  }
-  function cursorHLPersist() {
-    try { localStorage.setItem(CURSOR_HL_KEY, cursorHL ? '1' : '0'); } catch (e) { }
-  }
-  /* 开关变了：写存档 → 立刻重算标签 → 重绘 → 控件回填（面板开着时也同步） */
-  function cursorHLApply(v) {
-    cursorHL = !!v;
-    cursorHLPersist();
-    lastLegendHtml = null;                    // 同上：不清这个，标签会停在旧内容上
-    updateLegend();
-    requestRender();
-    syncCursorHLUI();
-    return cursorHL;
-  }
-  function syncCursorHLUI() {
-    var c = $('chkCursorHL');
-    if (c) c.checked = cursorHL;
-  }
-
+   * 根数不再显示。G223（2026-12-22）：用户「均线交叉和十字光标保持常开，不需要作为可选项出现」
+   * ⇒ 面板开关、kline_cursor_hl_v1 存档、切换函数整套撤掉，高低点**恒显示**（旧档不清理、不读）。 */
   /* 图表左上角的时间标签。2026-09-24 五次调整起，它同时接管原顶栏时间信息的职责：
    * 「周期未走完」「纵轴×N」「纵轴自由」三类状态提示统一并到这里（那一处文本随
    * 回放条收敛被删，见 updateBarInfo 的注释；提示本身一项没丢）。
@@ -4862,13 +4817,9 @@
     /* 「当前」标记：原来这里挂的是根数「(#286116)」，2026-11-19 凭用户要求改成
      * **只在正在播的那一根上**留个标记 —— 根数本身不再显示（挑到其它根就不出声）。 */
     var cur = (idx === state.idx) ? ' <b style="color:#4c8dff">(当前)</b>' : '';
-    /* 这根 K 线的最高 / 最低价。开关关掉就整块不输出，连空 span 都不留 ——
-     * 否则 legend 是 flex 布局，空 span 会白占一个 gap。 */
-    var hl = '';
-    if (cursorHL) {
-      var dg = chart.priceDigits;
-      hl = '<span class="lg-hl">高 <b>' + b.h.toFixed(dg) + '</b> 低 <b>' + b.l.toFixed(dg) + '</b></span>';
-    }
+    /* 这根 K 线的最高 / 最低价（G223 起恒显示，面板已无开关）。 */
+    var dg = chart.priceDigits;
+    var hl = '<span class="lg-hl">高 <b>' + b.h.toFixed(dg) + '</b> 低 <b>' + b.l.toFixed(dg) + '</b></span>';
     var html =
       '<span>' + fmtFull(b.t) + cur + '</span>' + hl
       + (unclosed ? ' · 周期未走完' : '') + zoom + yfree;
@@ -7889,38 +7840,41 @@
 
   /* 【2026-10-10 移除】bindKeyModal() / closeKeyModal() —— 「快捷键」设置弹窗已整体删除。 */
 
-  /* ================= MACD 副图（2026-11-25，G155 需求）=================
-   * 需求原话：给了一份 TradingView 的 Pine v6 源码（"Moving average convergence divergence"），
-   *   要求照它加进图表。于是参数与口径**逐项对齐**那份脚本，不自作主张：
-   *     快线 12 / 慢线 26 / 信号 9；振荡 MA 与信号 MA 各自可选 EMA / SMA（默认都是 EMA）；
-   *     柱 = MACD − 信号（**不乘 2**，Pine 原式如此）；四档柱色也是 Pine 里那四个值。
-   * 分工与均线一致：**参数 / 读档 / 落盘 / 面板**都在这里，**计算与绘制**在 chart.js
-   *   （chart._macdSeq 算三条序列、chart._macdPaneDraw 画副图）。chart 只认一个 macd 对象：
-   *     { on, fast, slow, sig, osc, sigType }
+  /* ================= MACD 副图（2026-11-25 G155 加入；G172 精简；G209 加回慢线；G221 恢复）=================
+   * 需求原话（G221，2026-12-22）：「把macd指标加回来」—— 按 G209 的最后一版原样恢复：
+   *   「把macd的慢线快线都加回来，改为可选显示与隐藏」⇒ 副图 = 零轴 + 快线（MACD 线）+ 慢线（信号线），
+   *   两条线各有显示开关（lineOn / sigOn），可以只留其中一条，也可以两条都关（只剩零轴）。
+   * 参数口径照搬 TradingView 官方 Pine v6（"Moving average convergence divergence"）：
+   *   快线 12 / 慢线 26 / 信号 9；振荡 MA 与信号 MA 各自可选 EMA / SMA（默认都是 EMA）；
+   *   macd = maFast − maSlow；signal = MA(macd, sig, sigType)。
+   * ★ 不画柱状图、不算 hist（G172 删掉后不再恢复）：chart 侧零 fillRect。
+   * 分工与均线一致：**参数 / 读档 / 落盘 / 面板 / 左上角芯片**都在这里，**计算与绘制**在 chart.js
+   *   （chart._macdSeq 算快线 + 慢线、chart._macdPaneDraw 画副图）。chart 只认一个 macd 对象：
+   *     { on, fast, slow, sig, sigType, osc, lineOn, sigOn, col: { line, sig, zero } }
    * ★ 只算**当前周期**：MACD 的语义就是「同一级别上两条均线之差」，跨级别混合没有意义，
    *   所以均线那套「级别 ms」字段在这里刻意不提供。
-   * ★ 存档键 kline_macd_v1：只认白名单字段、坏值一律回落默认 —— 2026-11-19 之前那版
-   *   留下的僵尸档读回来最多是「一组对得上的参数」，不会把图表弄坏。
+   * ★ 存档键 kline_macd_v1：只认白名单字段、坏值一律回落默认 —— 老档里残留的四个柱色键
+   *   读进来会被 macdColNorm 的白名单直接丢掉，不报错、不影响这三色。
    * ★ 默认**关**：加的是能力不是占地。关着时 pricePane 与从前逐像素一致；
-   *   勾上「显示 MACD」才出现副图（主图让出约 24% 的高度），再勾掉就原样收回。 */
+   *   打开才出现副图（主图让出约 24% 的高度），再关掉就原样收回。 */
   var MACD_KEY = 'kline_macd_v1';
-  var MACD_DEFAULTS = { on: false, fast: 12, slow: 26, osc: 'ema' };
+  var MACD_DEFAULTS = {
+    on: false, fast: 12, slow: 26, sig: 9, sigType: 'ema', osc: 'ema',
+    lineOn: true, sigOn: true
+  };
   var MACD_INT_MIN = 1;
-  var MACD_FAST_MAX = 400, MACD_SLOW_MAX = 400;
-  /* ---- 两色（G172，2026-11-29）----
-   * 用户口径：「只保留快线和零轴，删掉其他内容」⇒ 副图只剩「零轴 + MACD 线」，
-   * 于是色槽从七个收窄到两个：line 主线 / zero 零轴。
-   * 删掉的五个（sig 信号线、up·upW·dn·dnW 四档柱色）随信号线与柱状图一起下线 ——
-   * 老存档里那几个键读进来会被 macdColNorm 的白名单直接丢掉，不报错、不影响这两色。
-   * line 与 zero 的空串是**合法值**（＝自动：line 跟底色、zero 跟轴线色），
-   * 所以不参加「坏值回落」那条路。 */
-  var MACD_COL_DEFAULTS = { line: '', zero: '' };
-  var MACD_COL_KEYS = ['line', 'zero'];
+  var MACD_FAST_MAX = 400, MACD_SLOW_MAX = 400, MACD_SIG_MAX = 400;
+  /* ---- 三色（G157 七个 → G172 两色 → G209 加回慢线三槽 → G221 恢复）----
+   * line 快线 / sig 慢线（信号线）/ zero 零轴。line 与 sig 的空串是**合法值**
+   * （＝自动：按底色亮度取，见 chart.macdLineColor / macdSigColor），zero 空串＝跟随轴线色；
+   * 所以三槽都不参加「坏值回落」那条路。老档里的 up / upW / dn / dnW 四个柱色被白名单丢掉。 */
+  var MACD_COL_DEFAULTS = { line: '', sig: '', zero: '' };
+  var MACD_COL_KEYS = ['line', 'sig', 'zero'];
   /* key → 面板上那个 <input type="color"> 的 id（回填与绑定共用这一张表，
    * 加一个色槽只改这里 + index.html 一行） */
-  var MACD_COL_INPUTS = { line: 'colMacdLine', zero: 'colMacdZero' };
-  /* 空串＝自动的两个色槽（值显示「此刻真正画出来的色」，见 syncMacdUI） */
-  var MACD_COL_AUTO = { line: 1, zero: 1 };
+  var MACD_COL_INPUTS = { line: 'colMacdLine', sig: 'colMacdSig', zero: 'colMacdZero' };
+  /* 空串＝自动的三个色槽（值显示「此刻真正画出来的色」，见 syncMacdUI） */
+  var MACD_COL_AUTO = { line: 1, sig: 1, zero: 1 };
   function macdColNorm(c) {
     var out = {}, src = (c && typeof c === 'object') ? c : {};
     for (var i = 0; i < MACD_COL_KEYS.length; i++) {
@@ -7933,10 +7887,11 @@
   }
   var macdConf = {
     on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
-    osc: MACD_DEFAULTS.osc,
+    sig: MACD_DEFAULTS.sig, sigType: MACD_DEFAULTS.sigType, osc: MACD_DEFAULTS.osc,
+    lineOn: MACD_DEFAULTS.lineOn, sigOn: MACD_DEFAULTS.sigOn,
     /* 初值直接写字面量：此刻 HEX6（normHex 依赖的 var）还没赋值，走归一化会炸 ——
      * 默认值本来全是合法值，不必过一遍校验。 */
-    col: { line: '', zero: '' }
+    col: { line: '', sig: '', zero: '' }
   };
   /* 周期整数夹取：非法值（NaN / 空串 / 字符串）一律回落 def */
   function macdInt(v, def, max) {
@@ -7951,7 +7906,8 @@
     if (!chart || !chart.setMACD) return macdConf;
     chart.setMACD({
       on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
-      osc: macdConf.osc,
+      sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
+      lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
       col: macdConf.col            // 每次传副本语义：chart 侧自己拷进 macd.col，不共享引用
     });
     requestRender();
@@ -7961,12 +7917,13 @@
     try {
       localStorage.setItem(MACD_KEY, JSON.stringify({
         on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
-        osc: macdConf.osc,
+        sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
+        lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
         col: macdConf.col
       }));
     } catch (e) { }
   }
-  /* 读档：只认白名单字段；on 必须是 boolean（老档里可能是 1 / 'true'，一律当默认） */
+  /* 读档：只认白名单字段；on / lineOn / sigOn 必须是 boolean（老档里可能是 1 / 'true'，一律当默认） */
   function macdLoad() {
     var raw = null;
     try { raw = localStorage.getItem(MACD_KEY); } catch (e) { }
@@ -7977,23 +7934,32 @@
       on: (typeof o.on === 'boolean') ? o.on : MACD_DEFAULTS.on,
       fast: macdInt(o.fast, MACD_DEFAULTS.fast, MACD_FAST_MAX),
       slow: macdInt(o.slow, MACD_DEFAULTS.slow, MACD_SLOW_MAX),
+      /* 慢线（信号线，G209）：老档没有这三个字段 ⇒ 一律按默认（9 / ema / 显示） */
+      sig: macdInt(o.sig, MACD_DEFAULTS.sig, MACD_SIG_MAX),
+      sigType: macdMA(o.sigType, MACD_DEFAULTS.sigType),
       osc: macdMA(o.osc, MACD_DEFAULTS.osc),
-      /* 老存档没有 col 字段 ⇒ 两色都走「自动」；有的话逐键归一化，
-       * 里面残留的 sig / up / dn 等旧键由 macdColNorm 的白名单直接丢掉 */
+      lineOn: (typeof o.lineOn === 'boolean') ? o.lineOn : MACD_DEFAULTS.lineOn,
+      sigOn: (typeof o.sigOn === 'boolean') ? o.sigOn : MACD_DEFAULTS.sigOn,
+      /* 老存档没有 col 字段 ⇒ 三色都走「自动」；有的话逐键归一化，
+       * 里面残留的 up / upW / dn / dnW 四个柱色由 macdColNorm 的白名单直接丢掉 */
       col: macdColNorm(o.col)
     };
     macdApply();
     return macdConf;
   }
-  /* 改一项：即时生效 + 立刻落盘 + 控件回填（面板开着时三个数字框一起对齐） */
+  /* 改一项：即时生效 + 立刻落盘 + 控件回填（面板开着时控件一起对齐） */
   function macdPatch(patch) {
     if (!patch) return macdConf;
     if (patch.on != null) macdConf.on = !!patch.on;
     if (patch.fast != null) macdConf.fast = macdInt(patch.fast, macdConf.fast, MACD_FAST_MAX);
     if (patch.slow != null) macdConf.slow = macdInt(patch.slow, macdConf.slow, MACD_SLOW_MAX);
+    if (patch.sig != null) macdConf.sig = macdInt(patch.sig, macdConf.sig, MACD_SIG_MAX);
+    if (patch.sigType != null) macdConf.sigType = macdMA(patch.sigType, macdConf.sigType);
     if (patch.osc != null) macdConf.osc = macdMA(patch.osc, macdConf.osc);
+    if (patch.lineOn != null) macdConf.lineOn = !!patch.lineOn;
+    if (patch.sigOn != null) macdConf.sigOn = !!patch.sigOn;
     if (patch.col && typeof patch.col === 'object') {
-      /* 只合并**传进来的那几个键**，其余保持原样（改一个色不能把另一个重置） */
+      /* 只合并**传进来的那几个键**，其余保持原样（改一个色不能把另两个重置） */
       var merged = {};
       for (var ci = 0; ci < MACD_COL_KEYS.length; ci++) {
         var ck = MACD_COL_KEYS[ci];
@@ -8006,30 +7972,46 @@
     syncMacdUI();
     return macdConf;
   }
+  /* 只读快照（对外句柄 / 自动化用；col 是拷贝，改它不影响内部状态） */
+  function macdRead() {
+    return {
+      on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
+      sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
+      lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
+      col: macdColNorm(macdConf.col)
+    };
+  }
   /* 把内存里的值写回控件（打开面板 / 改完回填 / 恢复默认） */
   function syncMacdUI() {
     if ($('chkMacdOn')) $('chkMacdOn').checked = !!macdConf.on;
     if ($('inpMacdFast')) $('inpMacdFast').value = String(macdConf.fast);
     if ($('inpMacdSlow')) $('inpMacdSlow').value = String(macdConf.slow);
+    if ($('inpMacdSig')) $('inpMacdSig').value = String(macdConf.sig);
     if ($('selMacdOsc')) $('selMacdOsc').value = macdConf.osc;
-    /* 两个色槽：值一律来自 macdConf.col；line / zero 是「自动」时，色槽显示**此刻真正画出来的那个色**
-     * （line 随底色在 #42a5f5 / #2962ff 之间切，zero 跟随当前中性色的轴线色），
-     * 免得色槽是空的让人以为没上色。 */
+    if ($('selMacdSigType')) $('selMacdSigType').value = macdConf.sigType;
+    if ($('chkMacdLine')) $('chkMacdLine').checked = !!macdConf.lineOn;
+    if ($('chkMacdSig')) $('chkMacdSig').checked = !!macdConf.sigOn;
+    /* 三个色槽：值一律来自 macdConf.col；是「自动」时，色槽显示**此刻真正画出来的那个色**
+     * （line / sig 随底色深浅切换，zero 跟随当前中性色的轴线色），免得色槽是空的让人以为没上色。 */
     for (var ci = 0; ci < MACD_COL_KEYS.length; ci++) {
       var ck = MACD_COL_KEYS[ci], el = $(MACD_COL_INPUTS[ck]);
       if (!el) continue;
       if (ck === 'line') el.value = (chart && chart.macdLineColor) ? chart.macdLineColor()
         : (macdConf.col.line || '#42a5f5');
+      else if (ck === 'sig') el.value = (chart && chart.macdSigColor) ? chart.macdSigColor()
+        : (macdConf.col.sig || '#ff6d00');
       else if (ck === 'zero') el.value = (chart && chart.macdZeroColor) ? chart.macdZeroColor()
         : (macdConf.col.zero || '#2a2e39');
       else el.value = macdConf.col[ck];
     }
+    macdQuickSync();                 // G212 / G221：左上角那颗芯片与面板同一个状态，一起回填
     return macdConf;
   }
   function macdResetAll() {
     macdConf = {
       on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
-      osc: MACD_DEFAULTS.osc,
+      sig: MACD_DEFAULTS.sig, sigType: MACD_DEFAULTS.sigType, osc: MACD_DEFAULTS.osc,
+      lineOn: MACD_DEFAULTS.lineOn, sigOn: MACD_DEFAULTS.sigOn,
       col: macdColNorm(MACD_COL_DEFAULTS)
     };
     macdApply();
@@ -8038,154 +8020,13 @@
     return macdConf;
   }
 
-  /* ================= ZigZag 结构指标（2026-12-01 G183；同日 G186 按官方库重写）=================
-   * 沿革：G183 移植的是「Market Structure Break & Order Block」（EmreKb）里的 zigzag + MSB；
-   *   2026-12-01 用户贴出 TradingView **官方**脚本（ZigZag/9 + 官方库）并定口：
-   *   「修改为这个指标逻辑，不再设置突破结构」⇒ 算法换成官方 Zig Zag，
-   *   MSB / 结构突破相关的状态机、fib 复核、破坏横线、两色槽**全部撤掉**。
-   *
-   * 参数与官方输入一一对应（名字保持英文语义，中文面板里配中文标签）：
-   *   depth   = Pivot legs（10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根
-   *   dev     = Price deviation for reversals %（5）—— 反向走出这么多百分比才算反转
-   *   project = Calculate projected pivots（true）—— 未确认的候选点用虚线投影过去
-   *   show    = 显示折线本身（true）—— 关掉就只剩投影虚线
-   *
-   * ★ 官方另外那些 display=none 的输入（价格标签 / 累计成交量 / 涨跌幅）**一律不做**：
-   *   2026-12-01 G184 用户明确「移除该指标中的全部文字内容或文字标注」。
-   * ★ 只有一个色槽 zig（折线），空串＝自动跟当前文字色。
-   * 存档键仍是 kline_zigzag_v1：老档里的 len / fib / msb / bull / bear 全当陌生键丢掉，
-   *   depth / dev 缺省补官方默认（10 / 5）—— 升级后不会因为读不到参数就画不出来。
-   * ★ 默认**关**：加的是能力不是占地 —— 关着时主图与从前逐像素一致。 */
-  var ZZ_KEY = 'kline_zigzag_v1';
-  var ZZ_DEFAULTS = { on: false, depth: 10, dev: 5, project: true, show: true };
-  /* depth：官方 minval=2，上限与本应用其它指标同档取 200 */
-  var ZZ_DEPTH_MIN = 2, ZZ_DEPTH_MAX = 200;
-  /* dev：官方 input.float(5.0, "Price deviation for reversals (%)", 0.00001, 100.0, 0.5) */
-  var ZZ_DEV_MIN = 0.00001, ZZ_DEV_MAX = 100;
-  var ZZ_COL_DEFAULTS = { zig: '' };
-  var ZZ_COL_KEYS = ['zig'];
-  var ZZ_COL_INPUTS = { zig: 'colZigLine' };
-  /* zig 例外：空串是**合法值**（＝自动），坏值回落默认 */
-  var ZZ_COL_AUTO = { zig: 1 };
-  function zzColNorm(c) {
-    var out = {}, src = (c && typeof c === 'object') ? c : {};
-    for (var i = 0; i < ZZ_COL_KEYS.length; i++) {
-      var k = ZZ_COL_KEYS[i], def = ZZ_COL_DEFAULTS[k], v = src[k];
-      if (ZZ_COL_AUTO[k]) out[k] = (typeof v === 'string') ? (normHex(v, '') || '') : def;
-      else out[k] = normHex(v, def);
-    }
-    return out;
-  }
-  var zzConf = {
-    on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
-    project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
-    col: { zig: '' }
-  };
-  function zzInt(v, def, min, max) {
-    var n = Math.round(Number(v));
-    if (!isFinite(n)) return def;
-    return clampNum(n, min, max);
-  }
-  /* dev 保留到 5 位小数（官方下限就是 0.00001，收得太狠会让下限失效） */
-  function zzDev(v, def) {
-    var n = Number(v);
-    if (!isFinite(n)) return def;
-    return Math.round(clampNum(n, ZZ_DEV_MIN, ZZ_DEV_MAX) * 100000) / 100000;
-  }
-  function zzApply() {
-    if (!chart || !chart.setZigZag) return zzConf;
-    chart.setZigZag({
-      on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
-      project: zzConf.project, show: zzConf.show,
-      col: zzConf.col                     // 传副本语义：chart 侧自己拷进 zz.col，不共享引用
-    });
-    requestRender();
-    return zzConf;
-  }
-  function zzPersist() {
-    try {
-      localStorage.setItem(ZZ_KEY, JSON.stringify({
-        on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
-        project: zzConf.project, show: zzConf.show, col: zzConf.col
-      }));
-    } catch (e) { }
-  }
-  function zzLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(ZZ_KEY); } catch (e) { }
-    var o = null;
-    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    if (!o || typeof o !== 'object') o = {};
-    zzConf = {
-      on: (typeof o.on === 'boolean') ? o.on : ZZ_DEFAULTS.on,
-      /* G186：老档（G183~G185）里没有 depth / dev —— 它们是另一套语义（len 是窗口、fib 是复核），
-       *   不硬映射，直接补官方默认 10 / 5。 */
-      depth: zzInt(o.depth, ZZ_DEFAULTS.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX),
-      dev: zzDev(o.dev, ZZ_DEFAULTS.dev),
-      project: (typeof o.project === 'boolean') ? o.project : ZZ_DEFAULTS.project,
-      show: (typeof o.show === 'boolean') ? o.show : ZZ_DEFAULTS.show,
-      col: zzColNorm(o.col)
-    };
-    zzApply();
-    return zzConf;
-  }
-  /* 改一项：即时生效 + 立刻落盘 + 控件回填（与 macdPatch 同一套手感） */
-  function zzPatch(patch) {
-    if (!patch) return zzConf;
-    if (patch.on != null) zzConf.on = !!patch.on;
-    if (patch.show != null) zzConf.show = !!patch.show;
-    if (patch.project != null) zzConf.project = !!patch.project;
-    if (patch.depth != null) zzConf.depth = zzInt(patch.depth, zzConf.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX);
-    if (patch.dev != null) zzConf.dev = zzDev(patch.dev, zzConf.dev);
-    if (patch.col && typeof patch.col === 'object') {
-      /* 只合并**传进来的那几个键**，其余原样（改一个色不能把别的重置） */
-      var merged = {};
-      for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
-        var ck = ZZ_COL_KEYS[ci];
-        merged[ck] = (patch.col[ck] !== undefined) ? patch.col[ck] : zzConf.col[ck];
-      }
-      zzConf.col = zzColNorm(merged);
-    }
-    zzApply();
-    zzPersist();
-    syncZZUI();
-    return zzConf;
-  }
-  function syncZZUI() {
-    if ($('chkZigOn')) $('chkZigOn').checked = !!zzConf.on;
-    if ($('chkZigShow')) $('chkZigShow').checked = !!zzConf.show;
-    if ($('chkZigProj')) $('chkZigProj').checked = !!zzConf.project;
-    if ($('inpZigDepth')) $('inpZigDepth').value = String(zzConf.depth);
-    if ($('inpZigDev')) $('inpZigDev').value = String(zzConf.dev);
-    for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
-      var ck = ZZ_COL_KEYS[ci], el = $(ZZ_COL_INPUTS[ck]);
-      if (!el) continue;
-      /* zig 是「自动」时色槽显示**此刻真正画出来的那个色**，免得空着让人以为没上色 */
-      if (ck === 'zig') el.value = (chart && chart.zzLineColor) ? chart.zzLineColor()
-        : (zzConf.col.zig || '#d1d4dc');
-      else el.value = zzConf.col[ck];
-    }
-    return zzConf;
-  }
-  function zzResetAll() {
-    zzConf = {
-      on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
-      project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
-      col: zzColNorm(ZZ_COL_DEFAULTS)
-    };
-    zzApply();
-    zzPersist();
-    syncZZUI();
-    return zzConf;
-  }
-
-  /* ================= 指标面板（EMA 均线 + MACD 副图，2026-11-27 定稿） =================
+  /* ================= 指标面板（EMA 均线 + MACD 副图，2026-11-27 定稿；G221 恢复 MACD）=================
    * 入口只有一个：顶栏右上角的「指标」按钮 → 居中弹窗 #indModal。
-   * 构成：MACD 副图（2026-11-25 按用户要求加回，见上一段）+ EMA 均线 + 均线交叉 + 十字光标。
-   * 2026-11-19 曾把 RSI / MACD 副图整体下线（面板那两段连同计算、渲染、副图区布局、
-   *   高度拖拽条一并删除）；2026-11-25 用户点名要 MACD，于是副图区重建 —— 但这次只做
-   *   **一种**副图（MACD），高度不再可拖（固定占绘图区的 24%），也不再有 RSI。
-   *   旧存档键 'kline_rsi_v1' 仍在 init 里清掉；'kline_macd_v1' 现在重新启用（见上一段）。
+   * 构成（G224 起三组）：MACD 副图 + EMA 均线 + BOS / CHoCH 结构突破（RSI 仍未恢复；市场结构已随 G222 移除；
+   *   均线交叉亮点与十字光标高低点已随 G223 改为恒开，不再占面板条目）。
+   * ★ G213（2026-12-21）：MACD 副图整体删除（G155 加入 → G172 精简 → G209 加回慢线 → G213 删）；
+   * ★ G221（2026-12-22）：按用户「把macd指标加回来」恢复 —— 副图计算 / 绘制 / 高度分配（chart.js）、
+   *   面板 MACD 组、左上角 MACD 芯片、存档键 'kline_macd_v1' 一起回来；参数与 G209 同口径。
    * 均线（EMA）每一项都**即时生效**并立刻写进 'kline_ema_v1'，下次打开自动恢复；
    *   读取时只认白名单字段、非法值一律回落到默认，坏档不会把图表弄坏。
    *   每行颜色用原生取色控件（点开是方格调色板），值写进 it.color 一个字段。 */
@@ -8306,8 +8147,9 @@
 
   /* ---------------- 分组折叠 + 均线总开关（2026-11-27，G162）----------------
    * 面板改版的三件事，都只影响「面板怎么摆」，不碰任何指标的计算与存档：
-   *  ① **折叠**：MACD / EMA 两组组头各有一颗 V 形箭头，点它收起 / 展开参数区。
-   *     ★ 默认**全部收起** —— 打开面板先看到「MACD [开关]」「EMA 均线 [开关]」两行，
+   *  ① **折叠**：MACD / EMA / BOS 三组组头各有一颗 V 形箭头，点它收起 / 展开参数区
+   *     （G224 起第三组是 BOS / CHoCH，原 MSS 结构转变组已整体撤掉）。
+   *     ★ 默认**全部收起** —— 打开面板先看到「MACD / EMA 均线 / BOS / CHoCH [开关]」几行，
    *     而不是二十多个控件。收起只是**收纳**：值全在内存与存档里，收起时照样生效。
    *  ② **开关**：组头右侧那颗拨动开关控制本组指标在图上显不显示。
    *     「收起」是收纳、「开关」是门帘，两者互不干扰 —— 收着也能拨。
@@ -8315,7 +8157,7 @@
    *     拨回来只恢复当时开着的那几条 —— 不是「全开」。
    * ★ 折叠状态只存内存（不落盘、不新增存档键）：刷新页面回到「全部收起」这个默认态，
    *   既符合「默认收起」，也不会因为上次展开过就在下次顶着一屏控件。 */
-  var indFold = { macd: false, ema: false, zig: false };   // false = 收起（默认态）
+  var indFold = { macd: false, ema: false, bos: false };   // false = 收起（默认态；G221 恢复 MACD 组）
   /* ★ 2026-11-30（G178 第二轮）：初值由 true 改成 false —— 出厂就是「一条均线都没显示」，
    *   面板组头那颗总闸、左上角 EMA 芯片、图上的线三处状态一致，不再出现
    *   「开关亮着但图上什么都没有」这种看着像没生效的样子。
@@ -8326,7 +8168,7 @@
   var IND_FOLD_IDS = {
     macd: ['btnFoldMacd', 'bodyMacd'],
     ema: ['btnFoldEma', 'bodyEma'],
-    zig: ['btnFoldZig', 'bodyZig']
+    bos: ['btnFoldBos', 'bodyBos']
   };
   function indFoldApply(key, open) {
     var ids = IND_FOLD_IDS[key];
@@ -8346,7 +8188,7 @@
   function syncIndFoldUI() {
     indFoldApply('macd', indFold.macd);
     indFoldApply('ema', indFold.ema);
-    indFoldApply('zig', indFold.zig);
+    indFoldApply('bos', indFold.bos);
   }
   /* 均线总开关：只改「推给图表时那条线 on 不 on」，模型里的 on 一个不动 */
   function emaAllApply(v) {
@@ -8442,43 +8284,134 @@
     return emaQuickShown();
   }
 
-  /* ★ G205（2026-12-20）：用户要求「取消zig的左上角快捷开关」—— G184 那颗 ZIG 芯片整颗撤掉
-   * （外壳 / 按钮 / 图标 / 文案四件套 + sync / toggle / bind 三个函数 + 对外句柄）。
-   * ZigZag 的显隐仍只有「指标」面板 ZigZag 组头那颗总开关（chkZigOn，走 zzPatch 通道）；
-   * 面板里的参数（depth / dev / 投影 / 折线 / 色槽）一行没动。EMA 芯片保留。 */
+  /* ---------------- 图表左上角 MACD 快捷开关（G212 加；G213 删；G221 恢复）----------------
+   * 图例里紧接 EMA 芯片挂一颗 MACD 芯片，只有一颗键、只做一件事：MACD 副图开 / 关。
+   *   · 点它 = macdPatch({ on: !macdConf.on }) —— 与面板 #chkMacdOn 是**同一条通道、同一个存档键**
+   *     （kline_macd_v1），不新增模型字段、不另开一套逻辑。
+   *   · 文案恒为「MACD」；图标取快线实际生效色（chart.macdLineColor()），关掉时清掉内联色退回暗灰。
+   * ★ 图例整体 pointer-events:none，芯片靠 CSS 的 .legend .lg-ema 单独开 auto。 */
+  var MACD_QUICK_TEXT = 'MACD';
+  function macdQuickSync() {
+    var on = !!macdConf.on;
+    var box = $('macdQuick');
+    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
+    var t = $('macdQuickTx');
+    if (t && t.textContent !== MACD_QUICK_TEXT) t.textContent = MACD_QUICK_TEXT;
+    var ic = $('macdQuickIc');
+    if (ic && ic.style) {
+      var col = (chart && chart.macdLineColor) ? chart.macdLineColor() : (macdConf.col.line || '#42a5f5');
+      ic.style.background = on ? col : '';
+    }
+    return on;
+  }
+  /* 一键：副图开着 → 关；关着 → 开（走与面板开关同一条 macdPatch） */
+  function macdQuickToggle() {
+    return macdPatch({ on: !macdConf.on }).on;
+  }
+  var macdQuickBound = false;
+  function bindMacdQuick() {
+    macdQuickSync();                                 // 首屏先把芯片与模型对齐
+    if (macdQuickBound) return macdConf.on;
+    macdQuickBound = true;
+    var main = $('btnMacdQuick');
+    if (main) main.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      macdQuickToggle();
+    };
+    return macdConf.on;
+  }
 
-  /* ---------------- 均线交叉点亮点（2026-11-21 需求）----------------
+  /* ---------------- 均线交叉点亮点（2026-11-21 需求；G223 起恒开）----------------
    * 任意两条「正在显示」的均线相交处画一颗小亮点，一眼能看出交叉发生在哪。
-   * ★ 纯装饰层：均线怎么算（emaSeqFor 的 EMA 递推、跨级别取值）、K 线怎么画，一行没动 ——
-   *   这里只有「一个开关 + 一份存档」，检测与绘制全在 chart 的 _emaCrossPts / _emaCrossMark 里。
-   * ★ 默认开。关掉只是不画点，均线本身照旧（与「隐藏指标」门帘是两回事：那是整组盖住，
-   *   这是单独关掉亮点这一层）。
-   * ★ 存档独立一个键 'kline_ema_cross_v1'（'1' / '0'），不塞进 kline_ema_v1 ——
-   *   万一这条档坏了，也只是亮点开关回落默认，整组均线配置不会被带下水。 */
-  var EMA_CROSS_KEY = 'kline_ema_cross_v1';
-  var emaCross = true;
-  function emaCrossLoad() {
-    try { emaCross = (localStorage.getItem(EMA_CROSS_KEY) === '0') ? false : true; }
-    catch (e) { emaCross = true; }            // 没存过 / 坏值 / 隐私模式 → 一律当「开」
-    if (chart) chart.showEmaCross = emaCross;
-    return emaCross;
+   * ★ 纯装饰层：均线怎么算、K 线怎么画一行没动 —— 检测与绘制全在 chart 的 _emaCrossPts / _emaCrossMark 里。
+   * ★ G223（2026-12-22）：用户「均线交叉和十字光标保持常开，不需要作为可选项出现」
+   *   ⇒ 面板开关、kline_ema_cross_v1 存档、切换函数整套撤掉，亮点**恒开**
+   *   （emaPushToChart 里恒写 chart.showEmaCross = true；「隐藏指标」门帘照旧连带盖住）。 */
+  /* ================= BOS / CHoCH 结构突破（2026-12-22 G224） =================
+   * 用户原话：「删掉MSS结构转变指标，将这个指标添加到我的网站」+ Pine v6 源码「BOS & CHoCH」。
+   * 计算与绘制全在 chart.js（_bosBuild / _bosEvents / _bosDraw），这里只管「配置 + 面板 + 存档」。
+   * 判定口径与 Pine 逐条对应（详见 chart.js 里的长注释）；Pine 的 alert() / alertcondition()
+   * 没有搬 —— 本站没有提醒系统。
+   * 存档键 'kline_bos_v1'；出厂默认 on:false（与 EMA 同口径，不自动往主图上铺线，面板拨开即用）。 */
+  var BOS_KEY = 'kline_bos_v1';
+  var BOS_DEFAULTS = {
+    on: false,                        // 组头总开关
+    piv: 5,                           // 摆动点左右长度（1~50，Pine 的 length）
+    lbl: true,                        // 显示 BOS / CHoCH 文字标签（Pine 的 showLabels）
+    colBull: '#f77c80', colBear: '#42bda8',
+    w: 1                              // 线宽（1~10；Pine 固定 width = 1）
+  };
+  var bosCfg = null;                  // 当前生效配置（bosLoad 之前为 null ⇒ bosRead 回落默认）
+  function bosIntOf(v, a, b, d) { return isFinite(v) ? clampNum(Math.round(Number(v)), a, b) : d; }
+  function bosNorm(o) {
+    o = (o && typeof o === 'object') ? o : {};
+    return {
+      on: (typeof o.on === 'boolean') ? o.on : BOS_DEFAULTS.on,
+      piv: bosIntOf(o.piv, 1, 50, BOS_DEFAULTS.piv),
+      lbl: (typeof o.lbl === 'boolean') ? o.lbl : BOS_DEFAULTS.lbl,
+      colBull: normHex(o.colBull, BOS_DEFAULTS.colBull),
+      colBear: normHex(o.colBear, BOS_DEFAULTS.colBear),
+      w: bosIntOf(o.w, 1, 10, BOS_DEFAULTS.w)
+    };
   }
-  function emaCrossPersist() {
-    try { localStorage.setItem(EMA_CROSS_KEY, emaCross ? '1' : '0'); } catch (e) { }
+  function bosRead() {
+    if (!bosCfg) bosCfg = bosNorm(null);
+    var o = {}, k;
+    for (k in bosCfg) o[k] = bosCfg[k];
+    return o;
   }
-  /* 切换：写存档 → 推给图表 → 重绘 → 控件回填（面板开着时也同步） */
-  function emaCrossApply(v) {
-    emaCross = !!v;
-    emaCrossPersist();
-    if (chart) chart.showEmaCross = emaCross;
+  function bosPersist() {
+    try { localStorage.setItem(BOS_KEY, JSON.stringify(bosRead())); } catch (e) { }
+  }
+  /* 推给图表：配置 + 数据源（当前周期的闭合 K 线 state.fullData）+ 已确认边界 */
+  function bosPushToChart() {
+    if (!chart || !chart.setBOS) return;
+    chart.setBOS(bosRead());
+    chart.bosBars = (state && state.fullData && state.fullData.length) ? state.fullData : chart.data;
+    chart.bosLimit = (state && state.capIdx >= 0 && state.capIdx === state.idx) ? state.idx - 1 : Infinity;
+  }
+  function bosLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(BOS_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    bosCfg = bosNorm(o);                // 没档 / 坏档 → 出厂默认（on:false）
+    bosPushToChart();
+    syncBosUI();
+    return bosRead();
+  }
+  function bosPatch(patch) {
+    if (!patch || typeof patch !== 'object') return bosRead();
+    var c = bosRead(), k;
+    for (k in patch) { if (Object.prototype.hasOwnProperty.call(BOS_DEFAULTS, k)) c[k] = patch[k]; }
+    bosCfg = bosNorm(c);
+    bosPushToChart();
+    bosPersist();
+    syncBosUI();
     requestRender();
-    syncEmaCrossUI();
-    return emaCross;
+    return bosRead();
   }
-  function syncEmaCrossUI() {
-    var c = $('chkEmaCross');
-    if (c) c.checked = emaCross;
+  function bosResetAll() {
+    bosCfg = bosNorm(null);
+    bosPushToChart();
+    bosPersist();
+    syncBosUI();
+    requestRender();
+    return bosRead();
   }
+  /* 控件回填（打开面板 / 改完 / 恢复默认 / 读档后都走这里）；返回总开关是否打开 */
+  function syncBosUI() {
+    if (!bosCfg) return 0;
+    if ($('chkBosOn')) $('chkBosOn').checked = !!bosCfg.on;
+    if ($('chkBosLbl')) $('chkBosLbl').checked = !!bosCfg.lbl;
+    if ($('inpBosPiv')) $('inpBosPiv').value = String(bosCfg.piv);
+    if ($('inpBosW')) $('inpBosW').value = String(bosCfg.w);
+    if ($('colBosBull')) $('colBosBull').value = bosCfg.colBull;
+    if ($('colBosBear')) $('colBosBear').value = bosCfg.colBear;
+    return bosCfg.on ? 1 : 0;
+  }
+  /* 换数据 / 切周期后：把新的闭合 K 线交给图表（chart.setData 之后调用） */
+  function bosRefresh() { bosPushToChart(); }
 
   /* 数值夹取（通用工具，原来的副图分隔条段里也用到它，副图下线后仍被均线周期等调用） */
   function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
@@ -8579,8 +8512,8 @@
     /* 每次把配置推给图表都顺手补一次门帘状态：万一 chart 实例被重建，
      * 「隐藏指标」不会因为丢了个字段就自己弹回来。 */
     chart.hideIndicators = indHidden;
-    /* 交叉点亮点同理：chart 实例重建后不会因为丢了个字段就自己关掉 */
-    chart.showEmaCross = emaCross;
+    /* 交叉点亮点（G223 起恒开）：chart 实例重建后也不会丢这个字段 */
+    chart.showEmaCross = true;
   }
   function emaRead() {
     var e0 = emaList[0] || EMA_DEFAULTS;
@@ -8855,21 +8788,18 @@
     emaPushToChart();
   }
   function bindIndicatorModal() {
-    macdLoad();                                 // 恢复 MACD 副图的配置（无存档则关着、12/26/9）
-    zzLoad();                                   // 恢复 ZigZag 的配置（无存档则关着、摆动 10 根 / 反转 5%）
+    macdLoad();                                 // G221：恢复 MACD 副图的配置（无存档则关着、12/26/9、两条线都显示）
+    bindMacdQuick();                            // G212 / G221：左上角 MACD 快捷芯片接上（含首屏回填）
     emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
     bindEmaQuick();                             // G171：左上角那颗均线快捷开关接上（含首屏回填）
-    cursorHLLoad();                             // 恢复「十字光标显示最高 / 最低价」的开关
-    emaCrossLoad();                             // 恢复「均线交叉点亮点」的开关（默认开）
+    bosLoad();                                  // G224：BOS / CHoCH 的配置（无档 = 出厂默认：关闭）
     var pop = $('indModal');
     var openPop = function () {
-      syncMacdUI();                             // MACD 的开关 / 三个周期 / 两个 MA 类型 / 七个色槽
-      syncZZUI();                               // ZigZag 的开关 / 长度 / Fib / 三个色槽
+      syncMacdUI();                             // G221：MACD 开关 / 三个周期 / 两个 MA 类型 / 两颗显示开关 / 三个色槽
       syncEmaUI();
-      syncCursorHLUI();                         // 开关控件与内存里的值对齐（含恢复默认后）
-      syncEmaCrossUI();                         // 交叉点亮点开关同上
+      syncBosUI();                              // G224：BOS / CHoCH 控件与内存里的配置对齐
       syncIndHideUI();                          // 「隐藏 / 显示指标」按钮的文案与高亮
-      syncIndFoldUI();                          // 两组的折叠态（默认全部收起）
+      syncIndFoldUI();                          // 各组的折叠态（三组都默认收起）
       if (pop) pop.hidden = false;
     };
     var closePop = function () { if (pop) pop.hidden = true; };
@@ -8882,77 +8812,28 @@
     /* 点遮罩空白处也关（和收藏夹那几个弹窗同一套手感） */
     if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closePop(); });
 
-    /* ---- 两组的折叠箭头（G162）：只翻 aria-expanded / .on 与正文的 hidden，
-     * 参数值与指标本身一概不动。默认全部收起，见 indFold 的初值。 ---- */
+    /* ---- 折叠箭头（G162 / G213 / G214 / G221）：只翻 aria-expanded / .on 与正文的 hidden，
+     * 参数值与指标本身一概不动。默认收起，见 indFold 的初值。
+     * 三颗：MACD 副图（G155 起，G221 恢复）、EMA 均线（G162 起）、BOS / CHoCH（G224 加）—— 三组都有可折参数。 ---- */
     if ($('btnFoldMacd')) { $('btnFoldMacd').onclick = function () { indFoldToggle('macd'); }; }
     if ($('btnFoldEma')) { $('btnFoldEma').onclick = function () { indFoldToggle('ema'); }; }
-    if ($('btnFoldZig')) { $('btnFoldZig').onclick = function () { indFoldToggle('zig'); }; }
+    if ($('btnFoldBos')) { $('btnFoldBos').onclick = function () { indFoldToggle('bos'); }; }
 
-    /* ---- ZigZag 结构（G183 起；G186 换成官方库逻辑）----
-     * 与 MACD / 均线同一套手感：输入过程中就生效（所见即所得），空框 / 半成品先不写，
-     * 失焦时用钳制值回填 —— 输入框里永远不会留下 0 / NaN / 超界的值。
-     * ★ G186：fib 与「显示结构线」两颗控件随 MSB 一起撤掉，换成 depth / dev 与「计算投影枢轴」。 */
-    if ($('chkZigOn')) {
-      $('chkZigOn').addEventListener('change', function () { zzPatch({ on: !!this.checked }); });
-    }
-    if ($('chkZigShow')) {
-      $('chkZigShow').addEventListener('change', function () { zzPatch({ show: !!this.checked }); });
-    }
-    if ($('chkZigProj')) {
-      $('chkZigProj').addEventListener('change', function () { zzPatch({ project: !!this.checked }); });
-    }
-    if ($('inpZigDepth')) {
-      $('inpZigDepth').addEventListener('input', function () {
-        var n = parseFloat(this.value);
-        if (!isFinite(n)) return;
-        zzPatch({ depth: n });
-      });
-      $('inpZigDepth').addEventListener('change', function () { syncZZUI(); });
-    }
-    if ($('inpZigDev')) {
-      $('inpZigDev').addEventListener('input', function () {
-        var n = parseFloat(this.value);
-        if (!isFinite(n)) return;
-        /* ★ 半成品先不写模型：官方下限是 0.00001，用户想打 0.5 时第一个字符是「0」，
-         *   若立刻 zzPatch 就会被夹到 0.00001 并回填到框里 —— 后面的「.5」再也接不上，
-         *   最终得到 0.00002 这种鬼值（真机探针就是这么抓到的）。失焦时再由 change 夹取回填。 */
-        if (n < ZZ_DEV_MIN) return;
-        zzPatch({ dev: n });
-      });
-      /* 失焦 / 回车时才夹取：这时输入已经结束，负数、超界的值都该被纠正并回填。
-       * （输入过程中的半成品不夹 —— 见上面那条注释。） */
-      $('inpZigDev').addEventListener('change', function () {
-        var n = parseFloat(this.value);
-        if (isFinite(n)) zzPatch({ dev: n });
-        syncZZUI();
-      });
-    }
-    for (var zc = 0; zc < ZZ_COL_KEYS.length; zc++) {
-      (function (key, id) {
-        var el = $(id);
-        if (!el) return;
-        el.addEventListener('input', function () {
-          var v = normHex(this.value, null);
-          if (!v) return;                          // 取色器偶尔给出空值：先不动模型
-          var p = {}; p[key] = v;
-          zzPatch({ col: p });
-        });
-      })(ZZ_COL_KEYS[zc], ZZ_COL_INPUTS[ZZ_COL_KEYS[zc]]);
-    }
 
-    /* ---- MACD 副图（2026-11-25 G155；2026-11-29 G172 精简）：开关 + 快线 / 慢线 + 振荡 MA ----
-     * 「信号」周期与「信号 MA」两个控件随信号线一起删掉了（副图只剩快线与零轴）。
+    /* ---- MACD 副图（G221 恢复；口径同 G209）：开关 + 快线 / 慢线 / 信号三个周期 +
+     *      振荡 MA / 信号 MA 两个下拉 + 两颗线显示开关 + 三个色槽 ----
      * 和均线同一套手感：输入过程中就生效（所见即所得），空框 / 半成品数字先不写，
      * 失焦时用钳制值回填 —— 所以输入框里永远不会留下 0 / NaN / 超界的值。 */
     if ($('chkMacdOn')) {
       $('chkMacdOn').addEventListener('change', function () { macdPatch({ on: !!this.checked }); });
     }
     var macdNums = [
-      ['inpMacdFast', 'fast', MACD_FAST_MAX],
-      ['inpMacdSlow', 'slow', MACD_SLOW_MAX]
+      ['inpMacdFast', 'fast'],
+      ['inpMacdSlow', 'slow'],
+      ['inpMacdSig', 'sig']
     ];
     for (var mi = 0; mi < macdNums.length; mi++) {
-      (function (id, key, max) {
+      (function (id, key) {
         var el = $(id);
         if (!el) return;
         el.addEventListener('input', function () {
@@ -8962,7 +8843,7 @@
           macdPatch(p);
         });
         el.addEventListener('change', function () { syncMacdUI(); });   // 失焦回填钳制后的值
-      })(macdNums[mi][0], macdNums[mi][1], macdNums[mi][2]);
+      })(macdNums[mi][0], macdNums[mi][1]);
     }
     if ($('selMacdOsc')) {
       $('selMacdOsc').addEventListener('change', function () {
@@ -8970,7 +8851,19 @@
         releasePickFocus(this);                        // G204
       });
     }
-    /* 两个色槽（G157 / G172）：拖动取色器时 input 连续触发 —— 每一下都即时重绘，与均线色槽同一手感。
+    if ($('selMacdSigType')) {
+      $('selMacdSigType').addEventListener('change', function () {
+        macdPatch({ sigType: this.value });
+        releasePickFocus(this);                        // G204
+      });
+    }
+    if ($('chkMacdLine')) {
+      $('chkMacdLine').addEventListener('change', function () { macdPatch({ lineOn: !!this.checked }); });
+    }
+    if ($('chkMacdSig')) {
+      $('chkMacdSig').addEventListener('change', function () { macdPatch({ sigOn: !!this.checked }); });
+    }
+    /* 三个色槽（G157 / G209 / G221）：拖动取色器时 input 连续触发 —— 每一下都即时重绘，与均线色槽同一手感。
      * 用 addEventListener（不是 onX），因为要读 this.value。 */
     for (var mc2 = 0; mc2 < MACD_COL_KEYS.length; mc2++) {
       (function (key, id) {
@@ -9015,6 +8908,36 @@
     if ($('btnEmaAdd')) {
       $('btnEmaAdd').onclick = function () { emaAdd(); };
     }
+    /* ---- BOS / CHoCH 结构突破控件（G224）：每一项即时生效 + 立刻写进 kline_bos_v1 ---- */
+    if ($('chkBosOn')) $('chkBosOn').addEventListener('change', function () { bosPatch({ on: !!this.checked }); });
+    if ($('chkBosLbl')) $('chkBosLbl').addEventListener('change', function () { bosPatch({ lbl: !!this.checked }); });
+    /* 数字框与 EMA 周期同一套口径：输入过程中就生效（所见即所得），
+     * 空框 / 半成品数字先不写，等失焦（change）再用钳制值回填。 */
+    var bindBosNum = function (id, key) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener('input', function () {
+        var n = parseFloat(this.value);
+        if (!isFinite(n)) return;
+        var p = {}; p[key] = n;
+        bosPatch(p);
+      });
+      el.addEventListener('change', function () { syncBosUI(); });
+    };
+    bindBosNum('inpBosPiv', 'piv');
+    bindBosNum('inpBosW', 'w');
+    if ($('colBosBull')) {
+      $('colBosBull').addEventListener('input', function () {
+        var v = normHex(this.value, null);
+        if (v) bosPatch({ colBull: v });
+      });
+    }
+    if ($('colBosBear')) {
+      $('colBosBear').addEventListener('input', function () {
+        var v = normHex(this.value, null);
+        if (v) bosPatch({ colBear: v });
+      });
+    }
     /* 均线总开关（G162）：拨掉＝各条一起藏起来，拨回＝只恢复当时开着的那几条。
      * ★ G180：老档迁移后各条全是关的，这时候把总闸拨开本该「一条都不出来」——
      *   跟芯片 emaQuickToggle 一样做一次死键保护：一条都没勾就把它们都勾上。 */
@@ -9029,14 +8952,6 @@
         emaAllApply(v);
       });
     }
-    /* 均线交叉点亮点（2026-11-21）：只关亮点这一层，均线本身照旧 */
-    if ($('chkEmaCross')) {
-      $('chkEmaCross').addEventListener('change', function () { emaCrossApply(!!this.checked); });
-    }
-    /* 十字光标标签（2026-11-19）：左上角「高 / 低」那一段的一键开关 */
-    if ($('chkCursorHL')) {
-      $('chkCursorHL').addEventListener('change', function () { cursorHLApply(!!this.checked); });
-    }
     /* 顶部「隐藏指标 / 显示指标」（2026-11-19）：一键盖住 / 放回全部指标。
      * 只翻 chart.hideIndicators 这个门帘，各条均线的勾选状态原样留着。 */
     if ($('btnIndHide')) {
@@ -9050,10 +8965,8 @@
       $('btnIndReset').onclick = function () {
         emaResetAll();                // 均线回到「一条、默认周期、当前级别、默认色」，总闸回关
         emaAllApply(EMA_DEFAULTS.show);   // G180：出厂默认是「不显示」，恢复默认就该是关的
-        macdResetAll();               // MACD 回到「关着、12 / 26 / 9、两条都 EMA、零轴自动」
-        zzResetAll();                 // ZigZag 回到「关着、9 / 0.33、显示折线、三色默认」
-        cursorHLApply(true);          // 「K 线高低点」也回到默认（显示）
-        emaCrossApply(true);          // 「交叉点亮点」回到默认（显示）
+        macdResetAll();               // G221：MACD 回到「关着、12 / 26 / 9、两条 MA 都 EMA、两线都显示、三色自动」
+        bosResetAll();                // G224：BOS / CHoCH 回到出厂（关闭 + 默认参数 / 颜色），随后把图推回关闭态
         indHideApply(false);          // 「恢复默认」= 全部露出来，不能还原成一片空白
         syncEmaUI();
         toast('指标已恢复默认');
@@ -9368,9 +9281,26 @@
       /* P = 路径（折线）工具（G200，2026-12-13）。单键 p 此前没有被占用
        *（Ctrl+P 打印被上面那句「含 Ctrl / Meta / Alt 一律 return」挡住）。 */
       if (k === 'p') { e.preventDefault(); setTool('path'); return; }
-      /* 空格 = 回放推进（G101 起分单击 / 长按两种交互）：单击一步、满 1 秒才能再来一下，
-       * 按住超过 350ms 转长按连播且不受间隔限制 —— 状态机见 step() 上方那一段。 */
-      if (k === ' ') { e.preventDefault(); spaceKeyDown(e); return; }
+      /* 空格 = 单步 + 长按连播（G218，2026-12-22）：按下立即推一根并进入连播态，
+       * 按住期间每 AUTO_STEP_MS 再推一根；keyup（另注册的松开监听）立即停。
+       * 按下时浏览器发的自动重复（e.repeat）一律吞掉 —— 连播节拍由 holdTick 自己算。
+       * 若「=」自动播放正开着，按空格先把它停掉（手动接管）。 */
+      if (k === STEP_KEY) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (autoOn) autoStop();
+        holdStart();
+        return;
+      }
+      /* 「=」= 持续自动播放开关（G217）：按一下开、再按停；Shift+= 打出的 '+' 同效
+       * （NumPad 的 = 也是 '='）。e.repeat 吞掉 —— 按住不会反复开关。
+       * 推进节拍在 frame() 的 autoTick()。 */
+      if (k === AUTO_KEY || k === '+') {
+        e.preventDefault();
+        if (e.repeat) return;
+        autoToggle();
+        return;
+      }
       /* Tab = 隐藏 / 显示全部已绘制线条（2026-09-30 新增）。
        * 放在「含 Ctrl / Meta / Alt 的组合键一律 return」之后：Ctrl+Tab 切浏览器标签页照旧；
        * preventDefault 必须调 —— 否则焦点会被 Tab 键移到下一个可聚焦元素上，
@@ -9396,12 +9326,6 @@
       }
     });
 
-    /* 空格松开 = 本次按下结束（G101）：长按收尾时顺手清掉单击冷却，
-     * 松手后想单点立刻就能点 —— 这是「长按不吃单击额度」那条互不干扰的实现点。 */
-    document.addEventListener('keyup', function (e) {
-      if (e && e.key === ' ') spaceKeyUp();
-    });
-
     /* ---------- CAPS = 「框选删除」的按住修饰键（G104，2026-11-06） ----------
      * 只跟「按住 / 松开」两件事，**不切任何工具** —— G54 那条「CAPS 不切工具」的结论不变。
      * 单独注册一对监听、不并进上面那个大 keydown，是因为那里有一串闸门
@@ -9415,6 +9339,13 @@
     });
     document.addEventListener('keyup', function (e) {
       if (e && e.key === 'CapsLock') capsHeld = false;
+    });
+    /* ★ G218（2026-12-22）：空格松开即停 —— 单独注册、不并进主 keydown 那串闸门，
+     * 道理同 CapsLock：按下时焦点可能在输入框 / 弹窗里，keyup 不能被闸门吞掉，
+     * 否则 holdOn 卡在 true 就会「松开还在播」。 */
+    document.addEventListener('keyup', function (e) {
+      var ky = e && e.key;
+      if (ky === ' ' || ky === 'Spacebar') holdStop();
     });
 
     /* 固定快捷键：单独按下 Ctrl（按下→松开之间未触碰任何其他键）→ 删除当前选中的画线。
@@ -9451,10 +9382,11 @@
 
     /* ★ G196（2026-12-09）：原来这里还有「松开 Alt 复位 altSolo」与「按着 Alt 失焦回滚工具」两段收尾，
      * 随 Alt → 拓展 的绑定一起删除 —— 不再有 Alt 切换，也就没有残留的「拓展」态要回滚。
-     * 保留下来的 blur 收尾只服务空格长按与 CapsLock：这两者靠 keyup 复位，失焦时收不到 keyup。 */
+     * ★ G215（2026-12-21）：播放键改「=」后没有长按态，blur 收尾只剩 CapsLock 一项。 */
     window.addEventListener('blur', function () {
-      spaceKeyUp();                    // 空格按住时切走窗口：按松手处理，别把连播挂在后台
-      capsHeld = false;                // CAPS 同理：失焦收不到 keyup，不复活位会一直停在「按着」
+      capsHeld = false;                // CAPS 靠 keyup 复位：失焦收不到 keyup，不复活位会一直停在「按着」
+      autoStop();                      // G217：失焦停自动播放（切走窗口不该悄悄继续播）
+      holdStop();                      // G218：失焦同样停掉空格长按连播
     });
 
     /* Shift 水平约束的「实时重放」：
@@ -9479,10 +9411,13 @@
   }
 
   /* ================= 主循环 ================= */
-  function frame() {
-    /* 2026-09-24 六次调整：这里原有一段自动播放的推进分支（按 speed × 帧间隔累加、
-       逐根 seek、到末尾自动复位），随自动播放功能整体删除。
-       frame 现在只干两件事：把标脏的面板与画布渲染出来（rAF 仍作为统一的渲染节拍）。 */
+  function frame(now) {
+    /* G217（2026-12-22）：「=」开的持续自动播放回到帧循环 —— autoTick(now) 按 rAF
+       时间戳每 AUTO_STEP_MS 推一根；G218：空格长按连播走 holdTick(now)（松开即停）。
+       两者都没开时立即返回（零开销）。
+       其余仍是渲染节拍：把标脏的面板与画布渲染出来。 */
+    autoTick(now);
+    holdTick(now);
     if (uiDirty) { renderPanels(); uiDirty = false; }
     if (needsRender) { chart.render(); needsRender = false; }
     /* 回退按钮的可用态（G161）：持仓 / 数据 / 回放位置三样都会变，而它们的变化点分散在
@@ -9490,7 +9425,6 @@
      * 内部按签名比对，没变就不碰 DOM。 */
     syncRewindBtn();
     syncRandomBtn();                   // 随机起点的可用态（G192：持仓中置灰），同一套签名比对
-    spaceTick();                       // 空格长按的判定与连播节拍（G101）
     requestAnimationFrame(frame);
   }
 

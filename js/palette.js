@@ -35,6 +35,10 @@
   var TARGET_IDS = [
     'colorPick',
     'colEma',
+    /* G221（2026-12-22）：MACD 副图恢复 ⇒ 三个色槽（MACD 线 / 信号线 / 零轴）接回方格调色板 */
+    'colMacdLine', 'colMacdSig', 'colMacdZero',
+    /* G224（2026-12-22）：BOS / CHoCH 的两个色槽（多头 / 空头）也走方格调色板 */
+    'colBosBull', 'colBosBear',
     'colBg', 'colCandleUp', 'colCandleDn', 'colBorderUp', 'colBorderDn', 'colWickUp', 'colWickDn'
   ];
 

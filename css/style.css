@@ -232,10 +232,11 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .legend .lg-hl{white-space:nowrap;}
 
 /* ---- 图例里的快捷开关芯片（EMA 2026-11-29 G171/G171b）----
-   左上角就剩这一颗芯片，**只有一颗键、只做一件事**：EMA 全部显示 / 全部隐藏。
-   （G171b 当天定口：具体几根、各自周期颜色回指标面板调，这里不掺和 ⇒ ▾ 与逐条列表已撤）
-   ★ 2026-11-30（G177）：同款的 MACD 芯片当天加、当天按用户要求撤掉了 ——
-     副图显示 / 隐藏只认顶栏「指标」面板里那颗 MACD 开关，左上角不再有第二颗芯片。
+   左上角只有一颗 EMA 芯片，只有一颗键、只做一件事：全部均线显示 / 隐藏
+   （G171b：具体几根、各自周期颜色回指标面板调，这里不掺和）。
+   ★ 沿革：MACD 芯片 G175 加过、G177 撤掉、G212（2026-12-21）恢复、同日 G213 随 MACD 副图整体删除、
+     G221（2026-12-22）随 MACD 副图恢复 ⇒ 两颗并排（EMA 在左、MACD 在右），
+     间距靠 .lg-macd 的 margin-left:-5px 从 9px 收到 4px（视觉上就是一组）。
    ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
      所以这里必须把 .lg-ema 重新打开 auto —— 否则芯片根本点不到。
      打开后芯片那一小块会吞掉鼠标事件（十字光标在那儿停住），
@@ -243,8 +244,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
 .legend .lg-ema{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
-/* ★ 2026-12-20（G205）：ZIG 芯片撤掉后图例行首只剩 EMA 一颗，原先给两颗并排用的
-   相邻兄弟间距规则已无命中对象，一并删掉（不留死规则）。 */
+/* 第二颗（MACD）紧贴 EMA 芯片：图例 gap 是 9px，这里收 -5px ⇒ 实际间距 4px */
+.legend .lg-macd{margin-left:-5px;}
 .lg-ema-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
@@ -257,7 +258,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .lg-ema-ic{display:inline-block;width:10px;height:2px;border-radius:1px;background:currentColor;}
 .lg-ema.on .lg-ema-btn{color:var(--text);border-color:var(--line-strong);background:var(--panel-2);opacity:1;}
 /* 关掉的状态要「一眼可辨」：文字转灰 + 整颗压到 55% + 图标只剩一丝。
-   文案恒定（EMA / MACD，都不报条数 / 参数），所以状态全靠这三处颜色 / 明暗表达。 */
+   文案恒定（EMA，不报条数 / 参数），所以状态全靠这三处颜色 / 明暗表达。 */
 .lg-ema.off .lg-ema-btn{color:var(--text-mute);border-color:var(--line);opacity:.55;}
 .lg-ema.off .lg-ema-ic{opacity:.3;}
 .drop-hint{
@@ -736,7 +737,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .ind-grid>label{font-size:10.5px;color:var(--text-dim);}
 /* ★ 网格子项允许收缩（min-width:0）：input[type=number] / select 自带固有宽度
  *   （number 默认约 170px），默认的 min-width:auto 会让它们把 1fr 撑破 —— 三组
- *   「标签 + 输入框」挤一行时（ind-r3 / ind-r2），窄屏下面板一缩，最右边那格就会跑出面板。
+ *   「标签 + 输入框」挤一行时，窄屏下面板一缩，最右边那格就会跑出面板。
  *   加这一条之后列宽完全由网格说了算，控件上的 width:100% 才真的是「这一列多宽就多宽」。 */
 .ind-grid>*{min-width:0;}
 .ind-num{
@@ -830,24 +831,31 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .sw input:checked + .sw-tr::after{transform:translateX(13px);background:#fff;}
 .sw input:focus-visible + .sw-tr{box-shadow:0 0 0 2px rgba(41,98,255,.28);}
 .sw:hover .sw-tr{border-color:var(--text-mute);}
-/* ---- 面板里的几种行式（G162 压缩行数；G172 收窄） ----
-   ind-r2：两个「标签 + 控件」一行（快线 / 慢线；振荡 MA / 占位）
-   ind-ema：单条均线的「周期 + 级别 + 颜色」
-   ind-colors：色块两列并排（G172 起 MACD 只剩两个色槽：MACD 线 / 零轴）
-   ★ ind-r3（三个数字框一行）2026-11-29 随 MACD 的「信号」周期一起删掉了 ——
-     那一行现在只有快线 / 慢线两对，用 ind-r2 就够。别再往面板上加三列的行式。 */
+/* ---- 面板里的行式（G162 压缩行数）----
+   ind-r2：MACD 组的「两颗一行」（标签 + 控件 ×2，四列）；ind-colors：三色两列（标签 + 22px 色块 ×2）；
+   ind-ema：单条均线的「周期 + 级别 + 颜色」；ind-bos：BOS / CHoCH 参数表（见下）。
+   ★ G213（2026-12-21）曾把只有 MACD 组用到的行式一并删掉；G221（2026-12-22）恢复 MACD 副图时
+     把 ind-r2 与 ind-colors 原样接回来（ind-gap 空占位 / ind-r3 已不再需要）。 */
 .ind-grid.ind-r2{grid-template-columns:auto 1fr auto 1fr;gap:7px 8px;}
+.ind-grid.ind-colors{grid-template-columns:auto 22px auto 22px;gap:6px 10px;justify-content:start;}
+.ind-grid.ind-colors .pal-wrap{width:22px;height:22px;}
+/* MACD 组的两颗线显示开关（显示快线 / 显示慢线）：观感同 .bos-row */
+.macd-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px;}
+.macd-row .chk{font-size:11px;color:var(--text-dim);gap:5px;}
+.macd-row .chk input{width:12px;height:12px;}
 .ind-grid.ind-ema{grid-template-columns:auto 52px auto 1fr auto 22px;gap:7px 8px;}
-/* 色块排成「标签 + 方块」两列。★ justify-content:start 是关键：auto 轨道默认会把剩余
-   空间全吃掉，于是右列那颗方块被推到面板最右边、与自己的标签隔着一大片空白（2026-11-27
-   真机截图里正是这样）。改成靠左排，两列紧挨着，一眼看得出哪个方块配哪个标签。 */
-.ind-grid.ind-colors{grid-template-columns:auto 22px auto 22px;gap:6px 10px;margin-top:9px;justify-content:start;}
-/* 空占位（某行右半留白用）：只占网格位置，不撑宽 */
-.ind-gap{display:block;}
 /* 方形色块要求包装层也是 22px —— .pal-wrap 默认 width:100%，这里按用途收窄
    （只有指标面板的色卡要方，别处的取色控件不受影响） */
-.ind-grid.ind-colors .pal-wrap,
 .ind-grid.ind-ema .pal-wrap{width:22px;height:22px;}
+/* ---- BOS / CHoCH（G224，2026-12-22）----
+   · .ind-grid.ind-bos：四列两对「标签 + 控件」，把 4 个参数压成 2 行
+     （摆动长度 / 线宽 · 多头色 / 空头色）；
+   · .bos-row：一行复选框（显示 BOS / CHoCH 标签）。 */
+.ind-grid.ind-bos{grid-template-columns:auto 1fr auto 1fr;gap:7px 8px;}
+.ind-grid.ind-bos .pal-wrap{width:22px;height:22px;}
+.bos-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px;}
+.bos-row .chk{font-size:11px;color:var(--text-dim);gap:5px;}
+.bos-row .chk input{width:12px;height:12px;}
 /* 多条 EMA 均线（2026-11-13）：一行一条 —— 左上是「勾选 + EMA N」，右侧两列网格放
    周期 / 级别 / 颜色，右上角一个删除叉。第一条不可删（它是面板上的静态控件），
    所以删除键只出现在动态行里。 */

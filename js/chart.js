@@ -41,6 +41,11 @@
    *   ★ 与后面的「回退态不出任何文字」是同一条口径：状态由线条本身表达，不再靠配色/文案提示。 */
   var REWIND_COLOR = '#ffffff';
 
+  /* BOS / CHoCH（G224）：最多同时画的线数 / 标签数 = Pine 的 max_lines_count / max_labels_count。
+   * ★ 基准是「当前回放前沿」（突破根 ≤ maxIndex / bosLimit 的最后 BOS_MAX 条），
+   *   不是整份数据末尾那 500 条 —— 否则回放在数据中段时整段都看不见一条线。 */
+  var BOS_MAX = 500;
+
   /* 中性色两套：底色深 → 亮色网格；底色浅 → 深色网格（保证任何底色下刻度都读得出来） */
   var NEUTRAL_DARK = {
     grid: '#1e222d', gridStrong: '#2a2e39', axis: '#2a2e39',
@@ -78,11 +83,6 @@
   }
 
   var FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif';
-
-  /* ZigZag 单次回看的硬上限（G183）：Pine 脚本自己就声明了 max_bars_back=4900 ——
-   * 走势一路单边、to_up 长时间不触发时，「上一次 to_up 以来」可能横跨十几万根，
-   * 不设上限的话百万级 1 分钟数据上每翻一次都要倒扫十几万根。锚在 4900 与 Pine 同口径。 */
-  var ZZ_BARS_BACK = 4900;
 
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
 
@@ -161,63 +161,37 @@
      * 纯装饰层 —— 均线怎么算、K 线怎么画一概不动，只是「多描几笔」。
      * 与 hideIndicators 是 AND 关系：门帘一拉，亮点跟着均线一起消失（它属于指标）。 */
     this.showEmaCross = true;
-    /* ---- MACD 副图（2026-11-25 G155 加入；2026-11-29 G172 精简）----
-     * 参数口径照搬 TradingView 官方的 Pine v6 脚本（"Moving average convergence divergence"）：
-     *   maFast = MA(close, fast)     maSlow = MA(close, slow)      MA 类型 osc = 'ema' | 'sma'
-     *   macd   = maFast − maSlow     ← 这就是副图上唯一那条线（快线 / DIF）
-     *
-     * ★★ 2026-11-29 用户口径：「只保留快线和零轴，删掉其他内容」⇒ 删掉：
-     *   ① 信号线  signal = MA(macd, sig)（连同参数 sig / sigType 与色槽 sig）
-     *   ② 柱状图  hist = macd − signal（连同四档柱色 up / upW / dn / dnW）
-     *   副图现在只有「零轴 + MACD 线」两样东西，色槽只剩 line / zero。
-     *   老存档 kline_macd_v1 里那些字段读进来会被白名单直接丢掉，不报错、不牵连其余设置。
-     *
-     * 序列全在**当前图表周期**上算，所以不需要均线那套跨级别查表（_emaValAt）：
-     * 它是因果的（第 i 个值只依赖 ≤ i 的收盘），全量算、只画到 maxIndex 以内 ——
-     * 回放时看不到未来，与 _emaArr 同一条红线。
-     * on 默认 false：功能加进来了但不自己占地，用户勾上才出现副图；
-     * 关着的时候 pricePane 与「从来没有过 MACD」的版本逐像素一致。
-     *
-     * ★ 两色可配（G157 / G162 沿用，G172 收窄到两个）：
-     *     line  主线（默认 ''＝自动：深底 #42a5f5 / 浅底 #2962ff，否则蓝线会糊进背景）
-     *     zero  零轴（默认 ''＝跟随轴线色 C.axis）
-     *   默认值即「不改就跟以前一样」，所以一个色都不改时与加颜色功能之前逐像素一致。 */
+    /* ---- MACD 副图（2026-11-25 G155 加入；G172 精简到「快线 + 零轴」；G209 加回慢线；
+     *      2026-12-22 G221 恢复）----
+     * 参数口径照搬 TradingView 官方 Pine v6（"Moving average convergence divergence"）：
+     *   maFast = MA(close, fast)  maSlow = MA(close, slow)  ma 类型 osc = 'ema' | 'sma'
+     *   macd   = maFast − maSlow   （快线，副图第一条线）
+     *   signal = MA(macd, sig)     （慢线 / 信号线，G209 加回；MA 类型 sigType）
+     * 不画柱状图、不算 hist（G172 删掉、未恢复）。
+     * 序列只算**当前周期**（MACD 语义就是同一级别两条均线之差），全量算、只画到 maxIndex 以内 ——
+     * 回放看不到未来。on 默认 false；关着时 pricePane 与「从来没有过 MACD」逐像素一致。
+     * 三色可配：line 快线 / sig 慢线 / zero 零轴，默认 ''＝自动（按底色亮度取，见 macd*Color）。 */
     this.macd = {
-      on: false, fast: 12, slow: 26, osc: 'ema',
-      col: { line: '', zero: '' }
+      on: false, fast: 12, slow: 26, sig: 9, sigType: 'ema', osc: 'ema',
+      lineOn: true, sigOn: true,
+      col: { line: '', sig: '', zero: '' }
     };
-    this._macdCache = null;        // { key, raw, n, macd }
+    this._macdCache = null;        // { key, raw, n, macd, signal }
     this._macdLo = 0;              // 最近一次渲染的副图纵轴下限（十字光标反算用）
     this._macdHi = 1;              // 同上，上限
-    /* ---- ZigZag 结构指标（2026-12-01 G183；同日 G186 按官方库逻辑重写）----
-     * ★★ 2026-12-01 用户贴出 TradingView 官方库脚本（TradingView/ZigZag/9）并给出新口径：
-     *   「修改为这个指标逻辑，不再设置突破结构」⇒ 算法整体换成**官方 Zig Zag**，
-     *   MSB / 结构突破相关的状态机、fib 复核、破坏横线、两色槽**全部撤掉**。
-     *
-     * 现在的两条规则（与官方输入一一对应）：
-     *   ① depth（Pivot legs）：确认一个枢轴需要**左右各 floor(depth/2) 根** K 线都不越过它
-     *      —— 官方 tooltip 原话「The required number of left and right bars is half this value,
-     *      rounded down as necessary」。
-     *   ② dev（Price deviation for reversals %）：从上一个枢轴反向走出这么多百分比，反转才算成立；
-     *      走不够就只当盘整，不切段（这是 Zig Zag 与「单纯连极值」最大的区别）。
-     *   ③ project（Calculate projected pivots）：最后一个已确认枢轴之后，若已走出 dev%、且出现
-     *      一个「左侧已是窗口极值、右侧尚未确认」的候选点，用**虚线**临时投影过去 ——
-     *      官方 v9 release notes 的原话就是「draws a temporary dashed line to show the projected point」。
-     *
-     * ★ 仍然不画任何文字：官方那套 pivot 标签（价格 / 累计成交量 / 涨跌幅）一律不要 ——
-     *   2026-12-01 G184 用户明确「移除该指标中的全部文字内容或文字标注」。
-     * ★ 因果性：确认枢轴全量算、按 maxIndex 截断渲染（与 EMA / MACD 同一条红线）；
-     *   投影点是「最后一根才有意义」的实时量，按 maxIndex 现算、不进缓存。
-     * ★ 默认关：加的是能力不是占地，关着时主图与从前逐像素一致。 */
-    this.zz = {
-      on: false,
-      depth: 10,            // Pivot legs：确认枢轴所需总根数（左右各一半，向下取整）
-      dev: 5,               // Price deviation for reversals (%)：反转要走出这么多百分比
-      project: true,        // 计算投影枢轴（未确认的候选点，虚线）
-      show: true,           // 显示折线本身（关掉就只剩投影虚线）
-      col: { zig: '' }      // 折线颜色，''＝自动（跟当前主题的文字色）
+    /* ---- BOS / CHoCH（2026-12-22，G224）：用户提供的 Pine v6「BOS & CHoCH」移植 ----
+     * 配置由 app 侧 BOS 归一层推过来（setBOS）；这里只存、算、画。
+     *   on 总开关 / piv 摆动左右长度 / lbl 标签显隐（Pine showLabels）/
+     *   colBull·colBear 两色 / w 线宽。判定口径见 _bosBuild 注释。
+     * bosBars = app 写入的「当前周期闭合 K 线」（state.fullData），null 时退回 this.data；
+     * bosLimit = 已确认的最后一根（回放前沿那个未走完的桶要扣掉，app 写 idx-1；否则 Infinity）。 */
+    this.bos = {
+      on: false, piv: 5, lbl: true,
+      colBull: '#f77c80', colBear: '#42bda8', w: 1
     };
-    this._zzCache = null;          // { key, raw, n, pivots }
+    this._bosCache = null;         // { rows, n, sig, evs }：摆动长度 / 数据变了才重算
+    this.bosBars = null;
+    this.bosLimit = Infinity;
     this.ema = [];                 // 第一条（当前级别）的序列，_computeEMA 维护（旧测试读它）
     this._emaCache = {};           // 当前级别序列缓存：len → 数组
     /* 已播放的基K根数（由 app 在每次前沿封顶时写入）：跨级别查表时用它把「本根显示K线的
@@ -358,7 +332,8 @@
       this.offset = 0;
       this.priceFrozen = null;   // 数据换了，旧的冻结区间作废（自由态下会按新数据重新冻一次）
       this._emaCache = {};       // 换了数据，所有按周期缓存的均线序列全部作废
-      this._macdCache = null;    // MACD 的三条序列同理（它绑在当前这份数据上）
+      this._bosCache = null;     // G224：BOS / CHoCH 结构事件缓存跟着作废（按数据引用 + 参数签名重算）
+      this._macdCache = null;    // G221：MACD 序列（快线 + 慢线）绑在当前这份数据上
       this._computeEMA(this.emaLen);
       this.clampOffset();     // 新数据也可能是「只截取了一段」的来源，统一过一遍范围约束
     },
@@ -387,12 +362,9 @@
         h: Math.max(20, this.h - p.t - p.b)
       };
     },
-    /* 主图 / 副图的高度分配（2026-11-25，G155）。
+    /* 主图 / 副图的高度分配（2026-11-25 G155；G213 删、G221 恢复）。
      * MACD 打开时：底部让出一块固定高度的副图（绘图区高度的 24%，夹在 52~132px），
-     *   中间留 6px 空当 —— 主图与副图之间只靠这点留白和一条 1px 分隔线分开，
-     *   不画外框（与主图「无边框、透气」的既有观感一致）。
-     * MACD 关着（或按下了「隐藏指标」门帘）时不返回副图，主图重新占满 ——
-     *   这正是「勾掉 MACD 后与从来没有过副图的版本逐像素一致」的落点。 */
+     *   中间留 6px 空当；关着（或按下「隐藏指标」门帘）时主图重新占满。 */
     get macdPane() {
       if (!this.macdShown()) return null;
       var pl = this.plot;
@@ -407,9 +379,7 @@
       if (!mp) return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, pl.h) };
       return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, mp.y - 6 - pl.y) };
     },
-    /* 副图是否占位：开关打开 + 有数据 + 没被「隐藏指标」盖住。
-     * hideIndicators 是渲染层的门帘（面板顶部那颗按钮），它属于指标 —— 门帘一拉，
-     * MACD 连同它的副图一起消失，主图顺势收回那块高度。 */
+    /* 副图是否占位：开关打开 + 有数据 + 没被「隐藏指标」盖住 */
     macdShown: function () {
       return !!(this.macd && this.macd.on) && !this.hideIndicators && this.data && this.data.length > 0;
     },
@@ -725,335 +695,7 @@
       return this._emaSeries(item.len)[j];
     },
 
-    /* ---------------- 指标：MACD 副图（2026-11-25，G155） ----------------
-     * 计算口径逐行对齐 TradingView 的「Moving average convergence divergence」Pine v6：
-     *   ma(source, length, maType) = maType == 'SMA' ? sma(source, len) : ema(source, len)
-     *   macd = maFast − maSlow；signal = MA(macd, sig)；hist = macd − signal
-     * 两条 MA 的递推与 ta.ema 同口径（前 len−1 个没有值，首值用 len 个的简单平均做种子），
-     * 所以「快 12 / 慢 26 / 信号 9」和 TradingView 上同一段行情的读数逐位一致。 */
-    _maOn: function (src, len, type) {
-      var n = src.length, out = new Array(n), i;
-      var p = Math.max(1, Math.round(len || 1));
-      var s0 = 0;
-      /* 头部允许有 null：MACD 序列前 slow−1 根就是空的，再拿它算更长的 MA 也一样 */
-      while (s0 < n && (src[s0] == null || !isFinite(src[s0]))) { out[s0] = null; s0++; }
-      if (n - s0 < p) {
-        for (i = s0; i < n; i++) out[i] = null;
-        return out;
-      }
-      var sum = 0;
-      for (i = s0; i < s0 + p; i++) sum += src[i];
-      /* 预热期（还凑不满 p 个的那几根）显式补 null —— 不能靠「没赋值就是 undefined」：
-       * JSON.stringify 会把 undefined 悄悄写成 null，看着一样，可 `=== null` 的断言
-       * 与任何按 null 判空的消费方都会对不上。 */
-      for (i = s0; i < s0 + p - 1; i++) out[i] = null;
-      out[s0 + p - 1] = sum / p;
-      if (type === 'sma') {
-        for (i = s0 + p; i < n; i++) {
-          sum += src[i] - src[i - p];
-          out[i] = sum / p;
-        }
-        return out;
-      }
-      var mult = 2 / (p + 1);
-      for (i = s0 + p; i < n; i++) out[i] = (src[i] - out[i - 1]) * mult + out[i - 1];
-      return out;
-    },
-    /* MACD 序列（带缓存）：参数没变、数据没换、根数没变就直接复用。
-     * 只算「快线」一条 —— 信号线 / 柱状图 2026-11-29（G172）已删，不再白算。
-     * 只画到 maxIndex 以内是渲染那一步的事 —— 这条序列完全由收盘价决定，
-     * 第 i 个值只依赖 ≤ i 的行情，所以全量算一次不构成「偷看未来」。 */
-    _macdSeq: function () {
-      var d = this.macd || {};
-      var fast = clamp(Math.round(d.fast || 12), 1, 400);
-      var slow = clamp(Math.round(d.slow || 26), 1, 400);
-      var osc = (d.osc === 'sma') ? 'sma' : 'ema';
-      var key = fast + '|' + slow + '|' + osc;
-      var n = this.data.length;
-      var c = this._macdCache;
-      if (c && c.key === key && c.raw === this.data && c.n === n) return c;
-      var closes = new Array(n), macd = new Array(n), i;
-      for (i = 0; i < n; i++) closes[i] = this.data[i].c;
-      var mf = this._maOn(closes, fast, osc);
-      var ms = this._maOn(closes, slow, osc);
-      for (i = 0; i < n; i++) {
-        macd[i] = (mf[i] == null || ms[i] == null) ? null : mf[i] - ms[i];
-      }
-      this._macdCache = { key: key, raw: this.data, n: n, macd: macd, fast: fast, slow: slow, osc: osc };
-      return this._macdCache;
-    },
-    /* 副图纵轴刻度的取值格式：步长越小给的小数位越多（MACD 的值域随标的价格尺度变，
-     * 黄金上是几块钱、股指上是几十点，不能像价格轴那样统一用 priceDigits）。 */
-    _fmtInd: function (v, step) {
-      var a = Math.abs(step);
-      var d = a >= 10 ? 0 : a >= 1 ? 1 : a >= 0.1 ? 2 : a >= 0.01 ? 3 : 4;
-      return Number(v).toFixed(d);
-    },
-    /* 开关与参数（app 侧面板调用）——非法值一律忽略，不抛错、不写脏数据。
-     * 改任何一项都清缓存（快照里有参数 key，其实不清也会自动失效，这里是显式表达意图）。
-     * ★ 2026-11-29（G172）：只认 on / fast / slow / osc 与 col.line / col.zero ——
-     *   老存档里传进来的 sig / sigType / 四个柱色一律忽略（不报错也不留坑）。 */
-    /* 颜色走白名单 —— 认得出的小写 #rrggbb 才收，坏值原样留着不动。
-     * line / zero 例外：空串是**合法值**（＝自动），所以这两个 key 单独放行 ''。 */
-    setMACD: function (opt) {
-      if (!this.macd) {
-        this.macd = { on: false, fast: 12, slow: 26, osc: 'ema', col: { line: '', zero: '' } };
-      }
-      var m = this.macd;
-      if (!opt || typeof opt !== 'object') return m;
-      if (opt.on != null) m.on = !!opt.on;
-      if (opt.fast != null && isFinite(opt.fast)) m.fast = clamp(Math.round(opt.fast), 1, 400);
-      if (opt.slow != null && isFinite(opt.slow)) m.slow = clamp(Math.round(opt.slow), 1, 400);
-      if (typeof opt.osc === 'string') m.osc = (opt.osc === 'sma') ? 'sma' : 'ema';
-      if (opt.col && typeof opt.col === 'object') {
-        if (!m.col) m.col = { line: '', zero: '' };
-        var keys = ['line', 'zero'];
-        for (var i = 0; i < keys.length; i++) {
-          var k = keys[i], raw = opt.col[k];
-          if (typeof raw !== 'string') continue;
-          if (raw === '') { m.col[k] = ''; continue; }      // 自动色
-          var hex = normHex(raw);
-          if (hex) m.col[k] = hex;
-        }
-      }
-      this._macdCache = null;
-      return m;
-    },
 
-    /* 当前**实际生效**的 MACD 主线色（G157）：col.line 为空＝自动，按底色亮度挑 ——
-     * 深底 #42a5f5（#2962ff 在夜底上会糊）、浅底 #2962ff。
-     * 副图渲染与面板色槽回填都读它，颜色只有一个出处。 */
-    macdLineColor: function () {
-      var c = (this.macd && this.macd.col) || {};
-      return normHex(c.line) || (luminance(this.colors.bg) > 0.45 ? '#2962ff' : '#42a5f5');
-    },
-    /* 零轴（G162，2026-11-27）：col.zero 为空＝**自动**，跟随当前中性色的轴线色
-     * （深底 #2a2e39 / 浅底 #d2d8e2）。不指定时与加这个色槽之前逐像素一致 ——
-     * 也就是说老存档读回来，零轴还是原来那条淡淡的轴线，不会突然变亮。 */
-    macdZeroColor: function () {
-      var c = (this.macd && this.macd.col) || {};
-      return normHex(c.zero) || C.axis;
-    },
-
-    /* ================= ZigZag 结构（2026-12-01 G183；同日 G186 换官方库逻辑）================= */
-    /* 开关与参数（app 面板调用）—— 与 setMACD 同一套口径：
-     * 非法值一律忽略、不抛错、不写脏数据；改任何一项都让序列缓存失效。 */
-    setZigZag: function (opt) {
-      if (!this.zz) {
-        this.zz = { on: false, depth: 10, dev: 5, project: true, show: true, col: { zig: '' } };
-      }
-      var z = this.zz;
-      if (!opt || typeof opt !== 'object') return z;
-      if (opt.on != null) z.on = !!opt.on;
-      /* show 只管「折线本身」：关掉后投影虚线照画（官方 Show Zigzag 同义） */
-      if (opt.show != null) z.show = !!opt.show;
-      if (opt.project != null) z.project = !!opt.project;
-      /* depth（Pivot legs）：官方 minval=2；上限 200 与本应用其它指标同一档。
-       *   改大只是枢轴更少、线更粗，不会把算法喂爆。 */
-      if (opt.depth != null && isFinite(opt.depth)) z.depth = clamp(Math.round(opt.depth), 2, 200);
-      /* dev（Price deviation for reversals %）：官方 minval=0.00001、maxval=100 */
-      if (opt.dev != null && isFinite(opt.dev)) z.dev = clamp(Number(opt.dev), 0.00001, 100);
-      if (opt.col && typeof opt.col === 'object') {
-        if (!z.col) z.col = { zig: '' };
-        var raw = opt.col.zig;
-        if (typeof raw === 'string') {
-          if (raw === '') z.col.zig = '';                     // 空串＝自动，合法值
-          else { var hex = normHex(raw); if (hex) z.col.zig = hex; }
-        }
-      }
-      this._zzCache = null;
-      return z;
-    },
-    /* 折线实际生效色：留空＝跟当前中性色的文字色（深底亮灰 / 浅底深灰，永远读得出） */
-    zzLineColor: function () {
-      var c = (this.zz && this.zz.col) || {};
-      return normHex(c.zig) || C.text;
-    },
-    /* ---- 官方 Zig Zag 主体 --------------------------------------------------------
-     * 两步：
-     *   ① 找枢轴：第 i 根是枢轴高 ⟺ 它 >= 左边 legs 根的最高价、且 > 右边 legs 根的最高价
-     *      （低点同理取反）。左右各扫一遍单调队列，O(n)。
-     *      「>= 左、> 右」这条不对等是刻意的：平台期（几根同价顶）取**最右**那根，
-     *      免得同一段行情连出两个等高枢轴。
-     *   ② 走状态机：同向更极端就把段端点挪过来（官方 line.set_xy2 的语义）；
-     *      反向必须走出 dev% 才确认新枢轴 —— 这就是 Zig Zag 与「连所有极值」的分水岭。
-     * ---------------------------------------------------------------------------- */
-    _zzBuild: function (depth, dev) {
-      var d = this.data, n = d.length;
-      var pivots = [];
-      if (n < 2) return { pivots: pivots };
-      var legs = Math.max(1, Math.floor(depth / 2));
-      var cap = Math.min(legs, n - 1);
-      var leftMaxH = new Float64Array(n), leftMinL = new Float64Array(n);
-      var rightMaxH = new Float64Array(n), rightMinL = new Float64Array(n);
-      var q = new Int32Array(n), head = 0, tail = 0, i;
-      /* 正向：左边 cap 根的最高 / 最低（不含本根） */
-      for (i = 0; i < n; i++) {
-        while (head < tail && q[head] < i - cap) head++;
-        leftMaxH[i] = head < tail ? d[q[head]].h : -Infinity;
-        while (tail > head && d[q[tail - 1]].h <= d[i].h) tail--;
-        q[tail++] = i;
-      }
-      head = 0; tail = 0;
-      for (i = 0; i < n; i++) {
-        while (head < tail && q[head] < i - cap) head++;
-        leftMinL[i] = head < tail ? d[q[head]].l : Infinity;
-        while (tail > head && d[q[tail - 1]].l >= d[i].l) tail--;
-        q[tail++] = i;
-      }
-      /* 反向：右边 cap 根的最高 / 最低 */
-      head = 0; tail = 0;
-      for (i = n - 1; i >= 0; i--) {
-        while (head < tail && q[head] > i + cap) head++;
-        rightMaxH[i] = head < tail ? d[q[head]].h : -Infinity;
-        while (tail > head && d[q[tail - 1]].h <= d[i].h) tail--;
-        q[tail++] = i;
-      }
-      head = 0; tail = 0;
-      for (i = n - 1; i >= 0; i--) {
-        while (head < tail && q[head] > i + cap) head++;
-        rightMinL[i] = head < tail ? d[q[head]].l : Infinity;
-        while (tail > head && d[q[tail - 1]].l >= d[i].l) tail--;
-        q[tail++] = i;
-      }
-      /* 状态机 */
-      var dir = 0, ext = null;
-      var step = function (k, p, isHigh) {
-        if (!ext) {
-          ext = { i: k, p: p, hi: isHigh };
-          pivots.push(ext);
-          dir = isHigh ? 1 : -1;
-          return;
-        }
-        if (isHigh === ext.hi) {
-          /* 同向：更极端 ⇒ 把这一段端点挪过来（替换末尾枢轴，不新增） */
-          if (isHigh ? p > ext.p : p < ext.p) {
-            ext = { i: k, p: p, hi: isHigh };
-            pivots[pivots.length - 1] = ext;
-          }
-          return;
-        }
-        /* 反向：走出 dev% 才算反转成立，走不够就只当盘整，忽略这个枢轴 */
-        var base = Math.abs(ext.p) || 1;
-        var chg = isHigh ? (p - ext.p) / base * 100 : (ext.p - p) / base * 100;
-        if (chg + 1e-12 < dev) return;
-        ext = { i: k, p: p, hi: isHigh };
-        pivots.push(ext);
-        dir = isHigh ? 1 : -1;
-      };
-      for (i = 0; i < n; i++) {
-        var up = d[i].h >= leftMaxH[i] && d[i].h > rightMaxH[i];
-        var dn = d[i].l <= leftMinL[i] && d[i].l < rightMinL[i];
-        if (!up && !dn) continue;
-        /* 同一根两头都够（极窄的内包线）时按当前方向取舍：上行认高、下行认低 */
-        if (up && dn) { if (dir < 0) up = false; else dn = false; }
-        if (up) step(i, d[i].h, true);
-        if (dn) step(i, d[i].l, false);
-      }
-      return { pivots: pivots };
-    },
-    /* 序列缓存（与 _macdSeq 同一套判据）：depth / dev / 数据引用 / 根数任一变化才重算。
-     * ★ project 不进 key —— 它只影响渲染时的投影虚线，不改变已确认的枢轴。 */
-    _zzSeq: function () {
-      var z = this.zz || {};
-      var depth = clamp(Math.round(z.depth || 10), 2, 200);
-      var dev = Number(z.dev);
-      if (!isFinite(dev)) dev = 5;
-      dev = clamp(dev, 0.00001, 100);
-      var key = depth + '|' + dev;
-      var n = this.data.length;
-      var c = this._zzCache;
-      if (c && c.key === key && c.raw === this.data && c.n === n) return c;
-      var out = this._zzBuild(depth, dev);
-      this._zzCache = { key: key, raw: this.data, n: n, pivots: out.pivots };
-      return this._zzCache;
-    },
-    /* 投影枢轴（官方 v9 的 projectionPivots）：最后一个已确认枢轴之后，
-     * 找一个「左侧已是窗口极值、右侧还没确认」的候选点，且已走出 dev%，返回它。
-     * ★ 按 limit（= maxIndex 截断后的可见右端）现算 —— 它本来就该跟着最后一根走，
-     *   不进缓存，也不偷看未来。 */
-    _zzProject: function (seq, limit) {
-      var z = this.zz || {};
-      if (!z.project) return null;
-      var pv = seq.pivots;
-      if (!pv.length) return null;
-      var d = this.data, n = d.length;
-      /* ★ 序列是**全量**算的（含 limit 之后的枢轴）⇒ 必须挑「最后一个不晚于 limit 的枢轴」，
-       *   直接拿 pv[length-1] 会在回放中拿到未来那一个，投影永远不出现（这条当初就踩过）。 */
-      var last = null, li;
-      for (li = pv.length - 1; li >= 0; li--) { if (pv[li].i <= limit) { last = pv[li]; break; } }
-      if (!last) return null;
-      var end = Math.min(limit, n - 1);
-      var start = Math.max(last.i + 1, end - ZZ_BARS_BACK + 1);
-      if (end < start) return null;
-      var findHigh = !last.hi;                     // 最后枢轴是低点 ⇒ 现在找未确认的高点
-      var legs = Math.max(1, Math.floor((z.depth || 10) / 2));
-      var k = -1, best = findHigh ? -Infinity : Infinity, i;
-      for (i = start; i <= end; i++) {
-        if (findHigh) { if (d[i].h > best) { best = d[i].h; k = i; } }
-        else { if (d[i].l < best) { best = d[i].l; k = i; } }
-      }
-      if (k < 0) return null;
-      /* 候选点左侧不能有更极端的 —— 否则它只是半山腰一根普通 K 线，不是枢轴 */
-      for (i = Math.max(0, k - legs); i < k; i++) {
-        if (findHigh ? d[i].h > best : d[i].l < best) return null;
-      }
-      var base = Math.abs(last.p) || 1;
-      var chg = findHigh ? (best - last.p) / base * 100 : (last.p - best) / base * 100;
-      var dev = Number(z.dev);
-      if (!isFinite(dev)) dev = 5;
-      if (chg + 1e-12 < dev) return null;          // 还没走出反转幅度 ⇒ 不投影（官方同理）
-      return { i1: last.i, p1: last.p, i2: k, p2: best, hi: findHigh };
-    },
-    /* 渲染：已确认折线（实线）+ 投影枢轴（虚线），全部落在价格区裁剪内、只用 maxIndex 以内的行情。
-     * 放在 _emaLine 之后：指标层叠在 K 线之上、又在画线层之下。
-     * ★ 图上零文字（G184 用户口径）—— 别再往这里加 fillText。 */
-    _zzDraw: function (pp) {
-      if (!this.zz || !this.zz.on) return;
-      if (this.hideIndicators) return;          // 「隐藏指标」门帘与均线 / MACD 同一个开关
-      var seq = this._zzSeq();
-      var ctx = this.ctx;
-      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
-      if (i1 < 0) return;
-      var i0 = this.firstVisibleIndex();
-      var pv = seq.pivots;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(pp.x, pp.y, pp.w, pp.h);
-      ctx.clip();
-      ctx.strokeStyle = this.zzLineColor();
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([]);
-      /* ---- 1. 已确认的 ZigZag 折线 ---- */
-      if (this.zz.show && pv.length > 1) {
-        var loB = 0, hiB = pv.length - 1, st = pv.length;
-        while (loB <= hiB) {
-          var mid = (loB + hiB) >> 1;
-          if (pv[mid].i >= i0 - 1) { st = mid; hiB = mid - 1; } else loB = mid + 1;
-        }
-        ctx.beginPath();
-        var started = false, cnt = 0;
-        for (var q = Math.max(0, st - 1); q < pv.length; q++) {
-          var pt = pv[q];
-          if (pt.i > i1) break;
-          var X = this.x(pt.i), Y = this.y(pt.p);
-          if (!started) { ctx.moveTo(X, Y); started = true; } else ctx.lineTo(X, Y);
-          cnt++;
-        }
-        if (cnt > 1) ctx.stroke();
-      }
-      /* ---- 2. 投影枢轴（虚线）：官方 v9 的 projectionPivots ---- */
-      var pj = this._zzProject(seq, i1);
-      if (pj && pj.i1 <= i1 && pj.i2 >= i0 - 1) {
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(this.x(pj.i1), this.y(pj.p1));
-        ctx.lineTo(this.x(pj.i2), this.y(pj.p2));
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.restore();
-    },
 
     /* EMA 参数 / 颜色（顶栏「指标」面板调用）：改周期会重算曲线，改颜色只影响渲染。
      * 面板那套口径 —— 非法值一律忽略，不抛错、不写脏数据。
@@ -1090,6 +732,210 @@
       this.emas = out;
       this._emaCache = {};
       this._computeEMA(out[0].len);          // 第一条的序列（旧断言语义：chart.ema）
+    },
+
+    /* ---------------- 指标：MACD 副图（2026-11-25 G155；G209 加回慢线；G221 恢复） ----------------
+     *   ma(source, length, maType) = maType == 'sma' ? sma(source, len) : ema(source, len)
+     *   macd = maFast − maSlow；signal = MA(macd, sig, sigType)
+     * 两条 MA 的递推与 ta.ema 同口径（前 len−1 个没有值，首值用 len 个的简单平均做种子）。 */
+    _maOn: function (src, len, type) {
+      var n = src.length, out = new Array(n), i;
+      var p = Math.max(1, Math.round(len || 1));
+      var s0 = 0;
+      /* 头部允许有 null：signal 要在「前面 slow−1 根没有 MACD 值」的序列上再算一次 MA */
+      while (s0 < n && (src[s0] == null || !isFinite(src[s0]))) { out[s0] = null; s0++; }
+      if (n - s0 < p) {
+        for (i = s0; i < n; i++) out[i] = null;
+        return out;
+      }
+      var sum = 0;
+      for (i = s0; i < s0 + p; i++) sum += src[i];
+      for (i = s0; i < s0 + p - 1; i++) out[i] = null;
+      out[s0 + p - 1] = sum / p;
+      if (type === 'sma') {
+        for (i = s0 + p; i < n; i++) {
+          sum += src[i] - src[i - p];
+          out[i] = sum / p;
+        }
+        return out;
+      }
+      var mult = 2 / (p + 1);
+      for (i = s0 + p; i < n; i++) out[i] = (src[i] - out[i - 1]) * mult + out[i - 1];
+      return out;
+    },
+    /* MACD 序列（带缓存）：参数没变、数据没换、根数没变就直接复用。
+     * G209 起多算一条 signal（慢线）；不画柱状图、不算 hist。 */
+    _macdSeq: function () {
+      var d = this.macd || {};
+      var fast = clamp(Math.round(d.fast || 12), 1, 400);
+      var slow = clamp(Math.round(d.slow || 26), 1, 400);
+      var sig = clamp(Math.round(d.sig || 9), 1, 400);
+      var osc = (d.osc === 'sma') ? 'sma' : 'ema';
+      var sigType = (d.sigType === 'sma') ? 'sma' : 'ema';
+      var key = fast + '|' + slow + '|' + sig + '|' + osc + '|' + sigType;
+      var n = this.data.length;
+      var c = this._macdCache;
+      if (c && c.key === key && c.raw === this.data && c.n === n) return c;
+      var closes = new Array(n), macd = new Array(n), i;
+      for (i = 0; i < n; i++) closes[i] = this.data[i].c;
+      var mf = this._maOn(closes, fast, osc);
+      var ms = this._maOn(closes, slow, osc);
+      for (i = 0; i < n; i++) {
+        macd[i] = (mf[i] == null || ms[i] == null) ? null : mf[i] - ms[i];
+      }
+      var signal = this._maOn(macd, sig, sigType);
+      this._macdCache = {
+        key: key, raw: this.data, n: n, macd: macd, signal: signal,
+        fast: fast, slow: slow, sig: sig, osc: osc, sigType: sigType
+      };
+      return this._macdCache;
+    },
+    /* 副图纵轴刻度的取值格式：步长越小给的小数位越多（MACD 值域随标的价格尺度变）。 */
+    _fmtInd: function (v, step) {
+      var a = Math.abs(step);
+      var d = a >= 10 ? 0 : a >= 1 ? 1 : a >= 0.1 ? 2 : a >= 0.01 ? 3 : 4;
+      return Number(v).toFixed(d);
+    },
+    /* 开关与参数（app 侧面板调用）—— 非法值一律忽略，不抛错、不写脏数据。
+     * 只认 on / fast / slow / sig / osc / sigType / lineOn / sigOn 与 col.line / col.sig / col.zero；
+     * 老存档里传进来的柱色等字段一律忽略（不报错也不留坑）。 */
+    setMACD: function (opt) {
+      if (!this.macd) {
+        this.macd = {
+          on: false, fast: 12, slow: 26, sig: 9, sigType: 'ema', osc: 'ema',
+          lineOn: true, sigOn: true, col: { line: '', sig: '', zero: '' }
+        };
+      }
+      var m = this.macd;
+      if (!opt || typeof opt !== 'object') return m;
+      if (opt.on != null) m.on = !!opt.on;
+      if (opt.fast != null && isFinite(opt.fast)) m.fast = clamp(Math.round(opt.fast), 1, 400);
+      if (opt.slow != null && isFinite(opt.slow)) m.slow = clamp(Math.round(opt.slow), 1, 400);
+      if (opt.sig != null && isFinite(opt.sig)) m.sig = clamp(Math.round(opt.sig), 1, 400);
+      if (typeof opt.osc === 'string') m.osc = (opt.osc === 'sma') ? 'sma' : 'ema';
+      if (typeof opt.sigType === 'string') m.sigType = (opt.sigType === 'sma') ? 'sma' : 'ema';
+      if (opt.lineOn != null) m.lineOn = !!opt.lineOn;
+      if (opt.sigOn != null) m.sigOn = !!opt.sigOn;
+      if (opt.col && typeof opt.col === 'object') {
+        if (!m.col) m.col = { line: '', sig: '', zero: '' };
+        var keys = ['line', 'sig', 'zero'];
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i], raw = opt.col[k];
+          if (typeof raw !== 'string') continue;
+          if (raw === '') { m.col[k] = ''; continue; }      // 自动色
+          var hex = normHex(raw);
+          if (hex) m.col[k] = hex;
+        }
+      }
+      this._macdCache = null;
+      return m;
+    },
+    /* 快线实际生效色（col.line 为空＝自动：深底 #42a5f5 / 浅底 #2962ff） */
+    macdLineColor: function () {
+      var c = (this.macd && this.macd.col) || {};
+      return normHex(c.line) || (luminance(this.colors.bg) > 0.45 ? '#2962ff' : '#42a5f5');
+    },
+    /* 慢线（信号线）实际生效色（G209；空＝自动：深底 #ff6d00 / 浅底 #e65100） */
+    macdSigColor: function () {
+      var c = (this.macd && this.macd.col) || {};
+      return normHex(c.sig) || (luminance(this.colors.bg) > 0.45 ? '#e65100' : '#ff6d00');
+    },
+    /* 零轴色（G162；空＝自动跟随轴线色 C.axis） */
+    macdZeroColor: function () {
+      var c = (this.macd && this.macd.col) || {};
+      return normHex(c.zero) || C.axis;
+    },
+
+    /* ---------------- BOS / CHoCH 结构突破（2026-12-22，G224） ----------------
+     * 移植自用户提供的 Pine v6 指标「BOS & CHoCH」：
+     *   · 摆动点 = ta.pivothigh(high, p, p) / ta.pivotlow(low, p, p)：中心柱严格高于（低于）
+     *     左右各 p 根，在其「确认那根」（中心柱右侧 p 根走完时）才登记 —— 与 Pine 的
+     *     ph / pl 取值时点一致（Pine 拿到的是 high[length] / bar_index[length]）；
+     *   · 摆动高 / 低各自一个「最近确认值」，新确认的会覆盖旧的（Pine 直接赋值），
+     *     被突破后清空（Pine 的 swingHighPrice := na）—— 同一个摆动点只出一次线；
+     *   · 状态机 trend 初值 0（Pine 的 0 = Start）：
+     *     收盘 > 摆动高点 → trend 原为 -1 画 CHoCH，否则画 BOS；然后 trend := 1；
+     *     收盘 < 摆动低点 → trend 原为 1 画 CHoCH，否则画 BOS；然后 trend := -1。
+     *     同一根 K 先看多突破、再看空突破（Pine 两块代码的顺序），所以一根 K 可能连出两条；
+     *     第一条永远是 BOS（trend 初值 0，两个方向都不是「反向」）。
+     *   · 每条线 = 从「摆动点本体那根」到「突破那根」的水平线，价位 = 该摆动点；
+     *     文字标签 BOS / CHoCH 画在线的中点：多头在上方（Pine label.style_label_down），
+     *     空头在下方（Pine label.style_label_up），颜色同线、无底色；
+     *     最多画最近 BOS_MAX = 500 条（Pine 的 max_lines_count / max_labels_count）——
+     *     计数以**当前回放前沿**为准（突破根 ≤ maxIndex / bosLimit 的最后 500 条；
+     *     对应 Pine 实时推进中超过上限就删最早那条）。_bosBuild 保留全部事件，500 条这道口子
+     *     只在绘制时收（回放中段才看得见结构）。
+     * ★ 有意不搬的部分：Pine 的 alert() / alertcondition()（本站没有提醒系统）。
+     * ★ 数据源：this.bosBars（app 写入的当前周期闭合 K 线 state.fullData）；没给时退回
+     *   this.data。回放前沿那根还没走完的桶不在闭合序列里 ⇒ 状态机只在已确认的 K 上推进
+     *   （Pine 的 barstate.isconfirmed 同一口径）。绘制再按 maxIndex / bosLimit 收口，不偷看未来。
+     * ★ 缓存：{ rows 引用, n, sig } —— 数据引用 / 根数 / 摆动长度一变就整段重算；
+     *   颜色、线宽、标签开关不进 sig（只影响绘制，不触发重算）。 */
+    setBOS: function (opt) {
+      if (!opt || typeof opt !== 'object') return;
+      var c = this.bos;
+      if (!c) return;
+      var sig0 = this._bosSigOf(c);
+      if (opt.on != null) c.on = !!opt.on;
+      if (opt.piv != null && isFinite(opt.piv)) c.piv = clamp(Math.round(opt.piv), 1, 50);
+      if (opt.lbl != null) c.lbl = !!opt.lbl;
+      if (typeof opt.colBull === 'string' && opt.colBull) c.colBull = opt.colBull;
+      if (typeof opt.colBear === 'string' && opt.colBear) c.colBear = opt.colBear;
+      if (opt.w != null && isFinite(opt.w)) c.w = clamp(Math.round(opt.w), 1, 10);
+      if (this._bosSigOf(c) !== sig0) this._bosCache = null;
+    },
+    _bosSigOf: function (c) {
+      return [c.piv].join('|');
+    },
+    _bosEvents: function () {
+      var c = this.bos;
+      if (!c || !c.on) return [];
+      var rows = this.bosBars || this.data || [];
+      var n = rows.length;
+      var sig = this._bosSigOf(c);
+      var ca = this._bosCache;
+      if (ca && ca.rows === rows && ca.n === n && ca.sig === sig) return ca.evs;
+      var evs = this._bosBuild(rows, c);
+      this._bosCache = { rows: rows, n: n, sig: sig, evs: evs };
+      return evs;
+    },
+    _bosBuild: function (rows, c) {
+      var evs = [];
+      var n = rows.length;
+      if (n < 3) return evs;
+      var p = clamp(Math.round(c.piv || 5), 1, 50);
+      var trend = 0;                                   // 0 = Start / 1 = 多头 / -1 = 空头
+      var hiP = NaN, hiBar = -1, loP = NaN, loBar = -1;
+      for (var t = 0; t < n; t++) {
+        var bt = rows[t];
+        /* 摆动点：中心柱 = t − p，确认时点 = t（右侧 p 根都走完了） */
+        if (t >= 2 * p) {
+          var ci = t - p;
+          var hc = rows[ci].h, lc = rows[ci].l;
+          var okH = true, okL = true;
+          for (var k = t - 2 * p; k <= t; k++) {
+            if (k === ci) continue;
+            if (okH && rows[k].h >= hc) okH = false;   // 严格最高（等高于邻柱不算）
+            if (okL && rows[k].l <= lc) okL = false;   // 严格最低
+            if (!okH && !okL) break;
+          }
+          if (okH) { hiP = hc; hiBar = ci; }
+          if (okL) { loP = lc; loBar = ci; }
+        }
+        /* 向上突破（Pine: close > swingHighPrice）→ 原为空头结构是 CHoCH，否则 BOS */
+        if (hiP === hiP && bt.c > hiP) {
+          evs.push({ t0: hiBar, t1: t, p: hiP, dir: 1, kind: (trend === -1) ? 'choch' : 'bos' });
+          trend = 1;
+          hiP = NaN; hiBar = -1;
+        }
+        /* 向下突破（Pine: close < swingLowPrice）→ 原为多头结构是 CHoCH，否则 BOS */
+        if (loP === loP && bt.c < loP) {
+          evs.push({ t0: loBar, t1: t, p: loP, dir: -1, kind: (trend === 1) ? 'choch' : 'bos' });
+          trend = -1;
+          loP = NaN; loBar = -1;
+        }
+      }
+      return evs;
     },
 
     /* ---------------- 交易日分割线（跳空分日，2026-09-19） ----------------
@@ -1315,11 +1161,78 @@
       return pts.length;
     },
 
-    /* ---------------- MACD 副图渲染（2026-11-25 G155；2026-11-29 G172 精简） ----------------
-     * 只有两样东西：**零轴 + MACD 线（快线）**。柱状图（四档色）与信号线已按用户要求删除。
-     * 值域只按**可见区间**算（与主图 autoRange 同一套思路）：左右平移 / 缩放时副图自动重新适配；
-     * 0 恒被括进值域 —— 否则曲线会被整片裁掉，看不出它此刻在零轴上方还是下方。
-     * 线宽固定 1px（与本项目所有指标线、K 线影线同一口径，G138/G139 定稿）。 */
+
+    /* ---------------- BOS / CHoCH 渲染（G224） ----------------
+     * 每条事件一条**水平线**：x 从摆动点本体那根到突破那根，y = 该摆动点价位；
+     * 与 Pine 的 line.new(swingHighIndex, swingHighPrice, bar_index, swingHighPrice) 同一画法
+     * （不是一直延伸的射线）。标签 BOS / CHoCH 画在线的中点：多头在线**上方**（Pine
+     * label.style_label_down），空头在线**下方**（label.style_label_up），颜色同线、无底色；
+     * 受 lbl 开关控制。两套收口：maxIndex（回放前沿）与 bosLimit（当前周期桶没走完时 app
+     * 写 idx−1）—— 突破那根还没走到的事件一律不画，不回放未发生的结构。
+     * 「隐藏指标」门帘一拉，BOS / CHoCH 跟着均线一起藏（它属于指标）。 */
+    _bosDraw: function (pp) {
+      if (this.hideIndicators) return 0;
+      var c = this.bos;
+      if (!c || !c.on) return 0;
+      var evs = this._bosEvents();
+      if (!evs.length) return 0;
+      var lim = this.maxIndex;
+      if (this.bosLimit != null && this.bosLimit < lim) lim = this.bosLimit;
+      if (!(lim >= 0)) return 0;
+      var i0 = this.firstVisibleIndex();
+      var i1 = Math.min(lim, Math.ceil(this.offset + this.visibleCount()));
+      /* 突破根 ≤ lim 的最后 BOS_MAX 条（事件按突破根升序 ⇒ 二分找右端，再往回数 BOS_MAX 条） */
+      var bLo = 0, bHi = evs.length - 1, last = -1;
+      while (bLo <= bHi) {
+        var bMid = (bLo + bHi) >> 1;
+        if (evs[bMid].t1 <= lim) { last = bMid; bLo = bMid + 1; } else bHi = bMid - 1;
+      }
+      if (last < 0) return 0;                      // 一条都没走到 ⇒ 不画（不偷看未来）
+      var from = last - BOS_MAX + 1;
+      if (from < 0) from = 0;
+      var ctx = this.ctx;
+      var lw = clamp(Math.round(c.w || 1), 1, 10);
+      var drawn = 0, lastStroke = '';
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pp.x, pp.y, pp.w, pp.h);
+      ctx.clip();
+      ctx.setLineDash([]);
+      ctx.lineWidth = lw;
+      ctx.font = '600 10px ' + FONT;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (var i = from; i <= last; i++) {
+        var ev = evs[i];
+        if (ev.t1 > lim) continue;                // 兜底（二分已保证不越界）
+        if (ev.t1 < i0 || ev.t0 > i1 + 1) continue;       // 不在视野里
+        var x0 = this.x(ev.t0), x1 = this.x(ev.t1), yy = this.y(ev.p);
+        if (!isFinite(x0) || !isFinite(x1) || !isFinite(yy)) continue;
+        var col = (ev.dir === 1) ? c.colBull : c.colBear;
+        ctx.strokeStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(x0, yy);
+        ctx.lineTo(x1, yy);
+        ctx.stroke();
+        drawn++;
+        lastStroke = col;
+        if (c.lbl) {
+          var mx = (x0 + x1) / 2;
+          var ty = yy + (ev.dir === 1 ? -9 : 9);
+          if (ty > pp.y + 6 && ty < pp.y + pp.h - 6) {
+            ctx.fillStyle = col;
+            ctx.fillText(ev.kind === 'choch' ? 'CHoCH' : 'BOS', mx, ty);
+          }
+        }
+      }
+      ctx.restore();
+      return drawn;
+    },
+
+    /* ---------------- MACD 副图渲染（G155；G209 两条线可选；G221 恢复） ----------------
+     * 画：**零轴 + 快线（MACD 线）+ 慢线（信号线）**，两条线各自受 lineOn / sigOn 控制；
+     * 不画柱状图。值域只按**显示中的线**在可见区间内的极值算（并把 0 括进来），
+     * 平移 / 缩放时副图自动重新适配。线宽固定 1px。 */
     _macdPaneDraw: function () {
       var mp = this.macdPane;
       if (!mp) return;
@@ -1328,18 +1241,22 @@
       var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
       var i, v;
-      /* 两个色在函数入口一次解析（G157）：面板改色只写 macd.col，绘制侧不再有第二份常量。 */
       var cLine = this.macdLineColor();
-      var cZero = this.macdZeroColor();          // 零轴（G162）：col.zero 为空＝跟随轴线色
+      var cSig = this.macdSigColor();
+      var cZero = this.macdZeroColor();
+      var showLine = !!this.macd.lineOn, showSig = !!this.macd.sigOn;
 
-      /* ① 值域：可见区间内快线的极值，并把 0 括进来 */
+      /* ① 值域：显示中的线在可见区间内的极值，并把 0 括进来 */
       var lo = 0, hi = 0, any = false;
       for (i = i0; i <= i1; i++) {
-        v = seq.macd[i];
-        if (v == null || !isFinite(v)) continue;
-        any = true;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
+        if (showLine) {
+          v = seq.macd[i];
+          if (v != null && isFinite(v)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v; }
+        }
+        if (showSig) {
+          v = seq.signal[i];
+          if (v != null && isFinite(v)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v; }
+        }
       }
       if (!any) { lo = -1; hi = 1; }
       if (hi - lo < 1e-9) {
@@ -1358,8 +1275,7 @@
       ctx.rect(mp.x, mp.y, mp.w, mp.h);
       ctx.clip();
 
-      /* ② 零轴：那条「在零轴上方 / 下方」的界线永远看得见。
-       *    G162：颜色由面板的「零轴」色槽决定（默认＝轴线色，与从前一致）。 */
+      /* ② 零轴 */
       ctx.strokeStyle = cZero;
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
@@ -1368,21 +1284,24 @@
       ctx.moveTo(mp.x, yz); ctx.lineTo(mp.x + mp.w, yz);
       ctx.stroke();
 
-      /* ③ MACD 线（快线）：颜色上面已解析好（cLine 的「自动」按底色亮度取，
-       *    深底提亮成 #42a5f5，否则 #2962ff 会糊进背景）。 */
-      ctx.strokeStyle = cLine;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      var started = false;
-      for (i = i0; i <= i1; i++) {
-        var w = seq.macd[i];
-        if (w == null || !isFinite(w)) { started = false; continue; }
-        var xx = self.x(i), yy = yOf(w);
-        if (!started) { ctx.moveTo(xx, yy); started = true; }
-        else ctx.lineTo(xx, yy);
-      }
-      ctx.stroke();
+      /* ③ 两条线：各自按显示开关画 */
+      var drawSeries = function (arr, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        var started = false;
+        for (var j = i0; j <= i1; j++) {
+          var w = arr[j];
+          if (w == null || !isFinite(w)) { started = false; continue; }
+          var xx = self.x(j), yy = yOf(w);
+          if (!started) { ctx.moveTo(xx, yy); started = true; }
+          else ctx.lineTo(xx, yy);
+        }
+        ctx.stroke();
+      };
+      if (showLine) drawSeries(seq.macd, cLine);
+      if (showSig) drawSeries(seq.signal, cSig);
       ctx.restore();
 
       /* ④ 右侧轴栏读数 + 与主图之间的 1px 分隔线 */
@@ -1393,7 +1312,7 @@
       ctx.textAlign = 'left';
       for (var t = start, guard = 0; t <= hi + 1e-9 && guard < 40; t += step, guard++) {
         var ty = yOf(t);
-        if (ty < mp.y + 8 || ty > mp.y + mp.h - 2) continue;   // 贴边的读数不画，免得压到分隔线
+        if (ty < mp.y + 8 || ty > mp.y + mp.h - 2) continue;
         ctx.fillText(this._fmtInd(t, step), mp.x + mp.w + 7, ty);
       }
       ctx.restore();
@@ -1445,11 +1364,8 @@
       if (cut > 0) { ctx.save(); ctx.beginPath(); ctx.rect(cut, 0, this.w - cut, this.h); ctx.clip(); }
       this._candles(pp);
       this._emaLine(pp);
-      /* ZigZag（G183 起）：叠在 K 线与均线之上、画线层之下 —— 它是指标，不是画线。 */
-      this._zzDraw(pp);
-      /* MACD 副图（G155）：同样在 leftCut 裁剪里 —— 左侧留白区内不画任何行情内容。
-       * 放在均线之后：两个 pane 互不重叠，先后只影响同一帧里的绘制顺序。 */
-      this._macdPaneDraw();
+      this._bosDraw(pp);               // G224：BOS / CHoCH 结构线（压在均线之上、画线与持仓之下）
+      this._macdPaneDraw();            // G221：MACD 副图（零轴 + 快线 + 慢线）
       if (this.overlaysRender) this.overlaysRender(ctx, this);
       if (this.drawingsRender) this.drawingsRender(ctx, this);
       if (cut > 0) ctx.restore();
@@ -1690,9 +1606,8 @@
       ctx.beginPath(); ctx.moveTo(x, pl.y); ctx.lineTo(x, pl.y + pl.h); ctx.stroke();
       ctx.restore();
 
-      /* 数值标签（G155）：主图区报价格、MACD 副图区报该处的指标读数 ——
-       * 两个 pane 的纵轴不是同一个坐标系，若在副图里照报「价格」，
-       * priceAt() 会给出远超区间的胡话（比如负几千）。 */
+      /* 数值标签（G155 / G221）：主图区报价格、MACD 副图区报该处的指标读数 ——
+       * 两个 pane 的纵轴不是同一个坐标系，若在副图里照报「价格」会给出远超区间的胡话。 */
       var mp = this.macdPane;
       var lp;
       if (mp && m.y >= mp.y) {
