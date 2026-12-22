@@ -142,8 +142,10 @@
              ★ 2026-12-21（G212）：按用户要求恢复 MACD 快捷芯片（#macdQuick 四件套，紧随 EMA 后）；
                同日 G213 按用户要求「删掉MACD」—— 副图连同这颗芯片整套删除 ⇒ 图例只回 EMA 一颗；
              ★ 2026-12-22（G221）：按用户「把macd指标加回来」恢复 MACD 副图 ⇒ #macdQuick 四件套一起回来
-               （紧随 EMA 之后，外壳同时挂 lg-ema lg-macd；文案恒为 MACD，只做副图开 / 关）。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-ema-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-ema-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-ema-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-ema lg-macd" id="macdQuick" data-page-node-id="macdQuickG2210001"><button class="lg-ema-btn" id="btnMacdQuick" type="button" title="MACD 副图：显示 / 隐藏（周期与颜色在「指标」面板里调）" data-page-node-id="macdQBtnG2210001"><span class="lg-ema-ic" id="macdQuickIc" data-page-node-id="macdQIcG2210001"></span><span class="lg-ema-tx" id="macdQuickTx" data-page-node-id="macdQTxG2210001">MACD</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+               （紧随 EMA 之后，外壳同时挂 lg-ema lg-macd；文案恒为 MACD，只做副图开 / 关）。
+             ★ 2026-12-22（G226）：按用户「删除MACD的快捷开关」⇒ #macdQuick 四件套整套删除，
+               图例只剩 #emaQuick 一颗芯片（MACD 副图开关只留在指标面板 MACD 组 #chkMacdOn）。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-ema-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-ema-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-ema-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
@@ -380,7 +382,7 @@
       <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="indModalMain0001">
-      <!-- ===== 指标分组（2026-11-27 重排，G162；G213 删 MACD；G221 恢复 MACD；G222 移除市场结构；G223 撤均线交叉 / 十字光标开关；G224 撤 MSS 换 BOS / CHoCH = 三组）=====
+      <!-- ===== 指标分组（2026-11-27 重排，G162；G213 删 MACD；G221 恢复 MACD；G222 移除市场结构；G223 撤均线交叉 / 十字光标开关；G224 撤 MSS 换 BOS / CHoCH；G225 MACD 加级别 = 三组）=====
            三组各占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
              · 折叠箭头（MACD 副图、EMA 均线、BOS / CHoCH 三组都有）：「默认收起」，点开才露参数。
                收起态只留一行组头 —— 打开面板先看到三条指标，而不是二十多行控件。
@@ -390,10 +392,11 @@
                EMA 那组的开关是「全部均线」的总闸，各条自己的勾选状态照样记着。
            颜色一律 22px 方形色块（原来铺满整列的长条太占地方），两列并排。
            原有的 id 与存档键都没动 —— 这里只换皮，指标算法 / 落盘 / 快捷键一概不碰。 -->
-      <!-- MACD 副图（G155 加入；G172 精简到「快线 + 零轴」；G209 加回慢线；G213 删；G221 恢复）：
+      <!-- MACD 副图（G155 加入；G172 精简到「快线 + 零轴」；G209 加回慢线；G213 删；G221 恢复；G225 加级别）：
            组头 = 折叠箭头 + 标题 + 副图开关；正文是参数三行 + 两颗线显示开关 + 三色槽：
-             · ind-r2 ×3：快线 / 慢线、振荡 MA / 信号 MA、信号 /（第四列空）；「信号」行只占前两列
-               （半宽输入框，与截图一致）；振荡 MA 与信号 MA 各自可选 EMA / SMA（默认 EMA）；
+             · ind-r2 ×3：快线 / 慢线、振荡 MA / 信号 MA、信号 / 级别（G225：级别下拉
+               #selMacdMul = 计算 MACD 的 K 线周期；0 当前周期，选 5 分即 1 分图上看 5 分 MACD）；
+               振荡 MA 与信号 MA 各自可选 EMA / SMA（默认 EMA）；
              · macd-row：显示快线（chkMacdLine）/ 显示慢线（chkMacdSig）两颗勾选；
              · ind-colors：三个 22px 色块两列排开（MACD 线 / 信号线 一行、零轴 一行）。
            ★ 不画柱状图 ⇒ 没有四档柱色槽；RSI 仍不在（G213 删后未恢复）。 -->
@@ -425,6 +428,8 @@
           <div class="ind-grid ind-r2" data-page-node-id="indMacdGridSig001">
             <label for="inpMacdSig" data-page-node-id="indMacdLbG00001">信号</label>
             <input type="number" id="inpMacdSig" class="ind-num" min="1" max="400" step="1" data-page-node-id="indMacdInSig001">
+            <label for="selMacdMul" data-page-node-id="indMacdLbMul0001">级别</label>
+            <select id="selMacdMul" class="ind-num ema-lv" title="MACD 按哪个周期的 K 线计算（例如 1 分图选 5 分 = 5 分钟级别 MACD）" data-page-node-id="indMacdSelMul01"></select>
           </div>
           <div class="macd-row" data-page-node-id="indMacdRow0001">
             <label class="chk" data-page-node-id="indMacdRowL0001"><input type="checkbox" id="chkMacdLine" data-page-node-id="indMacdLineChk01"><span data-page-node-id="indMacdLineTxt01">显示快线</span></label>

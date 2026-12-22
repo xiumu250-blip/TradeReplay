@@ -599,19 +599,7 @@
       },
       setMacdConfig: function (patch) { return macdPatch(patch || {}); },
       macdReset: function () { return macdResetAll(); },
-      /* 左上角 MACD 快捷芯片（G212 加 / G213 删 / G221 恢复）：
-       * macdQuick 读出芯片**当前呈现的状态**（文案 / 亮暗 / 图标色），动作只有 quickToggle 一个，
-       * 走的与手点芯片是同一条路径（macdPatch），与面板 #chkMacdOn 同一个存档键。 */
-      get macdQuick() {
-        var box = $('macdQuick');
-        return {
-          text: MACD_QUICK_TEXT, on: !!macdConf.on,
-          cls: (box && box.className) ? String(box.className) : '',
-          icColor: ($('macdQuickIc') && $('macdQuickIc').style) ? String($('macdQuickIc').style.background || '') : ''
-        };
-      },
-      macdQuickToggle: function () { return macdQuickToggle(); },
-      macdQuickSync: function () { return macdQuickSync(); },
+      /* G226：左上角 MACD 快捷芯片连同 macdQuick* 句柄已删（副图开关只留面板 #chkMacdOn）。 */
       /* BOS / CHoCH 结构突破（G224，2026-12-22）：配置读写 + 当前结构事件（自动化据此核对线与条数）。 */
       bosConfig: function () { return bosRead(); },
       setBosConfig: function (patch) { return bosPatch(patch || {}); },
@@ -907,6 +895,7 @@
     applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
     chart.setData(state.data);
     emaRefresh();                          // 换了数据：每条均线按自己的级别重算（2026-11-13）
+    macdRefresh();                         // G225：MACD 按「级别」重算（跨级别序列跟着新数据换）
     bosRefresh();                          // G224：BOS / CHoCH 结构事件跟着新数据重算（闭合K线 = state.fullData）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.limitAnchor = state.startIdx;   // 可查看下限锚定回放起点（见 syncChart 注释）
@@ -964,6 +953,7 @@
     remapDrawings(oldFull, prevMul);
     chart.setData(state.data);
     emaRefresh();                          // 切了周期：「跟随当前周期」的那几条要按新周期重算
+    macdRefresh();                         // G225：MACD 级别判定跟着新周期重（跨级别序列仍按绝对毫秒算）
     bosRefresh();                          // G224：BOS / CHoCH 也按新周期重算（它读的就是当前周期的闭合K线）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.cw = prevCw;                     // 保住用户的横向缩放（setData 会重置为 9）
@@ -7840,7 +7830,7 @@
 
   /* 【2026-10-10 移除】bindKeyModal() / closeKeyModal() —— 「快捷键」设置弹窗已整体删除。 */
 
-  /* ================= MACD 副图（2026-11-25 G155 加入；G172 精简；G209 加回慢线；G221 恢复）=================
+  /* ================= MACD 副图（2026-11-25 G155 加入；G172 精简；G209 加回慢线；G221 恢复；G225 加级别）=================
    * 需求原话（G221，2026-12-22）：「把macd指标加回来」—— 按 G209 的最后一版原样恢复：
    *   「把macd的慢线快线都加回来，改为可选显示与隐藏」⇒ 副图 = 零轴 + 快线（MACD 线）+ 慢线（信号线），
    *   两条线各有显示开关（lineOn / sigOn），可以只留其中一条，也可以两条都关（只剩零轴）。
@@ -7848,11 +7838,14 @@
    *   快线 12 / 慢线 26 / 信号 9；振荡 MA 与信号 MA 各自可选 EMA / SMA（默认都是 EMA）；
    *   macd = maFast − maSlow；signal = MA(macd, sig, sigType)。
    * ★ 不画柱状图、不算 hist（G172 删掉后不再恢复）：chart 侧零 fillRect。
-   * 分工与均线一致：**参数 / 读档 / 落盘 / 面板 / 左上角芯片**都在这里，**计算与绘制**在 chart.js
+   * 分工与均线一致：**参数 / 读档 / 落盘 / 面板**都在这里，**计算与绘制**在 chart.js
    *   （chart._macdSeq 算快线 + 慢线、chart._macdPaneDraw 画副图）。chart 只认一个 macd 对象：
-   *     { on, fast, slow, sig, sigType, osc, lineOn, sigOn, col: { line, sig, zero } }
-   * ★ 只算**当前周期**：MACD 的语义就是「同一级别上两条均线之差」，跨级别混合没有意义，
-   *   所以均线那套「级别 ms」字段在这里刻意不提供。
+   *     { on, fast, slow, sig, sigType, osc, ms, lineOn, sigOn, col: { line, sig, zero }, level }
+   * ★ G225（2026-12-22）：按用户「允许设置MACD周期，可以在一分钟图表上看五分钟的MACD」
+   *   新增「级别」字段 ms（与均线同一套语义：0 = 跟随当前周期；正数 = 固定按该级别（绝对毫秒）的 K 线算）。
+   *   跨级别时由 app 侧把 rawData 聚合到目标级别、算好快线 / 慢线（macdLvSeqFor），
+   *   连同 starts / ends 交给 chart；chart 仍按「已播放的基K边界」采样到每根显示K，
+   *   回放前沿不偷看未来。级别 = 当前周期时走 chart 原算路（逐字不变）。
    * ★ 存档键 kline_macd_v1：只认白名单字段、坏值一律回落默认 —— 老档里残留的四个柱色键
    *   读进来会被 macdColNorm 的白名单直接丢掉，不报错、不影响这三色。
    * ★ 默认**关**：加的是能力不是占地。关着时 pricePane 与从前逐像素一致；
@@ -7860,6 +7853,7 @@
   var MACD_KEY = 'kline_macd_v1';
   var MACD_DEFAULTS = {
     on: false, fast: 12, slow: 26, sig: 9, sigType: 'ema', osc: 'ema',
+    ms: 0,                            // G225：级别（0 = 跟随当前周期；正数 = 固定按该级别算，如 300000 = 5 分）
     lineOn: true, sigOn: true
   };
   var MACD_INT_MIN = 1;
@@ -7888,6 +7882,7 @@
   var macdConf = {
     on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
     sig: MACD_DEFAULTS.sig, sigType: MACD_DEFAULTS.sigType, osc: MACD_DEFAULTS.osc,
+    ms: MACD_DEFAULTS.ms,
     lineOn: MACD_DEFAULTS.lineOn, sigOn: MACD_DEFAULTS.sigOn,
     /* 初值直接写字面量：此刻 HEX6（normHex 依赖的 var）还没赋值，走归一化会炸 ——
      * 默认值本来全是合法值，不必过一遍校验。 */
@@ -7900,13 +7895,83 @@
     return clampNum(n, MACD_INT_MIN, max);
   }
   function macdMA(v, def) { return (v === 'sma') ? 'sma' : (v === 'ema' ? 'ema' : def); }
-  /* 把配置推给图表（切数据 / 切周期后不需要重推：chart 绑的是同一份 macd 对象，
-   * 序列缓存的 key 里带数据引用，换数据会自动重算） */
+  /* 级别归一（G225）：0 / 负数 / 非法值一律当「跟随当前周期」 */
+  function macdMsOf(v) {
+    var n = Math.round(Number(v));
+    return (isFinite(n) && n > 0) ? n : 0;
+  }
+  /* 级别下拉填充（G225）：选项与均线的「级别」共用 emaLevelOpts()（当前周期 + 各周期档位）；
+   * 存档里不在当前档位表的值补一个 option，避免控件与内存分叉（与 fillEmaLevel 同一做法）。 */
+  function fillMacdLevel(sel, ms) {
+    if (!sel) return;
+    var opts = emaLevelOpts(), html = '', has = false;
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i].ms === ms) has = true;
+      html += '<option value="' + opts[i].ms + '">' + opts[i].label + '</option>';
+    }
+    sel.innerHTML = html;
+    if (!has && ms > 0) {
+      var extra = window.document.createElement('option');
+      extra.value = String(ms);
+      extra.textContent = DataUtil.periodText(ms);
+      sel.appendChild(extra);
+    }
+    sel.value = String(ms || 0);
+  }
+  /* ---- 跨级别（G225）：MACD 按「级别」所选周期的 K 线计算，再交给图表采样到当前显示K ----
+   * 与均线同一套口径：目标级别 = ms（0 = 跟随当前周期）；目标K = aggNatural(rawData, specOf(m, base))；
+   * 在目标K的收盘价上按当前参数算快线 / 慢线（MA 递推直接复用 chart._maOn，与当前级别同口径）。
+   * starts / ends 一并交给 chart：回放前沿那个没走完的目标桶由 chart 按 baseLimit 退回上一桶，
+   * 不偷看未来。级别 == 当前周期（m === state.periodMul）时返回 null，走 chart 原算路。 */
+  var macdLvBarsCache = null;      // { raw, mul, bars }
+  var macdLvSeqCache = null;       // { raw, mul, key, seq }
+  function macdLvSeqFor() {
+    if (!macdConf.ms) return null;
+    var base = state.baseKInterval || 0;
+    if (!base) return null;
+    var m = Math.max(1, Math.round(macdConf.ms / base));
+    if (m === state.periodMul) return null;
+    var raw = state.rawData;
+    if (!raw || raw.length < 2) return null;
+    if (!chart || typeof chart._maOn !== 'function') return null;
+    var key = macdConf.fast + '|' + macdConf.slow + '|' + macdConf.sig + '|' +
+      macdConf.osc + '|' + macdConf.sigType;
+    if (macdLvSeqCache && macdLvSeqCache.raw === raw && macdLvSeqCache.mul === m && macdLvSeqCache.key === key)
+      return macdLvSeqCache.seq;
+    var bars;
+    if (macdLvBarsCache && macdLvBarsCache.raw === raw && macdLvBarsCache.mul === m) bars = macdLvBarsCache.bars;
+    else {
+      bars = DataUtil.aggNatural(raw, DataUtil.specOf(m, base));
+      macdLvBarsCache = { raw: raw, mul: m, bars: bars };
+    }
+    var n = bars ? bars.length : 0, i, seq = null;
+    if (n >= 2) {
+      var closes = new Array(n), starts = new Array(n), ends = new Array(n);
+      for (i = 0; i < n; i++) {
+        closes[i] = bars[i].c;
+        starts[i] = (bars[i]._s != null) ? bars[i]._s : i;
+        ends[i] = ((bars[i]._e != null) ? bars[i]._e : i + 1) - 1;
+      }
+      var mf = chart._maOn(closes, macdConf.fast, macdConf.osc);
+      var ms = chart._maOn(closes, macdConf.slow, macdConf.osc);
+      var macd = new Array(n);
+      for (i = 0; i < n; i++) macd[i] = (mf[i] == null || ms[i] == null) ? null : mf[i] - ms[i];
+      var signal = chart._maOn(macd, macdConf.sig, macdConf.sigType);
+      seq = { mul: m, macd: macd, signal: signal, starts: starts, ends: ends };
+    }
+    macdLvSeqCache = { raw: raw, mul: m, key: key, seq: seq };
+    return seq;
+  }
+  /* 换数据 / 切周期后重推（「级别 = 当前周期」这一档走不走跨级别路取决于当前周期的倍数） */
+  function macdRefresh() { macdApply(); syncMacdUI(); }
+  /* 把配置推给图表（切数据 / 切周期后会经 macdRefresh 再推一次；跨级别序列 status 也在里面） */
   function macdApply() {
     if (!chart || !chart.setMACD) return macdConf;
     chart.setMACD({
       on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
       sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
+      ms: macdConf.ms,             // G225：级别（0 = 跟随当前周期）
+      level: macdLvSeqFor(),       // G225：跨级别序列（级别 = 当前周期时为 null，chart 走原算路）
       lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
       col: macdConf.col            // 每次传副本语义：chart 侧自己拷进 macd.col，不共享引用
     });
@@ -7918,6 +7983,7 @@
       localStorage.setItem(MACD_KEY, JSON.stringify({
         on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
         sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
+        ms: macdConf.ms,
         lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
         col: macdConf.col
       }));
@@ -7938,6 +8004,8 @@
       sig: macdInt(o.sig, MACD_DEFAULTS.sig, MACD_SIG_MAX),
       sigType: macdMA(o.sigType, MACD_DEFAULTS.sigType),
       osc: macdMA(o.osc, MACD_DEFAULTS.osc),
+      /* G225：级别（老档没有 ms ⇒ 0 = 跟随当前周期，行为与加级别之前一致） */
+      ms: macdMsOf(o.ms),
       lineOn: (typeof o.lineOn === 'boolean') ? o.lineOn : MACD_DEFAULTS.lineOn,
       sigOn: (typeof o.sigOn === 'boolean') ? o.sigOn : MACD_DEFAULTS.sigOn,
       /* 老存档没有 col 字段 ⇒ 三色都走「自动」；有的话逐键归一化，
@@ -7956,6 +8024,7 @@
     if (patch.sig != null) macdConf.sig = macdInt(patch.sig, macdConf.sig, MACD_SIG_MAX);
     if (patch.sigType != null) macdConf.sigType = macdMA(patch.sigType, macdConf.sigType);
     if (patch.osc != null) macdConf.osc = macdMA(patch.osc, macdConf.osc);
+    if (patch.ms != null) macdConf.ms = macdMsOf(patch.ms);
     if (patch.lineOn != null) macdConf.lineOn = !!patch.lineOn;
     if (patch.sigOn != null) macdConf.sigOn = !!patch.sigOn;
     if (patch.col && typeof patch.col === 'object') {
@@ -7977,6 +8046,7 @@
     return {
       on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
       sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
+      ms: macdConf.ms,
       lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
       col: macdColNorm(macdConf.col)
     };
@@ -7989,6 +8059,7 @@
     if ($('inpMacdSig')) $('inpMacdSig').value = String(macdConf.sig);
     if ($('selMacdOsc')) $('selMacdOsc').value = macdConf.osc;
     if ($('selMacdSigType')) $('selMacdSigType').value = macdConf.sigType;
+    fillMacdLevel($('selMacdMul'), macdConf.ms);   // G225：级别下拉（选项跟着当前数据集的周期档位）
     if ($('chkMacdLine')) $('chkMacdLine').checked = !!macdConf.lineOn;
     if ($('chkMacdSig')) $('chkMacdSig').checked = !!macdConf.sigOn;
     /* 三个色槽：值一律来自 macdConf.col；是「自动」时，色槽显示**此刻真正画出来的那个色**
@@ -8004,13 +8075,13 @@
         : (macdConf.col.zero || '#2a2e39');
       else el.value = macdConf.col[ck];
     }
-    macdQuickSync();                 // G212 / G221：左上角那颗芯片与面板同一个状态，一起回填
     return macdConf;
   }
   function macdResetAll() {
     macdConf = {
       on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
       sig: MACD_DEFAULTS.sig, sigType: MACD_DEFAULTS.sigType, osc: MACD_DEFAULTS.osc,
+      ms: MACD_DEFAULTS.ms,
       lineOn: MACD_DEFAULTS.lineOn, sigOn: MACD_DEFAULTS.sigOn,
       col: macdColNorm(MACD_COL_DEFAULTS)
     };
@@ -8026,7 +8097,7 @@
    *   均线交叉亮点与十字光标高低点已随 G223 改为恒开，不再占面板条目）。
    * ★ G213（2026-12-21）：MACD 副图整体删除（G155 加入 → G172 精简 → G209 加回慢线 → G213 删）；
    * ★ G221（2026-12-22）：按用户「把macd指标加回来」恢复 —— 副图计算 / 绘制 / 高度分配（chart.js）、
-   *   面板 MACD 组、左上角 MACD 芯片、存档键 'kline_macd_v1' 一起回来；参数与 G209 同口径。
+   *   面板 MACD 组、存档键 'kline_macd_v1' 一起回来；参数与 G209 同口径。G226 删掉左上角 MACD 芯片，开关只在面板。
    * 均线（EMA）每一项都**即时生效**并立刻写进 'kline_ema_v1'，下次打开自动恢复；
    *   读取时只认白名单字段、非法值一律回落到默认，坏档不会把图表弄坏。
    *   每行颜色用原生取色控件（点开是方格调色板），值写进 it.color 一个字段。 */
@@ -8284,42 +8355,10 @@
     return emaQuickShown();
   }
 
-  /* ---------------- 图表左上角 MACD 快捷开关（G212 加；G213 删；G221 恢复）----------------
-   * 图例里紧接 EMA 芯片挂一颗 MACD 芯片，只有一颗键、只做一件事：MACD 副图开 / 关。
-   *   · 点它 = macdPatch({ on: !macdConf.on }) —— 与面板 #chkMacdOn 是**同一条通道、同一个存档键**
-   *     （kline_macd_v1），不新增模型字段、不另开一套逻辑。
-   *   · 文案恒为「MACD」；图标取快线实际生效色（chart.macdLineColor()），关掉时清掉内联色退回暗灰。
-   * ★ 图例整体 pointer-events:none，芯片靠 CSS 的 .legend .lg-ema 单独开 auto。 */
-  var MACD_QUICK_TEXT = 'MACD';
-  function macdQuickSync() {
-    var on = !!macdConf.on;
-    var box = $('macdQuick');
-    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
-    var t = $('macdQuickTx');
-    if (t && t.textContent !== MACD_QUICK_TEXT) t.textContent = MACD_QUICK_TEXT;
-    var ic = $('macdQuickIc');
-    if (ic && ic.style) {
-      var col = (chart && chart.macdLineColor) ? chart.macdLineColor() : (macdConf.col.line || '#42a5f5');
-      ic.style.background = on ? col : '';
-    }
-    return on;
-  }
-  /* 一键：副图开着 → 关；关着 → 开（走与面板开关同一条 macdPatch） */
-  function macdQuickToggle() {
-    return macdPatch({ on: !macdConf.on }).on;
-  }
-  var macdQuickBound = false;
-  function bindMacdQuick() {
-    macdQuickSync();                                 // 首屏先把芯片与模型对齐
-    if (macdQuickBound) return macdConf.on;
-    macdQuickBound = true;
-    var main = $('btnMacdQuick');
-    if (main) main.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      macdQuickToggle();
-    };
-    return macdConf.on;
-  }
+  /* ---------------- 图表左上角 MACD 快捷开关已删（G212 加 / G213 删 / G221 恢复 / G226 删）--------
+   * 2026-12-22 G226：按用户「删除MACD的快捷开关」⇒ 芯片 #macdQuick 四件套、MACD_QUICK_TEXT、
+   *   macdQuickSync / macdQuickToggle / bindMacdQuick 与对外句柄 macdQuick* 整套撤掉；
+   *   MACD 副图开关只留在指标面板 MACD 组 #chkMacdOn（仍走 macdPatch，同一个 kline_macd_v1）。 */
 
   /* ---------------- 均线交叉点亮点（2026-11-21 需求；G223 起恒开）----------------
    * 任意两条「正在显示」的均线相交处画一颗小亮点，一眼能看出交叉发生在哪。
@@ -8789,7 +8828,6 @@
   }
   function bindIndicatorModal() {
     macdLoad();                                 // G221：恢复 MACD 副图的配置（无存档则关着、12/26/9、两条线都显示）
-    bindMacdQuick();                            // G212 / G221：左上角 MACD 快捷芯片接上（含首屏回填）
     emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
     bindEmaQuick();                             // G171：左上角那颗均线快捷开关接上（含首屏回填）
     bosLoad();                                  // G224：BOS / CHoCH 的配置（无档 = 出厂默认：关闭）
@@ -8820,8 +8858,8 @@
     if ($('btnFoldBos')) { $('btnFoldBos').onclick = function () { indFoldToggle('bos'); }; }
 
 
-    /* ---- MACD 副图（G221 恢复；口径同 G209）：开关 + 快线 / 慢线 / 信号三个周期 +
-     *      振荡 MA / 信号 MA 两个下拉 + 两颗线显示开关 + 三个色槽 ----
+    /* ---- MACD 副图（G221 恢复；口径同 G209；G225 加级别）：开关 + 快线 / 慢线 / 信号三个周期 +
+     *      振荡 MA / 信号 MA / 级别 三个下拉 + 两颗线显示开关 + 三个色槽 ----
      * 和均线同一套手感：输入过程中就生效（所见即所得），空框 / 半成品数字先不写，
      * 失焦时用钳制值回填 —— 所以输入框里永远不会留下 0 / NaN / 超界的值。 */
     if ($('chkMacdOn')) {
@@ -8854,6 +8892,13 @@
     if ($('selMacdSigType')) {
       $('selMacdSigType').addEventListener('change', function () {
         macdPatch({ sigType: this.value });
+        releasePickFocus(this);                        // G204
+      });
+    }
+    /* G225：MACD 级别下拉（0 = 当前周期；选 5 分即在一分钟图上算 5 分钟级别的 MACD） */
+    if ($('selMacdMul')) {
+      $('selMacdMul').addEventListener('change', function () {
+        macdPatch({ ms: parseFloat(this.value) || 0 });
         releasePickFocus(this);                        // G204
       });
     }

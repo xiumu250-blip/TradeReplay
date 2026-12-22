@@ -170,9 +170,12 @@
      * 不画柱状图、不算 hist（G172 删掉、未恢复）。
      * 序列只算**当前周期**（MACD 语义就是同一级别两条均线之差），全量算、只画到 maxIndex 以内 ——
      * 回放看不到未来。on 默认 false；关着时 pricePane 与「从来没有过 MACD」逐像素一致。
-     * 三色可配：line 快线 / sig 慢线 / zero 零轴，默认 ''＝自动（按底色亮度取，见 macd*Color）。 */
+     * 三色可配：line 快线 / sig 慢线 / zero 零轴，默认 ''＝自动（按底色亮度取，见 macd*Color）。
+     * ★ G225（2026-12-22）：新增「级别」字段 ms（0 = 跟随当前周期；正数 = 固定按该级别算，
+     *   如 300000 = 5 分）与跨级别序列 level（app 算好并推来：{ mul, macd, signal, starts, ends }）。 */
     this.macd = {
       on: false, fast: 12, slow: 26, sig: 9, sigType: 'ema', osc: 'ema',
+      ms: 0, level: null,
       lineOn: true, sigOn: true,
       col: { line: '', sig: '', zero: '' }
     };
@@ -647,49 +650,58 @@
      *   没收完（回放前沿还在它里面）就退回 k−1，且 t 会被钳到 1 → 前沿保持最后一格的平段。
      * 两个端点都是「已经收完」的桶，所以仍然只用 baseLimit 以内的收盘，不偷看未来。
      * 没给 vals 时退回「当前级别序列」（老用法 / 图表独立实例）。 */
-    _emaValAt: function (item, j) {
-      if (!item) return null;
-      var bar = this.data[j];
-      if (!bar) return null;
+    /* 跨级别取值（G225 从 _emaValAt 抽出；均线与 MACD 共用同一套采样口径）：
+     * 第 j 根显示K线上，取目标级别序列 vals[starts/ends] 的值。
+     *   bi = min(该桶最后一根基K, baseLimit) − 1 → 二分找 bi 落在哪个目标桶 k；
+     *   桶 k 未收完（ends[k] >= cap）退回 k−1；在 (ends[k−1], vals[k−1]) 与 (ends[k], vals[k])
+     *   之间按 bi 线性过渡（G114 平滑口径，全是已收完的桶，不偷看未来）。
+     * 调用方保证 vals / starts / ends 是数组；返回 null 表示这一段没有值。 */
+    _lvValAt: function (vals, starts, ends, bar, j) {
+      if (!bar || !vals || !starts || !ends) return null;
       /* cap = 已播放的基K根数；Infinity 表示整段数据都算「已发生」（日界为 all） */
       var cap = (this.baseLimit == null || !isFinite(this.baseLimit)) ? Infinity : this.baseLimit;
       var end = (bar._e != null) ? bar._e : (j + 1);
       var lim = Math.min(end, cap);
       var bi = Math.floor(lim) - 1;
       if (bi < 0) return null;
-      var starts = item.starts, vals = item.vals;
-      if (starts && starts.length && vals && vals.length >= starts.length) {
-        var lo = 0, hi = starts.length - 1, k = -1;
-        while (lo <= hi) {
-          var mid = (lo + hi) >> 1;
-          if (starts[mid] <= bi) { k = mid; lo = mid + 1; } else hi = mid - 1;
-        }
+      if (!(starts.length && vals.length >= starts.length)) return null;
+      var lo = 0, hi = starts.length - 1, k = -1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (starts[mid] <= bi) { k = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      if (k < 0) return null;
+      /* ★ 平滑口径（G114）：两端只能用「已经收完」的目标K。
+       *   ends[k] >= cap 说明第 k 根目标K还在走，它的收盘价根本没发生 —— 退回 k−1。
+       *   接着在 ends[k−1] → ends[k] 之间按 bi 线性过渡：同一桶内的几根低级别K
+       *   连成一条斜坡（不再是没有过渡的台阶）。
+       *   回放前沿那一桶尚未收完，bi 超出 ends[k−1] 后 t 被钳到 1，最右一格保持平段；
+       *   等它收完，那一段才回填成斜坡 —— 全程只看 cap 以内的收盘。
+       *   历史（2026-11-13 修）：更早是「按截至本根的收盘递推补一步」(c − prev) × α + prev，
+       *   每根低级别K都把上一根高级别均线往现价拉 9.5%，抖成锯齿 + 前沿尖刺。 */
+      if (ends.length > k && ends[k] >= cap) {
+        k -= 1;
         if (k < 0) return null;
-        /* ★ 平滑口径（G114）：两端只能用「已经收完」的目标K。
-         *   ends[k] >= cap 说明第 k 根目标K还在走，它的收盘价根本没发生 —— 退回 k−1。
-         *   接着在 ends[k−1] → ends[k] 之间按 bi 线性过渡：同一桶内的几根低级别K
-         *   连成一条斜坡（不再是没有过渡的台阶）。
-         *   回放前沿那一桶尚未收完，bi 超出 ends[k−1] 后 t 被钳到 1，最右一格保持平段；
-         *   等它收完，那一段才回填成斜坡 —— 全程只看 cap 以内的收盘。
-         *   历史（2026-11-13 修）：更早是「按截至本根的收盘递推补一步」(c − prev) × α + prev，
-         *   每根低级别K都把上一根高级别均线往现价拉 9.5%，抖成锯齿 + 前沿尖刺。 */
-        var ends = item.ends;
-        if (ends && ends.length > k && ends[k] >= cap) {
-          k -= 1;
-          if (k < 0) return null;
-        }
-        var e0 = (ends && k > 0) ? ends[k - 1] : null;
-        var e1 = (ends && ends.length > k) ? ends[k] : null;
-        var a = (k > 0) ? vals[k - 1] : null;
-        var b = vals[k];
-        if (e0 != null && e1 != null && e1 > e0 && a != null && b != null &&
-            isFinite(a) && isFinite(b)) {
-          var t = (bi - e0) / (e1 - e0);
-          if (t <= 0) return a;
-          if (t >= 1) return b;
-          return a + (b - a) * t;
-        }
-        return b;
+      }
+      var e0 = (k > 0) ? ends[k - 1] : null;
+      var e1 = (ends.length > k) ? ends[k] : null;
+      var a = (k > 0) ? vals[k - 1] : null;
+      var b = vals[k];
+      if (e0 != null && e1 != null && e1 > e0 && a != null && b != null &&
+          isFinite(a) && isFinite(b)) {
+        var t = (bi - e0) / (e1 - e0);
+        if (t <= 0) return a;
+        if (t >= 1) return b;
+        return a + (b - a) * t;
+      }
+      return b;
+    },
+    _emaValAt: function (item, j) {
+      if (!item) return null;
+      var bar = this.data[j];
+      if (!bar) return null;
+      if (item.starts && item.starts.length && item.vals && item.vals.length >= item.starts.length) {
+        return this._lvValAt(item.vals, item.starts, item.ends, bar, j);
       }
       if (item.mul) return null;              // 跨级别但没有预算好的序列 → 宁可不画
       return this._emaSeries(item.len)[j];
@@ -763,8 +775,23 @@
       for (i = s0 + p; i < n; i++) out[i] = (src[i] - out[i - 1]) * mult + out[i - 1];
       return out;
     },
+    /* G225：跨级别序列是否生效（app 推来 level 且级别不是当前周期） */
+    _macdLvActive: function () {
+      var m = this.macd;
+      return !!(m && m.ms > 0 && m.level && m.level.macd && m.level.signal && m.level.starts && m.level.ends);
+    },
+    /* 跨级别时第 j 根显示K上的 MACD 取值（which: 'macd' 快线 / 'signal' 慢线） */
+    _macdLvValAt: function (which, j) {
+      var lv = this.macd && this.macd.level;
+      if (!lv) return null;
+      var bar = this.data[j];
+      if (!bar) return null;
+      var vals = (which === 'signal') ? lv.signal : lv.macd;
+      return this._lvValAt(vals, lv.starts, lv.ends, bar, j);
+    },
     /* MACD 序列（带缓存）：参数没变、数据没换、根数没变就直接复用。
-     * G209 起多算一条 signal（慢线）；不画柱状图、不算 hist。 */
+     * G209 起多算一条 signal（慢线）；不画柱状图、不算 hist。
+     * ★ G225：级别 = 当前周期时（或没有跨级别序列）走这里；跨级别走 _macdLvValAt。 */
     _macdSeq: function () {
       var d = this.macd || {};
       var fast = clamp(Math.round(d.fast || 12), 1, 400);
@@ -803,6 +830,7 @@
       if (!this.macd) {
         this.macd = {
           on: false, fast: 12, slow: 26, sig: 9, sigType: 'ema', osc: 'ema',
+          ms: 0, level: null,
           lineOn: true, sigOn: true, col: { line: '', sig: '', zero: '' }
         };
       }
@@ -814,6 +842,12 @@
       if (opt.sig != null && isFinite(opt.sig)) m.sig = clamp(Math.round(opt.sig), 1, 400);
       if (typeof opt.osc === 'string') m.osc = (opt.osc === 'sma') ? 'sma' : 'ema';
       if (typeof opt.sigType === 'string') m.sigType = (opt.sigType === 'sma') ? 'sma' : 'ema';
+      /* G225：级别（非负毫秒；0 = 跟随当前周期）与跨级别序列（app 推来的目标级别数组） */
+      if (opt.ms != null && isFinite(opt.ms)) m.ms = Math.max(0, Math.round(opt.ms));
+      if (opt.level !== undefined) {
+        var lv = opt.level;
+        m.level = (lv && typeof lv === 'object' && lv.macd && lv.signal && lv.starts && lv.ends) ? lv : null;
+      }
       if (opt.lineOn != null) m.lineOn = !!opt.lineOn;
       if (opt.sigOn != null) m.sigOn = !!opt.sigOn;
       if (opt.col && typeof opt.col === 'object') {
@@ -1237,7 +1271,13 @@
       var mp = this.macdPane;
       if (!mp) return;
       var ctx = this.ctx, self = this;
-      var seq = this._macdSeq();
+      /* G225：跨级别时逐根从目标级别序列采样（_macdLvValAt），否则用当前级别的 _macdSeq */
+      var cross = this._macdLvActive();
+      var seq = cross ? null : this._macdSeq();
+      var lineAt = cross ? function (j) { return self._macdLvValAt('macd', j); }
+        : function (j) { return seq.macd[j]; };
+      var sigAt = cross ? function (j) { return self._macdLvValAt('signal', j); }
+        : function (j) { return seq.signal[j]; };
       var i0 = this.firstVisibleIndex();
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
       var i, v;
@@ -1250,11 +1290,11 @@
       var lo = 0, hi = 0, any = false;
       for (i = i0; i <= i1; i++) {
         if (showLine) {
-          v = seq.macd[i];
+          v = lineAt(i);
           if (v != null && isFinite(v)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v; }
         }
         if (showSig) {
-          v = seq.signal[i];
+          v = sigAt(i);
           if (v != null && isFinite(v)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v; }
         }
       }
@@ -1284,15 +1324,15 @@
       ctx.moveTo(mp.x, yz); ctx.lineTo(mp.x + mp.w, yz);
       ctx.stroke();
 
-      /* ③ 两条线：各自按显示开关画 */
-      var drawSeries = function (arr, color) {
+      /* ③ 两条线：各自按显示开关画（取值函数 lineAt / sigAt：同级直读数组，跨级逐根采样） */
+      var drawSeries = function (get, color) {
         ctx.strokeStyle = color;
         ctx.lineWidth = 1;
         ctx.setLineDash([]);
         ctx.beginPath();
         var started = false;
         for (var j = i0; j <= i1; j++) {
-          var w = arr[j];
+          var w = get(j);
           if (w == null || !isFinite(w)) { started = false; continue; }
           var xx = self.x(j), yy = yOf(w);
           if (!started) { ctx.moveTo(xx, yy); started = true; }
@@ -1300,8 +1340,8 @@
         }
         ctx.stroke();
       };
-      if (showLine) drawSeries(seq.macd, cLine);
-      if (showSig) drawSeries(seq.signal, cSig);
+      if (showLine) drawSeries(lineAt, cLine);
+      if (showSig) drawSeries(sigAt, cSig);
       ctx.restore();
 
       /* ④ 右侧轴栏读数 + 与主图之间的 1px 分隔线 */

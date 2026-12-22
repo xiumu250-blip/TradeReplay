@@ -235,8 +235,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    左上角只有一颗 EMA 芯片，只有一颗键、只做一件事：全部均线显示 / 隐藏
    （G171b：具体几根、各自周期颜色回指标面板调，这里不掺和）。
    ★ 沿革：MACD 芯片 G175 加过、G177 撤掉、G212（2026-12-21）恢复、同日 G213 随 MACD 副图整体删除、
-     G221（2026-12-22）随 MACD 副图恢复 ⇒ 两颗并排（EMA 在左、MACD 在右），
-     间距靠 .lg-macd 的 margin-left:-5px 从 9px 收到 4px（视觉上就是一组）。
+     G221（2026-12-22）随 MACD 副图恢复、G226（2026-12-22）按用户「删除MACD的快捷开关」再次撤掉
+     ⇒ 图例只剩这一颗 EMA 芯片，.lg-macd 的并排间距规则一并删掉。
    ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
      所以这里必须把 .lg-ema 重新打开 auto —— 否则芯片根本点不到。
      打开后芯片那一小块会吞掉鼠标事件（十字光标在那儿停住），
@@ -244,8 +244,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
 .legend .lg-ema{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
-/* 第二颗（MACD）紧贴 EMA 芯片：图例 gap 是 9px，这里收 -5px ⇒ 实际间距 4px */
-.legend .lg-macd{margin-left:-5px;}
 .lg-ema-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
