@@ -146,6 +146,16 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .main{flex:1;display:flex;min-height:0;}
 .chart-wrap{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--panel);position:relative;}
 .chart-wrap.fs{position:fixed;inset:0;z-index:60;}
+/* ---- 全屏背景防白闪（G230，2026-12-23）----
+   用户报「全屏时屏幕经常会白闪一下」。两处白底来源：
+     ① Chrome 的 UA 样式给全屏元素默认 background-color: white，全屏切换的过渡帧会露出来；
+     ② canvas 被重新赋 width/height 清空时的空帧（已由 chart.resize 幂等 + 铺底色修掉）。
+   这里把全屏元素与 ::backdrop 都压成页面深色底。色值写死：老版本 Chrome / WebKit 下
+   ::backdrop 不继承 :root 自定义属性，var() 会解析失败（#0f1320 = --panel、#0a0e15 = --bg）。 */
+.chart-wrap:fullscreen{background-color:#0f1320;}
+.chart-wrap:-webkit-full-screen{background-color:#0f1320;}
+.chart-wrap:fullscreen::backdrop{background-color:#0a0e15;}
+.chart-wrap:-webkit-full-screen::backdrop{background-color:#0a0e15;}
 /* ---- 全屏专用入口（2026-11-23 G147）----
    原生全屏（requestFullscreen）只渲染 fullscreen 元素及其子树，顶栏的「指标」按钮
    不在其中 ⇒ 全屏后指标面板彻底没有入口。工具栏里的备用按钮靠这两条规则只在该态出现，
@@ -483,8 +493,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .fav-rate{margin-left:5px;}
 .fav-rate.none{color:var(--text-mute);}
 .fav-member-list{margin-top:5px;border-top:1px solid var(--line-soft);padding-top:4px;}
-/* 成员条目 = 两段式：① 方向标签 + 盈亏点数 + 复盘画笔 + 移出按钮（单行不折）；② 备注（仅在已写备注时出现）。
-   2026-09-20 需求：历史交易的备注要在收藏夹里能看到、能展开收起、也能就地编辑，故备注独占一行。 */
+/* 成员条目 = 单行：方向标签 + 盈亏点数 + 移出按钮（不折行）；G231 起不再有复盘画笔与摘要行。 */
 .fav-member{
   display:flex;flex-direction:column;gap:1px;cursor:pointer;
   padding:2px 3px;border-radius:var(--radius-sm);
@@ -494,38 +503,9 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .fav-member-row{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;white-space:nowrap;}
 .fav-member-row .tag{flex:0 0 auto;}
 .fav-member-row .fav-pnl{margin-left:auto;font-weight:600;font-size:10.5px;font-variant-numeric:tabular-nums;}
-/* 成员行的「✎」画笔：在收藏夹里就地编辑该笔备注（与「历史」里的画笔是同一份数据）。
-   有备注时高亮（.on），编辑中反白（.editing），与历史卡片的画笔语义完全一致。 */
-.fav-rv-btn{
-  flex:0 0 auto;width:16px;height:16px;line-height:14px;padding:0;border:0;border-radius:3px;
-  background:transparent;color:var(--text-mute);font-size:10px;cursor:pointer;text-align:center;
-}
-.fav-rv-btn:hover{color:var(--accent);background:var(--panel-3);}
-.fav-rv-btn.on{color:var(--accent);}
-.fav-rv-btn.editing{color:#fff;background:var(--accent);}
-.fav-rv-btn.editing:hover{color:#fff;background:var(--accent);}
 /* （2026-09-22 交互改版）成员行的「⚑」归类按钮与 #favTagMenu 浮层已整体移除：
-   收藏夹里右键成员弹出与「历史」页签同一套 #histMenu，归类不再走旗子入口。 */
-/* 备注行（2026-09-22 交互改版）——缩进到方向标签右侧并以细竖线标示，**恒为 1 行收起显示**：
-   只有点击成员（备注文字也算点击成员）或点「✎」才打开编辑器，不再有只读展开 / 收起开关，
-   行尾箭头（.fav-note-caret）与 .clampable 实测逻辑已随之一并删除。
-   word-break:break-word 兜住超长英文/无空格串，绝不横向溢出 199px 的侧栏。 */
-.fav-member-rv{
-  display:flex;align-items:flex-start;gap:2px;
-  margin:0 0 1px 22px;padding-left:5px;border-left:2px solid var(--line);
-  cursor:pointer;user-select:none;
-}
-.fav-member-rv:hover{border-left-color:var(--text-mute);}
-.fav-member-rv:hover .fav-rv-txt{color:var(--text-dim);}
-.fav-rv-txt{
-  flex:1 1 auto;min-width:0;
-  font-size:10px;line-height:1.45;color:var(--text-dim);
-  white-space:normal;word-break:break-word;overflow-wrap:anywhere;
-  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;
-}
-/* 收藏夹侧的复盘入口：与历史侧 .rv-box 同款，只是嵌在成员条目的备注位置上 */
-.fav-rv-box{margin:1px 0 2px 22px;}
-.fav-rv-box textarea{min-height:44px;}
+   收藏夹里右键成员弹出与「历史」页签同一套 #histMenu，归类不再走旗子入口。
+   G231（2026-12-23）：成员行「✎」复盘入口、.fav-member-rv 摘要行与 .fav-rv-box 展开区随复盘记录一并删除。 */
 /* .fav-empty（空收藏夹占位文案）已于 2026-09-20 按用户要求删除 */
 /* 弹窗内的名称输入行 */
 .fav-rm{
@@ -571,6 +551,11 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 #wipeNone{border-color:rgba(240,160,32,.45);color:var(--warn);}
 .hist-card{cursor:pointer;transition:border-color .12s;display:flex;align-items:center;gap:4px;flex-wrap:nowrap;white-space:nowrap;}
 .hist-card:hover{border-color:var(--line-strong);background:var(--panel-3);}
+/* G232（2026-12-23）：当前选中的历史记录 —— 明显且持续的高亮（强调色描边 + 左侧竖条 + 浅强调底色）。
+   与 hover 的临时底色区分：点过之后移开鼠标仍保持，直到点另一笔或该记录被删除；
+   高亮全部用 border-color / box-shadow / background 实现，不改尺寸与间距，列表布局零位移。 */
+.hist-card.sel{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent),0 0 0 1px var(--accent);}
+.hist-card.sel:hover{border-color:var(--accent);background:var(--accent-soft);}
 /* 按天分组 */
 .hist-group{margin-bottom:9px;}
 /* 同一天内的「训练场次」分隔（2026-10-30 需求）
@@ -618,17 +603,17 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .hist-day-rate{margin-left:4px;color:var(--text-dim);white-space:nowrap;}
 /* 盈亏**只显示点数**（G141 · 2026-11-22 取代百分比）：一栏「+8.2点」——
    历史卡片与收藏夹成员行共用同一个 pnlPtsTxt() 口径，两处列表显示完全一致。
-   定宽右对齐，缺开 / 平仓价的旧记录留空占位，保证「画笔 / 星标」两列仍水平对齐。 */
+   定宽右对齐，缺开 / 平仓价的旧记录留空占位，保证盈亏列与星标列稳定对齐。 */
 .hist-pnl{margin-left:auto;font-weight:600;font-size:11px;min-width:54px;text-align:right;}
 /* 盈亏比（R 倍数，2026-11-24 G148）：紧跟盈亏点数，格式 1R / 2.5R / -1R。
-   定宽右对齐 —— 倍数位宽不一（2R / 10.5R），定宽才不会把后面的画笔 / 星标推得忽左忽右。
+   定宽右对齐 —— 倍数位宽不一（2R / 10.5R），定宽才不会把后面的星标推得忽左忽右。
    「待填」是盈利单还没填的状态：可点（打开平仓面板补填），用虚线提示它是个入口。 */
 /* 盈亏点数 ↔ 盈亏比的分隔（2026-11-24）：一条 10px 竖细线，两边各留 8px 空白
    （卡片本身还有 4px gap，所以竖线离点数 8px、离倍数 8px，左右等距）。
    竖线用绝对定位的 ::before 画，**不用 border-left** —— 边框高度会被行高带着走、也会撑高卡片，
    而这两栏是「+2.5」和「2.5R」两个并排的数字，需要的是一条短而居中、只做分栏提示的线。
    留白替代原来的 margin-left:6px（13 − 6 = 净增 7px，卡片左侧 margin-left:auto 还有富余），
-   后面「画笔 / 星标」两列的落点基本不动。
+   后面星标列的落点基本不动。
    ★**定宽 38px（不是 min-width）**：这一栏是右锚定的 flex 项，宽度一随文本伸缩
    （「5R」13px / 「2.5R」21.7px / 「待填」22px），它的左边缘就跟着忽左忽右，
    挂在它左边缘上的竖线自然**上下错位**（2026-11-24 用户反馈的正是这个）。
@@ -653,7 +638,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .hist-r.need:hover{opacity:1;}
 /* 【已移除】合并组角标 .hist-grp（2026-10-04 定稿）：
    被一次性合并结算的那几笔在历史列表里不做任何特殊标注、不单独区分展示，
-   与普通交易的卡片完全一致 —— 只保留「方向 + 盈亏点数 + 画笔 + 星标」四件套。
+   与普通交易的卡片完全一致 —— 只保留「方向 + 盈亏点数 + 盈亏比 + 星标」。
    记录里的 groupId / groupIdx / groupQty 仅作关联留档，不参与渲染，故此处样式一并删除。 */
 /* 星标（2026-09-20 改造）：不再是可点的「收藏」按钮，而是**收藏夹归类的派生指示** ——
    已归入任一收藏夹的记录显示金色实心★；未归类的记录**完全不渲染该元素**（既无空心☆、也不可点）。
@@ -664,25 +649,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 }
 /* 历史记录右键菜单：fixed 定位，跟随鼠标且不受侧栏 overflow 裁剪 */
 #histMenu{position:fixed;z-index:60;}
-/* 卡片「✎」小画笔按钮：点击直接打开/收起备注；有备注高亮；编辑中（激活态）强提示。
- * 点击识别范围放大到 26px（原 16px，约 2.6× 命中面积），显著降低误触；
- * 编辑激活态用「反白高亮 + 外环 + 图标切换 + 提示文字」多重标识，便于明确判断当前选中项。 */
-.hist-rv-btn{
-  flex:0 0 auto;width:26px;height:26px;line-height:26px;padding:0;margin-left:3px;
-  border:0;border-radius:7px;background:transparent;
-  color:var(--text-mute);font-size:15px;cursor:pointer;text-align:center;opacity:.7;
-  box-sizing:border-box;position:relative;
-  transition:background .12s,color .12s,box-shadow .12s,opacity .12s,transform .08s;
-}
-.hist-rv-btn:hover{color:var(--accent);opacity:1;background:var(--panel-3);}
-.hist-rv-btn:active{transform:scale(.92);}
-.hist-rv-btn.on{color:var(--accent);opacity:1;}
-/* 激活态：当前正在编辑该笔备注——反白高亮 + 蓝色外环，与「仅有备注」状态明显区分 */
-.hist-rv-btn.editing{
-  color:#fff;background:var(--accent);opacity:1;
-  box-shadow:0 0 0 3px rgba(79,140,255,.28);
-}
-.hist-rv-btn.editing:hover{color:#fff;background:var(--accent);}
+/* G231（2026-12-23）：卡片「✎」复盘按钮（.hist-rv-btn）及其展开区随复盘记录一并删除。 */
 
 /* ---- 弹窗 ---- */
 .modal-overlay{
@@ -723,13 +690,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   border-radius:var(--radius-sm);padding:5px 7px;color:var(--text);font-family:inherit;font-size:11.5px;line-height:1.6;
 }
 .modal textarea:focus{outline:none;border-color:var(--accent);}
-/* 复盘入口展开区：在对应历史卡片正下方（右侧栏内，不弹独立窗口） */
-.rv-box{
-  margin:2px 0 4px;padding:7px 8px;border:1px solid var(--line);
-  border-radius:8px;background:var(--panel-2);
-}
-.rv-box textarea{width:100%;min-height:64px;line-height:1.6;resize:none;overflow:hidden;}
-.rv-box .hint{font-size:10.5px;color:var(--text-mute);margin-top:4px;}
+/* G231（2026-12-23）：复盘入口展开区（.rv-box）已删除 —— 卡片 / 成员行点击都不再展开任何面板。 */
 
 /* ---- 斐波那契比例设置 ---- */
 .modal-sm{width:360px;}
@@ -999,15 +960,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .pal-err.ok{color:#2ebd85;}
 .pal-err.bad{color:#e34d59;}
 
-/* 第 6 段「复盘」框（2026-10-27 G82）：备注位里唯一可编辑的区域。
- * 上方 1~5 段是只读锁定块，这里的小标题与它同一套六段编号，一眼能看出「这段能改」。 */
-.rv-edit{margin-top:6px;}
-.rv-edit-hd{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--text-dim);margin:0 0 4px;}
-.rv-edit-hd b{font-weight:600;color:var(--text);}
-.rv-edit textarea{width:100%;min-height:52px;line-height:1.6;resize:none;overflow:hidden;
-  font-family:inherit;font-size:11.5px;padding:5px 7px;border-radius:var(--radius-sm);
-  border:1px solid var(--line);background:var(--panel-3);color:var(--text);}
-.rv-edit textarea:focus{outline:none;border-color:var(--accent);}
+/* G231（2026-12-23）：复盘输入框（.rv-edit）样式随复盘记录一并删除。 */
 
 
 /* 顶栏 .btn 的开启态（指标面板打开 / 当前标的已是默认数据）：沿用 .rp.on 那套中性高亮口径，不自造新配色 */

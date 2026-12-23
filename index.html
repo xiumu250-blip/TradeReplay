@@ -180,7 +180,7 @@
         <div class="panel active" data-panel="hist" data-page-node-id="1gOLdwmSQPXVIrx91tM2zh">
           <div class="hist-head" data-page-node-id="KmMgBBVXsGJP79jiwg3XEP">
 <span class="sec-title" style="margin:0" data-page-node-id="xd6jFnqYzGIefyTTKqlvRb">历史成交记录</span>
-<!-- 删除能力于 2026-09-17 由用户本人撤销禁删规则后开放：单条（右键菜单，直接执行）/ 一键删除（本按钮，先弹确认，自动跳过星标与已复盘记录），删除后可「撤销」恢复上一批 -->
+<!-- 删除能力于 2026-09-17 由用户本人撤销禁删规则后开放：单条（右键菜单，直接执行）/ 一键删除（本按钮，先弹确认，自动跳过已归入收藏夹的记录），删除后可「撤销」恢复上一批 -->
 <span class="hist-acts" data-page-node-id="rTzlIOc4PgQ9l3syQVyNhk">
 <button class="mini-btn" id="btnUndoHist" hidden title="撤销上一次删除" data-page-node-id="uNd0HiStUnDoBtn0001">撤销</button>
 <button class="mini-btn danger" id="btnClearHist" title="一键删除当前标的的全部历史记录" data-page-node-id="cLr0HiStClearBtn01">一键删除</button>
@@ -206,7 +206,7 @@
 </div>
 
 <!-- ============ 历史记录右键菜单（归类到收藏夹 / 删除该记录） ============ -->
-<!-- 2026-10-30 用户定：右键菜单只保留两项 —— 复盘入口不进菜单，唯一入口是卡片上的「✎」。 -->
+<!-- 2026-10-30 用户定：右键菜单只保留两项（归类到收藏夹 / 删除该记录）；G231 起复盘入口整体删除。 -->
 <div class="ctx-menu" id="histMenu" hidden data-page-node-id="7sFWys7NCibPzpMIBcyq5G">
 <button class="cm-item" id="hmFav" data-act="fav" title="把该笔记录归入指定收藏夹" data-page-node-id="hmFavItem000001">归类到收藏夹 <span class="cm-caret" data-page-node-id="hmFavCaret0001">&#9656;</span></button>
 <!-- 收藏夹勾选面板：默认收起，点「归类到收藏夹」后就地展开，避免二级浮层在小屏被裁切 -->
@@ -310,12 +310,12 @@
       <button class="modal-x" id="btnWipeClose" title="关闭" data-page-node-id="hIsTWipeClose001">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="hIsTWipeMain0001">
-      <div class="hint wipe-scope" id="wipeScope" style="margin:0 0 8px" data-page-node-id="hIsTWipeScope001">将删除当前标的的历史记录。已归入收藏夹（带星标）或已完成复盘的记录会自动跳过、原样保留。</div>
+      <div class="hint wipe-scope" id="wipeScope" style="margin:0 0 8px" data-page-node-id="hIsTWipeScope001">将删除当前标的的历史记录。已归入收藏夹（带星标）的记录会自动跳过、原样保留。</div>
       <div class="wipe-stat" data-page-node-id="hIsTWipeStat0001">
         <div class="wipe-row" data-page-node-id="hIsTWipeRowDel01"><span data-page-node-id="hIsTWipeDelLbl1">将删除</span><b class="wipe-del" id="wipeDelN" data-page-node-id="hIsTWipeDelN0001">0 条</b></div>
-        <div class="wipe-row" data-page-node-id="hIsTWipeRowKep01"><span data-page-node-id="hIsTWipeKepLbl1">自动保留（收藏夹 / 已复盘）</span><b class="wipe-keep" id="wipeKeepN" data-page-node-id="hIsTWipeKeepN01">0 条</b></div>
+        <div class="wipe-row" data-page-node-id="hIsTWipeRowKep01"><span data-page-node-id="hIsTWipeKepLbl1">自动保留（收藏夹）</span><b class="wipe-keep" id="wipeKeepN" data-page-node-id="hIsTWipeKeepN01">0 条</b></div>
       </div>
-      <div class="hint" id="wipeNone" hidden style="margin:8px 0 0" data-page-node-id="hIsTWipeNone0001">当前标的没有可删除的记录：剩余记录都已归入收藏夹或已完成复盘，已全部保留。</div>
+      <div class="hint" id="wipeNone" hidden style="margin:8px 0 0" data-page-node-id="hIsTWipeNone0001">当前标的没有可删除的记录：剩余记录都已归入收藏夹，已全部保留。</div>
       <div class="hint" style="margin:8px 0 0" data-page-node-id="hIsTWipeWarn0001">删除会立即写入浏览器本地存储，本项目没有云端备份。删除后可在本次会话内点列表右上角「撤销」恢复。</div>
     </div>
     <div class="modal-foot" data-page-node-id="hIsTWipeFoot0001">

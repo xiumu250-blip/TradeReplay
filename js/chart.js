@@ -351,13 +351,31 @@
     resize: function () {
       var host = this.c.parentElement;
       var rect = host.getBoundingClientRect();
-      this.dpr = window.devicePixelRatio || 1;
-      this.w = Math.max(60, Math.floor(rect.width));
-      this.h = Math.max(60, Math.floor(rect.height));
-      this.c.width = Math.floor(this.w * this.dpr);
-      this.c.height = Math.floor(this.h * this.dpr);
-      this.c.style.width = this.w + 'px';
-      this.c.style.height = this.h + 'px';
+      var dpr = window.devicePixelRatio || 1;
+      var w = Math.max(60, Math.floor(rect.width));
+      var h = Math.max(60, Math.floor(rect.height));
+      var pw = Math.floor(w * dpr), ph = Math.floor(h * dpr);
+      var sw = w + 'px', sh = h + 'px';
+      this.dpr = dpr;
+      this.w = w;
+      this.h = h;
+      /* ★ G230（2026-12-23）全屏白闪：给 canvas.width / height 赋值（哪怕值和原来一样）
+       *   会清空位图、重置 ctx 状态。全屏切换时 afterLayoutChange 会被 Promise / fullscreenchange /
+       *   60·120·260·500ms 定时器连打 5~6 次，原来每次 resize 都重新赋值 ⇒ 画布连着被清空
+       *   好几次、每两次之间漏出空帧，屏幕上就是白闪一下。现在尺寸（像素 + style）没变就
+       *   直接 return false，一个字节都不碰 canvas；真变了才重设，并立刻用底色铺满。
+       *   返回 true / false 告诉调用方「这一下到底有没有动过画布」。 */
+      if (this.c.width === pw && this.c.height === ph &&
+          this.c.style && this.c.style.width === sw && this.c.style.height === sh) return false;
+      this.c.width = pw;
+      this.c.height = ph;
+      if (this.c.style) { this.c.style.width = sw; this.c.style.height = sh; }
+      if (this.ctx && typeof this.ctx.setTransform === 'function') {
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this.ctx.fillStyle = C.bg;
+        if (typeof this.ctx.fillRect === 'function') this.ctx.fillRect(0, 0, w, h);
+      }
+      return true;
     },
 
     /* ---------------- 布局 ---------------- */

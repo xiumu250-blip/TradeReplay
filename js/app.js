@@ -282,8 +282,11 @@
     setTool('select');
 
     window.addEventListener('resize', function () {
-      chart.resize();
+      /* G230（2026-12-23）全屏白闪：resize 幂等返回「是否真动过 canvas」，
+       * 真变了才需要当场同步重绘（尺寸没变只标脏，下一帧正常渲染即可）。 */
+      var szChanged = chart.resize();
       requestRender();
+      if (szChanged) { chart.render(); needsRender = false; }
     });
     document.addEventListener('fullscreenchange', afterLayoutChange);
     document.addEventListener('webkitfullscreenchange', afterLayoutChange);
@@ -397,15 +400,12 @@
       undoHistDelete: function () { return undoHistDelete(); },
       get histTrash() { return histTrash; },
       histDeletePolicy: HIST_DELETE_POLICY,
-      /* 保护判定：已归入收藏夹（带星标）/ 已写备注的记录在一键删除时自动跳过并保留 */
+      /* 保护判定：已归入收藏夹（带星标）的记录在一键删除时自动跳过并保留（G231 起复盘不再是保护口径） */
       histProtected: function (rec) { return histProtected(rec); },
       histDeletableCount: function () { return histDeletableItems().length; },
       get histWipeOpen() { var m = $('histWipeModal'); return !!(m && !m.hidden); },
-      /* 星标已改为收藏夹的派生指示（2026-09-20），原来的 toggleHistFav 手动收藏句柄随之删除 */
-      openRvBox: function (uid) { return openRvBox(uid); },
-      closeRvBox: function () { return closeRvBox(); },
-      saveRvBox: function () { return saveRvBox(); },
-      setRvDraft: function (t) { rvBoxDraft = String(t == null ? '' : t); },
+      /* 星标已改为收藏夹的派生指示（2026-09-20），原来的 toggleHistFav 手动收藏句柄随之删除。
+       * G231（2026-12-23）：复盘记录整体下线 —— openRvBox / closeRvBox / saveRvBox / setRvDraft 一并删除。 */
       /* 收藏夹（2026-09-20 取代原「统计」页）：供控制台 / 自动化验证使用 */
       get fav() { return fav; },
       get favDirty() { return favDirty; },
@@ -468,15 +468,9 @@
         return recHasAnySub(rec, d.subs && d.subs.length ? d.subs : [d.sub]);
       },
       removeFavMember: function (fid, uid) { return removeFavMember(fid, uid); },
-      /* 收藏夹里的备注：就地编辑（2026-09-22 起取消只读展开/收起，打开即编辑） */
-      openFavRvBox: function (uid) { return openFavRvBox(uid); },
-      closeFavRvBox: function () { return closeFavRvBox(); },
-      saveFavRv: function () { return flushFavRvSave(false); },
-      closeFavRvBoxAndSave: function () { return flushFavRvClose(); },
-      setFavRvDraft: function (t) { favRvDraft = String(t == null ? '' : t); },
-      get favRvUid() { return favRvUid; },
-      /* 点成员 = 定位 + 打开备注编辑器（2026-09-22 交互改版） */
-      expandFavNoteOnJump: function (uid) { return expandFavNoteOnJump(uid); },
+      /* G231（2026-12-23）：收藏夹侧复盘编辑器整体下线（openFavRvBox / closeFavRvBox / saveFavRv /
+       * closeFavRvBoxAndSave / setFavRvDraft / favRvUid / expandFavNoteOnJump 均已删除）。
+       * 点成员只做定位。 */
       /* 盈亏点数（G141 · 2026-11-22 统一口径：列表 / 确认框 / 浮盈都不再显示金额或百分比） */
       pnlPtsOf: function (rec) { return pnlPtsOf(rec); },
       pnlPtsTxt: function (rec) { return pnlPtsTxt(rec); },
@@ -668,7 +662,7 @@
       /* 随机起点的「标的勾选」一整套（randomPick / setRandomPick / randChoose …）已于
        * 2026-11-13 随功能移除：随机恒用顶栏当前标的，不再有候选清单可配。 */
       /* 2026-11-04 精简版：开仓条件面板 / 平仓复盘面板整体剥离，对应 API 一并移除。
-       * 复盘只剩「历史 / 收藏夹卡片上就地输入框」这一处入口（rec.review）。 */
+       * G231（2026-12-23）：复盘记录入口也已整体删除（rec.review 仅留档、不再读写展示）。 */
     };
 
     /* 删除策略公示（控制台可见）：历史记录可自由删除 —— 用户本人于 2026-09-17 显式撤销了
@@ -1902,8 +1896,13 @@
     /* ★ 先换挂浮层再量尺寸：全屏时浮层必须已经在 fullscreen 元素里，
      *   否则「点色块 / 双击斐波那契」这一下的弹窗会被浏览器直接不渲染 */
     syncOverlaysForFullscreen();
-    chart.resize();
+    /* ★ G230（2026-12-23）全屏白闪：进 / 退全屏时本函数会被 Promise、fullscreenchange 与
+     *   60·120·260·500ms 四个定时器连打 5~6 次，原来每次都 chart.resize() → 给 canvas.width
+     *   重新赋值清空位图 ⇒ 连闪数次。现在 resize 幂等（尺寸没变一个字节都不碰 canvas，真变了
+     *   立刻铺底色），这里只在「真变了」时当场同步重绘一帧，不等 rAF 下一帧。 */
+    var szChanged = chart.resize();
     requestRender();
+    if (szChanged) { chart.render(); needsRender = false; }
     updateFsButton();
   }
   function updateFsButton() {
@@ -5388,10 +5387,10 @@
     /* --- 2026-09-17 追加的三条执行细则（用户本人提出） --- */
     confirmSingle: false,        // 单笔删除：直接执行，不弹二次确认
     confirmBatch: true,          // 一键批量删除：必须先弹确认，用户确认后才执行
-    protectFavNote: true,        // 一键删除自动跳过并保留：已加星标的 / 已完成复盘的记录
+    protectFavNote: true,        // 一键删除自动跳过并保留：已加星标（已归入收藏夹）的记录
     note: '历史成交记录可删除（单条 / 一键批量）。细则：单笔删除直接执行、无二次确认；' +
-          '一键批量删除必须先弹确认框、确认后才执行，且自动跳过并保留所有已加星标或已完成复盘的记录' +
-          '（备注机制已于 2026-10-27 下线，保护口径改为「写完复盘」）。' +
+          '一键批量删除必须先弹确认框、确认后才执行，且自动跳过并保留所有已加星标（已归入收藏夹）的记录' +
+          '（G231 2026-12-23：复盘记录整体下线，「已复盘」不再是保护口径）。' +
           '删除会立即写入浏览器本地存储，无云端备份；删除后可在本次会话内点「撤销」恢复。'
   });
 
@@ -5401,15 +5400,14 @@
   var histTrash = null;
   var histWipeUid = null;   // 确认弹窗打开时所属的标的，确认瞬间比对，防止确认期间被切走
 
-  /* 一键删除的保护判定：已归入收藏夹（即卡片带星标）或**已完成复盘**的记录一律跳过、保留。
+  /* 一键删除的保护判定：已归入收藏夹（即卡片带星标）的记录一律跳过、保留。
    * ⚠ 这里用 isFavMember() 派生判定，不读 rec.fav —— rec.fav 只是星标的持久化镜像，
    *   「是否受保护」必须一收藏夹为准，避免镜像万一滞后时把已归类的记录删掉。
-   * 备注机制下线后（G82），保护口径由「写过备注」改为「写完复盘」——
-   * 仍然守住原意：用户亲手写过东西的记录不会被一键清空。单笔删除不受此约束。 */
+   * G231（2026-12-23）：复盘记录整体下线 ——「已复盘」不再是保护口径，只认收藏夹。
+   * 单笔删除不受此约束。 */
   function histProtected(rec) {
     if (!rec) return false;
-    if (isFavMember(rec.uid)) return true;
-    return hasReview(rec);
+    return isFavMember(rec.uid);
   }
 
   /* 当前标的里「可被一键删除」的记录：带原索引与恢复锚点（受保护的记录不在其中） */
@@ -5429,12 +5427,11 @@
     return -1;
   }
 
-  /* 删除后的收尾：清掉指向已删记录的复盘标注 / 备注编辑态（不留悬挂引用） */
+  /* 删除后的收尾：清掉指向已删记录的主图复盘标注（不留悬挂引用） */
   function afterHistRemove(recs) {
     var uids = {};
     for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].uid) uids[recs[i].uid] = 1;
     if (replayTrade && replayTrade.uid && uids[replayTrade.uid]) { replayTrade = null; requestRender(); }
-    if (rvBoxUid && uids[rvBoxUid]) closeRvBox();
   }
 
   /* 删除 / 撤销后的统一收尾：立即把变化反映到列表与统计面板。
@@ -5459,13 +5456,12 @@
      * 撤销删除时按 folders 原样还原（收藏夹在这期间被删掉的话放弃还原该条归属）。
      * wasFav 必须在 purge 之前取 —— purge 之后这笔已不属于任何收藏夹，星标也已消失。 */
     var wasFav = isFavMember(rec.uid);
-    var wasRv = hasReview(rec);
     histTrash = { items: [{ i: i, rec: rec, anchor: anchor, folders: purgeFavUids([rec.uid]) }], at: Date.now() };
     hist.list.splice(i, 1);       // uid 仍留在 hist.seen：引擎里同一笔不会被重新归档
     histPersist();
     afterHistRemove([rec]);
     afterHistMutate();
-    toast('已删除 1 条记录' + ((wasFav || wasRv) ? '（含收藏夹归类 / 复盘）' : '') + ' · 可点「撤销」恢复', 'ok');
+    toast('已删除 1 条记录' + (wasFav ? '（含收藏夹归类）' : '') + ' · 可点「撤销」恢复', 'ok');
     return true;
   }
 
@@ -5476,7 +5472,7 @@
     var n = hist.list.length;
     if (!n) { toast('当前标的暂无历史记录', 'err'); return 0; }
     var items = histDeletableItems();
-    if (!items.length) { toast('没有可删除的记录：全部已归入收藏夹或已完成复盘', 'err'); return 0; }
+    if (!items.length) { toast('没有可删除的记录：全部已归入收藏夹', 'err'); return 0; }
     var killIdx = {};
     for (var k = 0; k < items.length; k++) killIdx[items[k].i] = 1;
     /* 批量删除同样联动收藏夹：一次性摘掉这批 uid 的归类，并逐条记下原归属供「撤销」还原 */
@@ -5496,7 +5492,7 @@
     afterHistRemove(items.map(function (x) { return x.rec; }));
     afterHistMutate();
     var kept = hist.list.length;
-    toast('已删除 ' + items.length + ' 条记录' + (kept ? '，保留 ' + kept + ' 条（收藏夹 / 已复盘）' : '') +
+    toast('已删除 ' + items.length + ' 条记录' + (kept ? '，保留 ' + kept + ' 条（收藏夹）' : '') +
       ' · 可点「撤销」恢复', 'ok');
     return items.length;
   }
@@ -5538,17 +5534,16 @@
     histWipeUid = state.symbol;
     var items = histDeletableItems();
     var keep = hist.list.length - items.length;
-    var favN = 0, rvN = 0;
+    var favN = 0;
     for (var i = 0; i < hist.list.length; i++) {
       var r = hist.list[i];
       if (!r) continue;
       if (isFavMember(r.uid)) favN++;
-      if (hasReview(r)) rvN++;
     }
     var scope = $('wipeScope');
     if (scope) {
       scope.innerHTML = '将删除当前标的 <b>' + esc(state.symbol || '') + '</b> 的历史记录。' +
-        '已归入收藏夹（带星标）或已完成复盘的记录会<b>自动跳过、原样保留</b>。';
+        '已归入收藏夹（带星标）的记录会<b>自动跳过、原样保留</b>。';
     }
     var dn = $('wipeDelN');
     if (dn) {
@@ -5561,7 +5556,7 @@
     }
     var kn = $('wipeKeepN');
     if (kn) {
-      kn.textContent = keep + ' 条' + (keep ? '（收藏夹 ' + favN + '、已复盘 ' + rvN + '）' : '');
+      kn.textContent = keep + ' 条' + (keep ? '（收藏夹 ' + favN + '）' : '');
     }
     var none = $('wipeNone');
     if (none) {
@@ -5617,7 +5612,7 @@
       var delN = histDeletableItems().length;
       var keepN = hist.list.length - delN;
       c.title = '一键删除当前标的的历史记录（' + hist.list.length + ' 条中可删 ' + delN + ' 条' +
-        (keepN ? '；已加星标 / 已写复盘的 ' + keepN + ' 条会自动保留' : '') +
+        (keepN ? '；已加星标（收藏夹）的 ' + keepN + ' 条会自动保留' : '') +
         '）；点击后需再次确认，删除后可用「撤销」恢复';
     }
     var u = $('btnUndoHist');
@@ -5693,17 +5688,17 @@
       if (r0 && r0.uid === uid) { rec = r0; break; }
     }
     /* 菜单内容固定两项（2026-10-30 用户定）：「归类到收藏夹」+「删除该记录」。
-     * 复盘入口**不进右键菜单** —— 唯一入口是卡片（收藏夹成员行）上的「✎」。
+     * G231（2026-12-23）：复盘入口整体删除，右键菜单只剩这两项。
      * rec 仅用于给删除项写提示，不再改写任何其它文案。 */
     /* 删除入口（2026-09-17 起开放）：菜单项可见可点 —— 由 deleteHist(uid) 执行。
-     * 已归入收藏夹（带星标）/ 已完成复盘都不构成保护条件，仅把提示写清楚。
+     * 已归入收藏夹（带星标）不构成保护条件，仅把提示写清楚。
      * 「是否带星标」用 isFavMember 派生判定，与卡片渲染同源。 */
     var dl = $('hmDel');
     if (dl) {
       dl.hidden = false;
       if (dl.style) dl.style.display = '';
-      dl.title = (rec && (isFavMember(rec.uid) || hasReview(rec)))
-        ? '删除该记录（该记录已归入收藏夹 / 已复盘，删除后可用「撤销」恢复）'
+      dl.title = (rec && isFavMember(rec.uid))
+        ? '删除该记录（该记录已归入收藏夹，删除后可用「撤销」恢复）'
         : '删除该记录';
     }
     m.hidden = false;
@@ -5733,97 +5728,9 @@
     ctxHistUid = null;
   }
 
-  /* 复盘入口（2026-10-27 G82）：卡片「✎」展开的内联区，不弹独立窗口。
-   * 内容是「1~6 段只读锁定块 + 第 7 段复盘框」，**只有复盘框可写**（rec.review）。
-   * 再次点击同一画笔 = 手动收起；点开任意一条记录时默认自动展开并保持展开。
-   * 回车 = 换行（textarea 默认行为，不拦截也不提交），无需点保存（输入停顿自动落账）；
-   * Esc / 收起 = 先保存再收；清空复盘保存 = 恢复「未复盘」状态；内容未变则不重复落账。 */
-  var rvBoxUid = null;      // 当前展开复盘框的记录 uid（null = 全部收起）
-  var rvBoxDraft = '';      // 复盘框当前草稿（textarea input 事件实时同步）
-  var rvBoxTimer = null;    // 自动保存防抖定时器
-  function openRvBox(uid) {
-    if (rvBoxUid === uid) return;   // 已展开：保持展开状态（不自动收起，符合「保持展开」规则）
-    if (rvBoxUid) flushRvSave(true);   // 切换到其他记录前，自动保存上一笔的草稿（静默）
-    /* 与收藏夹侧的复盘框互斥：同一份复盘不能同时有两份草稿在改，
-     * 否则先收起的那一边会把旧草稿写回去、覆盖掉新内容。 */
-    if (favRvUid) flushFavRvClose();
-    var rec = null;
-    for (var i = 0; i < hist.list.length; i++) {
-      var r = hist.list[i];
-      if (r && r.uid === uid) { rec = r; break; }
-    }
-    if (!rec) return;
-    rvBoxUid = uid;
-    rvBoxDraft = rec.review || '';
-    renderHistory();
-    focusRvBox();
-  }
-  function closeRvBox() {
-    if (rvBoxTimer) { clearTimeout(rvBoxTimer); rvBoxTimer = null; }
-    rvBoxUid = null;
-    rvBoxDraft = '';
-  }
-  /* 自动保存：把当前草稿落账到 rec.review（不关闭、不重渲染，避免打断输入）。
-   * 返回是否实际保存。silent=true 时不弹提示（打字过程中的防抖自动保存）。 */
-  function flushRvSave(silent) {
-    if (rvBoxTimer) { clearTimeout(rvBoxTimer); rvBoxTimer = null; }
-    var uid = rvBoxUid;
-    if (!uid) return false;
-    var rec = null;
-    for (var i = 0; i < hist.list.length; i++) {
-      var r = hist.list[i];
-      if (r && r.uid === uid) { rec = r; break; }
-    }
-    if (!rec) return false;
-    var txt = String(rvBoxDraft || '').trim();
-    if (txt === String(rec.review || '').trim()) return false;   // 未变化：不落账、不提示
-    rec.review = txt;
-    if (txt) rec.reviewedAt = Date.now();
-    histPersist(); historyDirty = true;
-    /* 只更新该卡片的画笔高亮，不整表重渲染（保持输入焦点）。
-     * 高亮 = 已复盘（review 非空）；editing 激活态单独保留。 */
-    var box = $('histList');
-    if (box && box.querySelector) {
-      var btn = box.querySelector('[data-rv-open="' + uid + '"]');
-      if (btn) {
-        var isEditing = (rvBoxUid === uid);
-        var has = hasReview(rec);
-        btn.className = 'hist-rv-btn' + (has ? ' on' : '') + (isEditing ? ' editing' : '');
-        btn.title = isEditing ? '复盘展开中 · 点击收起' : (has ? '查看 / 修改复盘' : '填写复盘');
-      }
-    }
-    if (!silent) toast(txt ? '复盘已保存' : '复盘已清空', 'ok');
-    /* 复盘同步到收藏夹：成员条目会展示该笔复盘摘要，
-     * 一变就重渲染收藏夹面板，保证两处永远显示同一份内容（收藏夹只存 uid，不复制内容）。 */
-    favDirty = true;
-    renderFavList();
-    /* 反向保险：万一收藏夹侧正开着同一笔的复盘框（正常流程下已被互斥挡住），
-     * 把它的草稿一并更新，避免它收起时用旧内容覆盖刚保存的复盘。 */
-    if (favRvUid === uid) favRvDraft = txt;
-    /* 平仓面板（2026-11-02 G93）已不再收集复盘 —— 它只问离场方式，
-     * 复盘只有卡片 ✎ / 收藏夹 ✎ 两处入口，所以这里不再需要「反向同步面板输入框」。
-     * 注意：改动这里**不碰 rec.review**，两件事彻底分家。 */
-    return true;
-  }
-  /* 自动保存并收起编辑器：点击其他记录 / 空白区域 / Esc 时触发，防止内容丢失 */
-  function flushRvClose() {
-    var changed = flushRvSave(false);
-    if (rvBoxUid || changed) { closeRvBox(); renderHistory(); }
-  }
-  function focusRvBox() {
-    var box = $('histList');
-    if (box && box.querySelector) {
-      var ta = box.querySelector('[data-rv-inline]');
-      if (ta && ta.focus) {
-        /* preventScroll：聚焦不得引发列表滚动。真实浏览器中 focus() 会把编辑器滚入可视区，
-         * 列表内容整体上移后编辑器恰好滑到画笔原位置——用户再次点击画笔时实际点在
-         * 编辑器上而被守卫吞掉，表现为「备注栏无法收起」。 */
-        try { ta.focus({ preventScroll: true }); }
-        catch (e) { ta.focus(); }
-      }
-    }
-  }
-  function saveRvBox() { flushRvSave(false); }   // 显式落账（编辑器保持打开），供调试/兼容
+  /* G231（2026-12-23）：复盘记录整体删除 —— 卡片 / 收藏夹侧的复盘入口、展开区与
+   * 自动保存（openRvBox / closeRvBox / flushRvSave / focusRvBox / saveRvBox /
+   * openFavRvBox / favRvUid 等）全部下线；记录里旧的 review 字段仅留档、不再读取展示。 */
 
   /* 视口定位：把一整笔交易（进场→平仓）带进可见区域。
    * seek() 只在 state.follow 时才滚动，且 followLatest 仅处理「最新K线越过固定位置」的情形，
@@ -5915,9 +5822,12 @@
    * 默认状态：**全部展开** —— 这里只在用户主动收起时才写入 key，
    *           所以首次进入、切换标的、切换数据源都是展开态（不会残留上次的折叠）。
    * 存储：仅会话内的界面态，**不持久化**（刷新页面回到全部展开）。
-   * 与备注的联动：正在编辑的那条记录若被折叠进收起的分组，会先自动保存再收起，
-   *           避免出现「编辑器被藏起来但 rvBoxUid 还挂着」的假编辑态。 */
+   * G231（2026-12-23）：复盘编辑器整体下线，折叠只影响当天卡片渲染。 */
   var histDayCollapsed = {};   // histDayKey -> true（仅收起态才登记）
+  /* G232（2026-12-23）：当前选中的历史记录 uid（会话内界面态，不持久化）。
+   * 同一时间只选中一条：点哪张卡片哪张就持续高亮（.hist-card.sel），点另一条就换过去；
+   * 重渲染（归类星标同步 / 折叠 / 补填盈亏比）按 uid 重新打标，被删掉的记录自动清空。 */
+  var histSelUid = null;
 
   /* 同一天内的「训练场次」切分阈值（2026-10-30 需求）。
    * ---------------------------------------------------------
@@ -5955,6 +5865,7 @@
   function renderHistory() {
     var box = $('histList');
     if (!hist.list.length) {
+      histSelUid = null;
       box.innerHTML = '<div class="empty">暂无历史成交记录<br><span style="font-size:11px">平仓后自动记录并保存到本地</span></div>';
       syncHistActions();
       /* 2026-09-23：空态也必须清掉 dirty，否则 renderPanels() 会**每一帧**重渲染这个空态
@@ -5977,6 +5888,14 @@
       g.items.push(r);
     }
     groups.sort(function (a, b) { return b.ts - a.ts; });
+    /* G232：选中的记录已不在列表里（被删除 / 换标的 / 清空）→ 清掉选中态，不留悬空高亮 */
+    if (histSelUid) {
+      var selAlive = false;
+      for (var si = 0; si < hist.list.length; si++) {
+        if (hist.list[si] && hist.list[si].uid === histSelUid) { selAlive = true; break; }
+      }
+      if (!selAlive) histSelUid = null;
+    }
     var html = '';
     for (var gi = 0; gi < groups.length; gi++) {
       var gg = groups[gi];
@@ -6003,53 +5922,32 @@
          * 归类过的显示金色实心 ★，未归类的不渲染星标（既不是空心 ☆、也没有 data-star 可点）。
          * 归类关系一变化就由 syncHistStarFields() 全量重算并重渲染，所以星标永远与收藏夹一致。 */
         var starred = isFavMember(r2.uid);
-        /* 精简：只显示开单方向、盈亏点数与收藏星标（隐藏价格、时间、备注等冗余信息）
-         * 复盘不直接展示在卡片上：点卡片上的「✎」即展开该笔的复盘入口（1~6 段只读 + 第 7 段
-         * 复盘框）；**已完成复盘的画笔点亮**，没写复盘的保持灰色（2026-10-27 用户定）。 */
+        /* 精简：只显示开单方向、盈亏点数、盈亏比与收藏星标（隐藏价格、时间等冗余信息）。
+         * G231（2026-12-23）：复盘记录整体下线 —— 卡片不再有「✎」入口，也不再有展开的复盘区；
+         * 点卡片只做「选中 + 定位该笔交易」，不展开任何面板 / 详情。 */
         /* 盈亏**只显示点数**（2026-11-22 需求，取代原「百分比」口径）：一栏「+8.2点」，
-         * 与收藏夹成员行 / 移出确认框 / 复盘标题共用 pnlPtsTxt()，几处口径完全一致。
-         * 旧记录缺开 / 平仓价时留空占位，保持「画笔 / 星标」两列水平对齐。 */
+         * 与收藏夹成员行 / 移出确认框共用 pnlPtsTxt()，几处口径完全一致。
+         * 旧记录缺开 / 平仓价时留空占位，保持与星标的相对位置稳定。 */
         var hpts = pnlPtsTxt(r2);
         /* 盈亏比（G148）：紧跟盈亏点数，格式 1R / 2.5R / -1R。
          * · 已有值 → 带盈亏色的倍数文本（亏损 -1R 是归档自动给的，老记录按 pnl 派生）；
          * · 盈利但还没填 → 「待填」小字（公开版没有补填入口，恒不可点）——
          *   一批评仓时面板只弹最后一条，其余几条的 R 就靠这里补。
-         * · 缺开平仓价 → 留空占位（附 none 类，CSS 据此收掉分隔竖线），保持后面的画笔 / 星标两列仍水平对齐。 */
+         * · 缺开平仓价 → 留空占位（附 none 类，CSS 据此收掉分隔竖线），保持与星标的相对位置稳定。 */
         var hrMul = rMulOf(r2);
         var hrTxt = rMulTxt(r2);
         var hrNeed = rMulNeed(r2) && hrMul == null;
-        /* 画笔按钮 = 「复盘」入口（2026-10-27 G82：备注机制取消，这个位子改承载第 7 段复盘）：
-         * · on      = **已完成复盘**（rec.review 非空）——只填了 1~6 段、还没写复盘的**不点亮**；
-         * · editing = 该笔的复盘框正展开（激活态，强提示），与「已复盘」相互独立。 */
-        var nbEditing = (rvBoxUid === r2.uid);
-        var nbHas = hasReview(r2);
-        var nbCls = 'hist-rv-btn' + (nbHas ? ' on' : '') + (nbEditing ? ' editing' : '');
-        var nbTitle = nbEditing ? '复盘展开中 · 点击收起'
-          : (nbHas ? '查看 / 修改复盘' : '填写复盘');
-        var nbGlyph = nbEditing ? '&#9999;' : '&#9998;';   // 激活态切换为更醒目的铅笔图标
         /* 合并结算不做任何标注（2026-10-04 定稿）：被一次性平掉的那几笔各自仍按普通交易渲染 ——
-         * 一样的「方向 + 盈亏点数 + 画笔 + 星标」四件套，没有角标、没有分组框、没有特殊图标。
+         * 一样的「方向 + 盈亏点数 + 盈亏比 + 星标」，没有角标、没有分组框、没有特殊图标。
          * 记录里的 groupId / groupIdx / groupQty 只为关联留档，不参与展示。 */
-        /* 平仓复盘（G77）：不再在卡片上放入口 —— 历史记录样式保持原样。
-         * 复盘面板只在平仓归档那一刻自动弹出，「稍后」即本次不记录。 */
-        html += '<div class="card hist-card' + (starred ? ' fav' : '') + '" data-uid="' + esc(r2.uid) + '">' +
+        html += '<div class="card hist-card' + (starred ? ' fav' : '') + (r2.uid === histSelUid ? ' sel' : '') + '" data-uid="' + esc(r2.uid) + '">' +
           '<span class="tag ' + (r2.side === 'buy' ? 'buy' : 'sell') + '">' + (r2.side === 'buy' ? '多' : '空') + '</span>' +
           '<span class="mono ' + pnlCls(r2.pnl) + ' hist-pnl">' + hpts + '</span>' +
           (hrNeed
             ? '<span class="hist-r need" title="盈亏比未填写">待填</span>'
             : '<span class="hist-r' + (hrTxt === '' ? ' none' : '') + (hrMul == null ? '' : ' ' + pnlCls(hrMul)) + '">' + hrTxt + '</span>') +
-          '<button class="' + nbCls + '" data-rv-open="' + esc(r2.uid) + '" title="' + nbTitle + '">' + nbGlyph + '</button>' +
           (starred ? '<span class="hist-star" title="已归入收藏夹">&#9733;</span>' : '') +
           '</div>';
-        /* 复盘入口展开区：卡片正下方（右侧栏内，不弹独立窗口），可边看图边写复盘。
-         * 结构 = 复盘框（唯一可编辑处，见 rvBoxHtml）。
-         * 自动保存：输入停顿后自动落账；切换记录 / 再次点画笔 / Esc 收起时也会先保存，
-         * 因此没有「保存」按钮。点击图表或列表空白处不会收起（保持展开）。 */
-        if (rvBoxUid === r2.uid) {
-          html += '<div class="rv-box" data-rv-box="' + esc(r2.uid) + '">' +
-            rvBoxHtml(r2, 'hist') +
-            '</div>';
-        }
         /* 同一天内的训练场次分隔（2026-10-30 需求）：组内是**由新到旧**排的，
          * 所以「这一笔」与「下一条 arr[k+1]」的间隔就是相邻两场之间的空档。
          *   · 间隔 > 阈值才插，恰好等于阈值不插（边界稳定，同数据不会时有时无）；
@@ -6057,8 +5955,7 @@
          *     将来若组内改成正序，这里也不会跟着错；
          *   · 旧记录没有 savedAt（=0）时差值为 0，不会误切；
          *   · 只插一条虚线，不加标题不加笔数：这是「一天的连续记录里的轻分隔」，
-         *     不能盖过按天分组的主结构（用户明确要求不影响整体性）；
-         *   · 放在 rv-box **之后**：展开的复盘属于上面那一笔，分隔线才是分界。 */
+         *     不能盖过按天分组的主结构（用户明确要求不影响整体性）。 */
         if (k + 1 < arr.length) {
           var gapMs = Math.abs((r2.savedAt || 0) - (arr[k + 1].savedAt || 0));
           if (gapMs > HIST_SESSION_GAP_MS) {
@@ -6070,28 +5967,30 @@
     }
     box.innerHTML = html;
     fitHistDayHeads(box);   // 分组头「日期 + N 笔 · 胜率」必须单行且不溢出侧栏
-    fitRvBox();
     syncHistActions();      // 同步「一键删除 / 撤销」按钮的可用状态
     historyDirty = false;
   }
 
+  /* G232（2026-12-23）：设置当前选中的历史记录（同一时间仅一条）。
+   * · 只改界面态 + 重渲染列表（卡片多了/少了 sel 类），不碰交易数据、不持久化；
+   * · 同一张卡片重复点击不重建 DOM（histSelUid 未变直接返回）；
+   * · 传入空值可清除选中（目前只有记录被删 / 列表清空时自动走）。 */
+  function setHistSel(uid) {
+    uid = uid || null;
+    if (histSelUid === uid) return false;
+    histSelUid = uid;
+    renderHistory();
+    return true;
+  }
+
   /* 点击日期分组头 = 收起 / 展开当天的交易记录。
    * · 展开态不写 histDayCollapsed（只在收起时才登记），所以「默认展开」不依赖初始化；
-   * · 折叠时若正在编辑的记录属于该分组，先自动保存并收起编辑器（不留假编辑态）；
    * · 只重渲染列表：不影响图表、不影响其它分组的折叠状态。 */
-  function histDayKeyOfUid(uid) {
-    for (var i = 0; i < hist.list.length; i++) {
-      var r = hist.list[i];
-      if (r && r.uid === uid) return histDayKey(r.savedAt || 0);
-    }
-    return null;
-  }
   function toggleHistDay(key) {
     if (!key) return false;
     if (histDayCollapsed[key]) {
       delete histDayCollapsed[key];           // 展开
     } else {
-      if (rvBoxUid && histDayKeyOfUid(rvBoxUid) === key) flushRvClose();
       histDayCollapsed[key] = true;           // 收起
     }
     historyDirty = true;
@@ -6099,34 +5998,8 @@
     return !!histDayCollapsed[key];
   }
 
-  /* 备注输入框自动高度：按内容撑开，保证文字全部展示（不出现内部滚动条） */
-  function fitRvBox() {
-    var ta = $('rvInline');
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = Math.max(ta.scrollHeight, 0) + 'px';
-  }
-
   function bindHist() {
     $('histList').addEventListener('click', function (e) {
-      /* 复盘入口内部点击（textarea 聚焦/定位光标等）：直接放行输入，
-       * 不触发收起、不触发「定位交易」。注意 .rv-box 是卡片的兄弟节点
-       * 而非其内部子节点——若不排除，点击输入框会被误判为「点击空白处」而收起。 */
-      if (e.target.closest && e.target.closest('[data-rv-box]')) {
-        e.stopPropagation();
-        return;
-      }
-      /* 小画笔 = 复盘入口：只负责展开 / 收起复盘框，绝不触发视图定位（与点击卡片严格区分）。
-       * 再次点击同一画笔 = 手动收起（显式手动折叠）；
-       * 点击其他记录的画笔 = 切换（旧的先自动保存、新的展开），不跳转图表。 */
-      var nb = e.target.closest('[data-rv-open]');
-      if (nb) {
-        e.stopPropagation();
-        var penUid = nb.dataset.rvOpen;
-        if (rvBoxUid === penUid) { flushRvClose(); return; }   // 手动收起（当前已展开）
-        openRvBox(penUid);   // 仅展开/收起备注，不触发任何定位操作
-        return;
-      }
       /* 日期分组头（「日交易记录区域」）：点击 = 收起 / 展开当天的记录。
        * 放在卡片判断之前 —— 分组头不是卡片，但必须优先拦下，避免冒泡去触发定位。 */
       var dh = e.target.closest('[data-day-toggle]');
@@ -6134,39 +6007,13 @@
       /* 星标已改造为「是否已归入收藏夹」的派生指示（只读），不再是可点按钮，
        * 因此这里不再有星标点击分支 —— 归类请走右键菜单「归类到收藏夹」。 */
       var card = e.target.closest('[data-uid]');
-      /* 点击列表空白处：不再收起备注（保持展开，符合「保持展开」规则；草稿仍有输入防抖自动保存） */
       if (!card) { return; }
-      /* 点击卡片 = 定位该笔交易 + 自动展开备注编辑器；已展开则保持展开（仅重新定位，不收起） */
-      var uid = card.dataset.uid;
-      if (rvBoxUid === uid) { jumpToTradeByUid(uid); return; }   // 同一条记录：保持展开
-      jumpToTradeByUid(uid);
-      openRvBox(uid);
+      /* 点击卡片 = 选中该笔（唯一高亮）+ 定位该笔交易（主图跳到平仓处并标出交易路径）；
+       * G231（2026-12-23）：不再展开任何面板或详情内容（复盘记录已整体下线）；
+       * G232（2026-12-23）：选中态持续保留，直到点另一笔或该记录被删除。 */
+      setHistSel(card.dataset.uid);
+      jumpToTradeByUid(card.dataset.uid);
     });
-    /* 备注输入实时同步草稿并自动撑高；输入停顿 ~0.8s 后自动保存（无需点保存按钮） */
-    $('histList').addEventListener('input', function (e) {
-      var ta = e.target && e.target.closest && e.target.closest('[data-rv-inline]');
-      if (!ta) return;
-      rvBoxDraft = ta.value || '';
-      fitRvBox();
-      if (rvBoxTimer) clearTimeout(rvBoxTimer);
-      rvBoxTimer = setTimeout(function () { rvBoxTimer = null; flushRvSave(true); }, 800);
-    });
-    /* 编辑区内 Esc = 自动保存并收起（不再丢弃内容），不冒泡给全局快捷键 */
-    $('histList').addEventListener('keydown', function (e) {
-      var ta = e.target && e.target.closest && e.target.closest('[data-rv-inline]');
-      if (!ta) return;
-      var kk = (e.key || '').toLowerCase();
-      if (kk === 'escape' || kk === 'esc') {
-        if (e.preventDefault) e.preventDefault();
-        if (e.stopPropagation) e.stopPropagation();
-        flushRvClose();
-      }
-      /* 回车不拦截：textarea 默认换行，不作为提交 */
-    });
-    /* 注意：不再因「点击 / 拖动图表（侧栏以外）」而自动收起备注。
-     * 需求：点开交易记录后备注栏保持展开；仅「切换到另一条不同记录」或「手动收起
-     * （再次点击同一画笔 / Esc）」才收起。内容不会丢失——输入停顿 ~0.8s 自动保存，
-     * 切换 / 手动收起时也会先自动保存。 */
     /* 右键卡片 → 菜单（备注 / 删除该记录；删除能力于 2026-09-17 由用户本人撤销禁删规则后开放） */
     $('histList').addEventListener('contextmenu', function (e) {
       var card = e.target.closest('[data-uid]');
@@ -6237,8 +6084,8 @@
    *   ③ 在「历史」页签里右键单笔成交 → 归类到指定收藏夹（可多选，再点取消）；
    *   ④ 每个收藏夹标题必须标注其包含的交易笔数与胜率。
    * 2026-09-22 增补（同日交互改版）：
-   *   ⑤ 点击成员（含点击收起态的备注文字）= 定位该笔交易 + 打开备注编辑器（expandFavNoteOnJump）；
-   *   ⑥ 收藏夹里右键成员 = 弹出与「历史」页签**完全同一套**的右键菜单（归类 / 备注 / 删除），
+   *   ⑤ 点击成员 = 定位该笔交易（G231 起不再展开备注 / 复盘编辑器）；
+   *   ⑥ 收藏夹里右键成员 = 弹出与「历史」页签**完全同一套**的右键菜单（归类 / 删除），
    *      「按分类查看与管理」由收藏夹分组视图承担（每组 = 一个分类）。
    *
    * 数据存储（localStorage 'kline_replay_favs_v1'）
@@ -6321,20 +6168,8 @@
   var fav = { folders: [] };    // 当前标的的收藏夹列表
   var favDirty = true;          // 收藏夹面板需要重渲染
   var favOpen = {};             // folderId -> true（成员列表展开态，纯界面态、不持久化）
-  /* 收藏夹里的备注：就地编辑（2026-09-22 交互改版）
-   * ---------------------------------------------------------
-   * 2026-09-22 起取消「点备注行展开全文 / 再点收起」的只读展开态（favNoteOpen 已删）：
-   *   备注只有两种打开方式 —— ① 点击成员（或点击收起态的备注文字，视为点击成员）
-   *   = 定位该笔 + 直接展开备注编辑器；② 单独点成员行的「✎」= 就地展开编辑器。
-   *   备注行平时恒为 1 行收起显示（悬停看全文），编辑器收起即回到 1 行，无残留态。
-   * 就地编辑：成员行右侧的「✎」在同一位置展开内联编辑器（复用历史侧那套自动保存），
-   *   写的是**同一条历史记录的 note 字段** —— 两处只是同一份数据的两个视图，
-   *   因此「历史里改 → 收藏夹跟着变」「收藏夹里改 → 历史跟着变」天然成立。
-   * 同一时刻全应用只允许一个备注编辑器处于打开状态（见 openRvBox / openFavRvBox
-   *   的互斥处理）：两边各存一份草稿，若同时开着，先收起的那一边会把旧草稿写回去。 */
-  var favRvUid = null;        // 当前在收藏夹里编辑备注的记录 uid（null = 未编辑）
-  var favRvDraft = '';        // 收藏夹侧编辑器的草稿
-  var favRvTimer = null;      // 自动保存防抖定时器
+  /* G231（2026-12-23）：收藏夹侧复盘编辑器整体下线 —— favRvUid / favRvDraft / favRvTimer
+   * 与 openFavRvBox / flushFavRvSave 等一并删除；成员行只保留方向 + 盈亏点数 + 移出按钮。 */
   var favModalMode = 'new';     // 'new' | 'rename'
   var favModalId = null;        // 重命名目标收藏夹 id
   var favModalUid = null;       // 「新建后顺手归类」的目标记录 uid
@@ -6710,14 +6545,6 @@
     return out;
   }
   /* 该笔当前是否「可见地」挂在某个已展开的收藏夹里（决定备注编辑器的落脚点是否还在） */
-  function favUidVisible(uid) {
-    if (!uid || !findHistRec(uid)) return false;
-    for (var i = 0; i < fav.folders.length; i++) {
-      var f = fav.folders[i];
-      if (favOpen[f.id] && f.uids.indexOf(uid) !== -1) return true;
-    }
-    return false;
-  }
   /* uid → 所属收藏夹 id 列表（右键菜单勾选态 + 删除联动都要用） */
   function favFoldersOf(uid) {
     var out = [];
@@ -6984,94 +6811,6 @@
    * 数据侧只有一条规则：**备注永远存在历史记录的 note 字段上**，收藏夹从不复制它。
    * 所以这里的「编辑」与「历史」页签里的备注编辑器写的是同一个字段，
    * 两个方向都自动同步，不需要任何拷贝 / 合并逻辑。 */
-  function findHistRec(uid) {
-    if (!uid) return null;
-    for (var i = 0; i < hist.list.length; i++) {
-      var r = hist.list[i];
-      if (r && r.uid === uid) return r;
-    }
-    return null;
-  }
-  /* 就地更新成员的「✎」状态（不整表重渲染 —— 正在输入的 textarea 会被重建而丢焦点）。
-   * 高亮口径（2026-10-27 G82）：**只看有没有复盘** —— 写完复盘才点亮，
-   * 只填了 1~6 段、还没写复盘的保持不亮（与历史卡片同一口径）。 */
-  function syncFavRvBtn(uid, txt, editing) {
-    var box = $('favList');
-    if (!box || !box.querySelector) return;
-    var btn = box.querySelector('[data-fav-rv-open="' + uid + '"]');
-    if (!btn) return;
-    var has = !!String(txt == null ? '' : txt).trim();
-    btn.className = 'fav-rv-btn' + (has ? ' on' : '') + (editing ? ' editing' : '');
-    btn.title = editing ? '复盘展开中 · 点击收起' : (has ? '查看 / 修改复盘' : '填写复盘');
-  }
-  /* 展开收藏夹里的复盘入口。与历史侧互斥：打开前先把历史侧的落账收起，
-   * 避免两份草稿同时存在（后收起的那一份会用旧内容覆盖新内容）。 */
-  function openFavRvBox(uid) {
-    if (favRvUid === uid) return true;      // 已展开：保持展开
-    if (favRvUid) {
-      flushFavRvSave(true);                     // 切换记录前先落账上一份草稿
-    }
-    if (rvBoxUid) flushRvClose();     // 历史侧编辑器让位（先自动保存再收起）
-    var rec = findHistRec(uid);
-    if (!rec) return false;
-    favRvUid = uid;
-    favRvDraft = rec.review || '';
-    favDirty = true;
-    renderFavList();
-    focusFavRvBox();
-    return true;
-  }
-  /* 收起编辑器 —— 备注回到**默认的收起 1 行**（2026-09-22 起没有只读展开态，
-   * 收起即回到 1 行，天然不残留任何展开状态）。 */
-  function closeFavRvBox() {
-    if (favRvTimer) { clearTimeout(favRvTimer); favRvTimer = null; }
-    favRvUid = null;
-    favRvDraft = '';
-  }
-  /* 自动保存草稿到历史记录本体。silent=true 用于打字过程中的防抖保存（不弹提示）。 */
-  function flushFavRvSave(silent) {
-    if (favRvTimer) { clearTimeout(favRvTimer); favRvTimer = null; }
-    var uid = favRvUid;
-    if (!uid) return false;
-    var rec = findHistRec(uid);
-    if (!rec) return false;
-    var txt = String(favRvDraft || '').trim();
-    if (txt === String(rec.review || '').trim()) return false;   // 未变化：不落账、不提示
-    rec.review = txt;
-    if (txt) rec.reviewedAt = Date.now();
-    histPersist();
-    historyDirty = true;      // 历史列表下次渲染即取到新复盘（此刻它多半是隐藏的）
-    /* 不重渲染收藏夹：textarea 正在输入，重建会丢焦点。只就地刷新「✎」的高亮态。 */
-    syncFavRvBtn(uid, txt, favRvUid === uid);
-    /* 反向同步：若「历史」页签里正开着同一笔的编辑器，把它的草稿与文本域一起改掉，
-     * 否则它之后收起时会把旧草稿写回去、覆盖掉这里刚保存的内容。 */
-    if (rvBoxUid === uid) {
-      rvBoxDraft = txt;
-      var hta = $('rvInline');
-      if (hta) hta.value = txt;
-    }
-    if (!silent) toast(txt ? '复盘已保存' : '复盘已清空', 'ok');
-    return true;
-  }
-  /* 自动保存并收起：点同一支画笔 / Esc / 收起所在收藏夹 / 切页签时触发 */
-  function flushFavRvClose() {
-    var changed = flushFavRvSave(false);
-    if (favRvUid || changed) { closeFavRvBox(); favDirty = true; renderFavList(); }
-  }
-  function focusFavRvBox() {
-    var ta = $('favRvInput');
-    if (ta && ta.focus) {
-      try { ta.focus({ preventScroll: true }); }
-      catch (e) { ta.focus(); }
-    }
-  }
-  /* 收藏夹侧编辑器的自动高度（与历史侧 fitRvBox 同款：按内容撑开，不出现内部滚动条） */
-  function fitFavRvBox() {
-    var ta = $('favRvInput');
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = Math.max(ta.scrollHeight, 0) + 'px';
-  }
   /* ---- 收藏夹面板渲染 ---- */
   /* 侧栏可用宽仅 199px，标题与「N 笔 · 胜率 X%」挤一行必然折行 / 溢出，故标题区固定两行：
    *  ① 折叠箭头 + 名称（唯一可收缩项，超长省略号）+ 重命名 / 删除按钮；
@@ -7081,9 +6820,6 @@
     var box = $('favList');
     favDirty = false;
     if (!box) return;
-    /* 正在编辑备注的那一笔若已不在任何「展开着」的收藏夹里（夹子被删 / 被收起 / 该笔被移出），
-     * 编辑器就没有落脚点了 —— 先落账再收起，避免留下「编辑器不可见但状态还挂着」的假编辑态。 */
-    if (favRvUid && !favUidVisible(favRvUid)) { flushFavRvSave(true); closeFavRvBox(); }
     /* 空列表不再渲染任何说明文案（2026-09-20 需求：收藏夹界面里不放文字说明）——
      * 新建入口就是面板右上角的「+ 新建」按钮。 */
     if (!fav.folders.length) {
@@ -7126,38 +6862,14 @@
         /* 空成员不再渲染说明文案（2026-09-20 需求）——收起 / 展开与笔数在标题行已能看出 */
         for (var k = 0; k < mem.length; k++) {
           var r = mem[k];
-          /* 摘要（2026-10-27 同步）：自动整理的开仓 / 复盘内容 + 用户追加备注，
-           * 与「历史」页签里展开看到的是同一份事实 —— 收藏夹不再只显示自己写的那几个字。 */
-          var nSum = rvSummary(r);
-          var nRv = hasReview(r);                   // 已复盘：成员行 ✎ 才点亮
-          var nEdit = (favRvUid === r.uid);         // 该笔正在收藏夹里展开复盘入口
-          /* 备注行 + 编辑器（2026-09-22 交互改版）：
-           *  · 备注只有两种打开方式 —— ① 点击成员（含点击收起态的备注文字，同属成员点击）
-           *    = 定位该笔 + 直接展开备注编辑器；② 单独点成员行的「✎」= 就地编辑。
-           *  · 备注行恒为 1 行收起显示（悬停看全文），不再有只读展开 / 收起开关（caret 已删）；
-           *  · 收起态的备注行也挂 data-fav-jump —— 点它的文字部分 = 点击该成员；
-           *  · 编辑中不显示只读的备注行 —— 编辑器就在原位，避免「旧文本 + 编辑器」两份内容并存。
-           * 备注本体只存一份（在历史记录上），这里只是它的一个视图，两处天然一致。 */
+          /* G231（2026-12-23）：成员行只保留方向 + 盈亏点数 + 移出按钮（复盘入口 / 摘要 / 展开区全删） */
           html += '<div class="fav-member" data-uid="' + esc(r.uid) + '">' +
-            '<div class="fav-member-row" data-fav-jump="' + esc(r.uid) + '" title="点击定位到该笔交易的平仓位置，并打开该笔复盘区">' +
+            '<div class="fav-member-row" data-fav-jump="' + esc(r.uid) + '" title="点击定位到该笔交易的平仓位置">' +
               '<span class="tag ' + (r.side === 'buy' ? 'buy' : 'sell') + '">' + (r.side === 'buy' ? '多' : '空') + '</span>' +
               /* 盈亏只显示点数（2026-11-22 需求）：与历史卡片共用 pnlPtsTxt()，两处列表完全一致 */
               '<span class="fav-pnl ' + pnlCls(r.pnl) + '">' + pnlPtsTxt(r) + '</span>' +
-              '<button class="fav-rv-btn' + (nRv ? ' on' : '') + (nEdit ? ' editing' : '') +
-                '" data-fav-rv-open="' + esc(r.uid) + '" title="' +
-                (nEdit ? '复盘展开中 · 点击收起' : (nRv ? '查看 / 修改复盘' : '填写复盘')) + '">' +
-                (nEdit ? '&#9999;' : '&#9998;') + '</button>' +
               '<button class="fav-rm" data-fav-rm="' + esc(r.uid) + '" data-fav-rmf="' + esc(f.id) + '" title="移出该收藏夹（不删除历史记录）">&#10005;</button>' +
             '</div>' +
-            /* 备注默认只显示 1 行（收起态）+ 悬停看全文，绝不横向溢出 199px 的侧栏；
-             * 点击备注文字 = 点击该成员（定位 + 打开备注编辑器），故同挂 data-fav-jump */
-            (nSum && !nEdit ? '<div class="fav-member-rv" data-fav-jump="' + esc(r.uid) +
-              '" title="' + esc(nSum) + '（点击定位该笔并展开复盘）">' +
-              '<span class="fav-rv-txt">' + esc(nSum) + '</span>' +
-              '</div>' : '') +
-            (nEdit ? '<div class="rv-box fav-rv-box" data-fav-rv-box="' + esc(r.uid) + '">' +
-              rvBoxHtml(r, 'fav') +
-              '</div>' : '') +
             '</div>';
         }
         html += '</div>';
@@ -7165,7 +6877,6 @@
       html += '</div>';
     }
     box.innerHTML = html;
-    fitFavRvBox();      // 收藏夹里正开着的备注编辑器按内容自适应高度
   }
 
   function bindFavPanel() {
@@ -7206,25 +6917,6 @@
         /* 刚拖动过：吞掉这次 click。松手位置往往落在**另一张**卡片上，
          * 不吞就会顺手把那张展开 / 收起（拖动成了副作用）。 */
         if (favSuppressClick) { favSuppressClick = false; return; }
-        /* 复盘入口内部（textarea 聚焦 / 定位光标）：放行输入，不触发展开、不触发定位。
-         * 与历史侧同理：.fav-rv-box 是成员条目的子节点，不排除的话点输入框
-         * 会被 [data-fav-jump] 命中而跳到图表去。 */
-        if (e.target.closest && e.target.closest('[data-fav-rv-box]')) {
-          e.stopPropagation();
-          return;
-        }
-        /* 成员行「✎」= 就该笔展开复盘入口（与历史里的画笔是同一份数据、双向同步）：
-         * 1~6 段只读锁定 + 第 7 段复盘框。再次点击同一支画笔 = 自动保存并收起。 */
-        var ne = e.target.closest('[data-fav-rv-open]');
-        if (ne) {
-          e.stopPropagation();
-          var nu = ne.dataset.favRvOpen;
-          if (favRvUid === nu) flushFavRvClose(); else openFavRvBox(nu);
-          return;
-        }
-        /* 备注行（收起态）也挂了 data-fav-jump：点击备注文字 = 点击该成员，
-         * 落到下面的 [data-fav-jump] 分支 —— 定位 + 打开备注编辑器（2026-09-22 需求）。
-         * （2026-09-22 起不再有「点备注行展开 / 收起」的只读开关，无独立分支。） */
         /* 移出成员（✕）：只取消归类，且**先弹二次确认**（2026-09-20 需求：防止在收藏夹里误触），
          * 不触发展开 / 定位。确认后才真正移出。 */
         var rm = e.target.closest('[data-fav-rm]');
@@ -7233,16 +6925,14 @@
         if (ren) { e.stopPropagation(); openFavModal('rename', ren.dataset.favRen); return; }
         var del = e.target.closest('[data-fav-del]');
         if (del) { e.stopPropagation(); openFavDelConfirm(del.dataset.favDel); return; }
-        /* 点成员 = 在主图上定位该笔交易（复用历史记录同一套定位逻辑），
-         * 并直接打开该笔的备注编辑器（2026-09-22 交互改版：打开即编辑） */
+        /* 点成员 = 在主图上定位该笔交易（复用历史记录同一套定位逻辑）；
+         * G231（2026-12-23）：不再展开任何复盘编辑器 / 面板。 */
         var jp = e.target.closest('[data-fav-jump]');
-        if (jp) { e.stopPropagation(); var ju = jp.dataset.favJump; jumpToTradeByUid(ju); expandFavNoteOnJump(ju); return; }
+        if (jp) { e.stopPropagation(); jumpToTradeByUid(jp.dataset.favJump); return; }
         var tg = e.target.closest('[data-fav-toggle]');
         if (tg) {
           var id = tg.dataset.favToggle;
           if (favOpen[id]) delete favOpen[id]; else favOpen[id] = true;
-          /* 收起该收藏夹时，里面开着的备注编辑器会跟着消失 ——
-           * 交给 renderFavList() 的「编辑器落脚点已不可见」守卫自动落账并收起。 */
           renderFavList();
         }
       });
@@ -7255,26 +6945,6 @@
         if (e.preventDefault) e.preventDefault();
         e.stopPropagation();
         openHistMenu(e.clientX || 0, e.clientY || 0, row.dataset.favJump, true);
-      });
-      /* 收藏夹侧备注编辑器：草稿实时同步 + 输入停顿 ~0.8s 自动保存（与历史侧同一套体验） */
-      box.addEventListener('input', function (e) {
-        var ta = e.target && e.target.closest && e.target.closest('[data-fav-rv-inline]');
-        if (!ta) return;
-        favRvDraft = ta.value || '';
-        fitFavRvBox();
-        if (favRvTimer) clearTimeout(favRvTimer);
-        favRvTimer = setTimeout(function () { favRvTimer = null; flushFavRvSave(true); }, 800);
-      });
-      /* Esc = 自动保存并收起（不丢弃内容），不冒泡给全局快捷键；回车仍是换行 */
-      box.addEventListener('keydown', function (e) {
-        var ta = e.target && e.target.closest && e.target.closest('[data-fav-rv-inline]');
-        if (!ta) return;
-        var kk = (e.key || '').toLowerCase();
-        if (kk === 'escape' || kk === 'esc') {
-          if (e.preventDefault) e.preventDefault();
-          if (e.stopPropagation) e.stopPropagation();
-          flushFavRvClose();
-        }
       });
     }
     var nb = $('btnNewFav');
@@ -7407,15 +7077,6 @@
     return html;
   }
 
-  /* 点击收藏夹成员（含点击收起态的备注文字，2026-09-22 需求）= 定位该笔交易 + 打开备注编辑器
-   * —— 点击即展开为可编辑状态（不再有只读展开态）；
-   *    该笔正在编辑：本身即编辑器，不做任何切换。 */
-  function expandFavNoteOnJump(uid) {
-    if (!uid || favRvUid === uid) return;
-    if (!findHistRec(uid)) return;
-    openFavRvBox(uid);
-  }
-
   /* ---- 点击历史记录 → 直接在当前图表定位该笔交易 ----
    * 不弹详情、不进额外界面：把回放位置跳到平仓K线，并在主图上以
    * 「进场箭头 + 平仓箭头 + 高亮虚线」标注整段交易路径。 */
@@ -7481,15 +7142,11 @@
       var ps = document.querySelectorAll('.panel');
       for (var j = 0; j < ps.length; j++) ps[j].classList.toggle('active', ps[j].dataset.panel === b.dataset.tab);
       uiDirty = true;
-      /* 切页签时把「另一侧」开着的备注编辑器先自动保存再收起（2026-09-20）：
-       * 备注只有一份数据，同一时刻只允许一处编辑，否则先收起的旧草稿会覆盖新内容。 */
       if (b.dataset.tab === 'fav') {
-        if (rvBoxUid) flushRvClose();
-        renderFavList();                 // 切到收藏夹页签时重渲染（笔数 / 胜率 / 备注取最新）
+        renderFavList();                 // 切到收藏夹页签时重渲染（笔数 / 胜率取最新）
       }
       if (b.dataset.tab === 'hist') {
-        if (favRvUid) flushFavRvClose();
-        renderHistory();                 // 历史侧同样取最新（收藏夹里刚改过的备注要立刻体现）
+        renderHistory();                 // 历史侧同样取最新（收藏夹归类变化要立刻体现）
       }
     });
 
@@ -7506,37 +7163,8 @@
    * 面板一起移除 —— 2026-11-04 精简版里已没有可拖动的交易浮层。 */
 
 
-  /* ================= 复盘框（2026-11-04 精简版） =================
-   * 面板剥离后，复盘只剩「历史 / 收藏夹卡片上就地展开的输入框」这一个入口：
-   *   展开 = 点卡片上的「✎」，写的是记录里的 rec.review（与精简前完全一致，
-   *   落盘键、字段名、自动保存节奏都不动）。
-   *   原「1~6 段只读锁定块」（交易类型 / 进场理由 / 止盈止损设置 / 离场方式）
-   *   随面板一并下线，这里只保留第 7 段那一个 textarea。 */
-  function rvEditHtml(rec, side) {
-    if (!rec) return '';
-    var fav = side === 'fav';
-    var id = fav ? 'favRvInput' : 'rvInline';
-    var attr = fav ? 'data-fav-rv-inline' : 'data-rv-inline';
-    var draft = fav ? favRvDraft : rvBoxDraft;
-    return '<div class="rv-edit" data-rv-edit="' + esc(rec.uid) + '">' +
-      '<div class="rv-edit-hd"><b>复盘</b></div>' +
-      '<textarea id="' + id + '" ' + attr + '="' + esc(rec.uid) + '" rows="3">' +
-      esc(draft || '') + '</textarea>' +
-      '</div>';
-  }
-  /* 备注位整块 = 复盘框（恒有） */
-  function rvBoxHtml(rec, side) { return rvEditHtml(rec, side); }
-  /* 「已复盘」判定 —— 卡片 ✎ 点亮的唯一条件：写了复盘才亮。 */
-  function hasReview(rec) {
-    return !!rec && rec.review != null && String(rec.review).trim() !== '';
-  }
-  /* 一行摘要（收藏夹成员行用）：精简版只剩复盘一段。 */
-  function rvSummary(rec) {
-    if (!rec) return '';
-    var rv = String(rec.review || '').trim();
-    return rv ? '复盘 ' + rv : '';
-  }
-
+  /* G231（2026-12-23）：复盘记录整体删除 —— rvEditHtml / rvBoxHtml / hasReview /
+   * rvSummary 一并下线；记录里旧的 review 字段仅留档，不再读取、不再展示。 */
 
   /* 快捷开单：市价买入/卖出，数量固定 1 手（B 键买入、S 键卖出）。
    * G194 起与右键下单走同一个 placeOrder：加仓禁令与「每根 K 线只允许开仓一次」
