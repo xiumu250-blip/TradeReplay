@@ -42,9 +42,12 @@
   var REWIND_COLOR = '#ffffff';
 
   /* BOS / CHoCH（G224）：最多同时画的线数 / 标签数 = Pine 的 max_lines_count / max_labels_count。
-   * ★ 基准是「当前回放前沿」（突破根 ≤ maxIndex / bosLimit 的最后 BOS_MAX 条），
+   * ★ 基准是「可见右端」（突破根 ≤ min(maxIndex, bosLimit, 视野右沿) 的最后 BOS_MAX 条；
+   *   G227 起不再用全局 maxIndex —— 显示全部档下那是数据末尾，跳到中段就一条都取不到），
    *   不是整份数据末尾那 500 条 —— 否则回放在数据中段时整段都看不见一条线。 */
   var BOS_MAX = 500;
+  /* G228（2026-12-23）：BOS 结构线固定画虚线（[6,4] px，不随线宽缩放）；CHoCH 仍画实线。 */
+  var BOS_DASH = [6, 4];
 
   /* 中性色两套：底色深 → 亮色网格；底色浅 → 深色网格（保证任何底色下刻度都读得出来） */
   var NEUTRAL_DARK = {
@@ -185,7 +188,8 @@
     /* ---- BOS / CHoCH（2026-12-22，G224）：用户提供的 Pine v6「BOS & CHoCH」移植 ----
      * 配置由 app 侧 BOS 归一层推过来（setBOS）；这里只存、算、画。
      *   on 总开关 / piv 摆动左右长度 / lbl 标签显隐（Pine showLabels）/
-     *   colBull·colBear 两色 / w 线宽。判定口径见 _bosBuild 注释。
+     *   colBull·colBear 两色 / w 线宽；G228 起线型固定（BOS 虚线 / CHoCH 实线，无可调项）。
+     *   判定口径见 _bosBuild 注释。
      * bosBars = app 写入的「当前周期闭合 K 线」（state.fullData），null 时退回 this.data；
      * bosLimit = 已确认的最后一根（回放前沿那个未走完的桶要扣掉，app 写 idx-1；否则 Infinity）。 */
     this.bos = {
@@ -895,6 +899,7 @@
      *   · 每条线 = 从「摆动点本体那根」到「突破那根」的水平线，价位 = 该摆动点；
      *     文字标签 BOS / CHoCH 画在线的中点：多头在上方（Pine label.style_label_down），
      *     空头在下方（Pine label.style_label_up），颜色同线、无底色；
+     *   · G228（2026-12-23）：线型固定区分 —— BOS 画虚线（BOS_DASH = [6,4]），CHoCH 仍画实线。
      *     最多画最近 BOS_MAX = 500 条（Pine 的 max_lines_count / max_labels_count）——
      *     计数以**当前回放前沿**为准（突破根 ≤ maxIndex / bosLimit 的最后 500 条；
      *     对应 Pine 实时推进中超过上限就删最早那条）。_bosBuild 保留全部事件，500 条这道口子
@@ -1201,8 +1206,12 @@
      * 与 Pine 的 line.new(swingHighIndex, swingHighPrice, bar_index, swingHighPrice) 同一画法
      * （不是一直延伸的射线）。标签 BOS / CHoCH 画在线的中点：多头在线**上方**（Pine
      * label.style_label_down），空头在线**下方**（label.style_label_up），颜色同线、无底色；
-     * 受 lbl 开关控制。两套收口：maxIndex（回放前沿）与 bosLimit（当前周期桶没走完时 app
+     * 受 lbl 开关控制。G228 起线型固定：BOS 虚线（BOS_DASH）、CHoCH 实线（颜色仍按多空方向 colBull / colBear）。
+     * 两套收口：maxIndex（可见前沿）与 bosLimit（当前周期桶没走完时 app
      * 写 idx−1）—— 突破那根还没走到的事件一律不画，不回放未发生的结构。
+     * ★ G227（2026-12-23）：「最后 BOS_MAX 条」的右端基准从 lim 改成 i1（视野右沿，已按 lim
+     *   钳过）—— 否则「显示全部」档 + 日期跳转（maxIndex = 数据末尾）时尾 500 条全在数据尾部，
+     *   视野里一条结构线都取不到。详见函数内注释。
      * 「隐藏指标」门帘一拉，BOS / CHoCH 跟着均线一起藏（它属于指标）。 */
     _bosDraw: function (pp) {
       if (this.hideIndicators) return 0;
@@ -1215,11 +1224,18 @@
       if (!(lim >= 0)) return 0;
       var i0 = this.firstVisibleIndex();
       var i1 = Math.min(lim, Math.ceil(this.offset + this.visibleCount()));
-      /* 突破根 ≤ lim 的最后 BOS_MAX 条（事件按突破根升序 ⇒ 二分找右端，再往回数 BOS_MAX 条） */
+      /* 突破根 ≤ 可见右端 的最后 BOS_MAX 条（事件按突破根升序 ⇒ 二分找右端，再往回数 BOS_MAX 条）
+       * ★ G227（2026-12-23）：基准用 i1（视野右沿，已按 lim 钳过）而不是 lim 本身 ——
+       *   「显示全部」档下 maxIndex 摊到数据末尾，若仍以 lim 为基准取尾 500 条，那 500 条全在
+       *   数据尾部、与当前视野隔着几十万根 K 线，日期跳转（默认 'all'）到中段后视野里的事件
+       *   一条也进不了窗口 ⇒ 结构线整片不画（真机：跳到 2026-06-01，视野内 5 条、画出 0 条）。
+       *   'prevAll' 档下 lim = state.idx 通常比视野右沿更靠左 ⇒ i1 == lim，与旧口径逐字一致；
+       *   视口内事件超过 500 条时仍只画最靠右的 500 条（Pine max_lines_count 同义）。 */
+      var hiEv = Math.max(0, i1);
       var bLo = 0, bHi = evs.length - 1, last = -1;
       while (bLo <= bHi) {
         var bMid = (bLo + bHi) >> 1;
-        if (evs[bMid].t1 <= lim) { last = bMid; bLo = bMid + 1; } else bHi = bMid - 1;
+        if (evs[bMid].t1 <= hiEv) { last = bMid; bLo = bMid + 1; } else bHi = bMid - 1;
       }
       if (last < 0) return 0;                      // 一条都没走到 ⇒ 不画（不偷看未来）
       var from = last - BOS_MAX + 1;
@@ -1244,6 +1260,7 @@
         if (!isFinite(x0) || !isFinite(x1) || !isFinite(yy)) continue;
         var col = (ev.dir === 1) ? c.colBull : c.colBear;
         ctx.strokeStyle = col;
+        ctx.setLineDash(ev.kind === 'bos' ? BOS_DASH : []);   // G228：BOS 虚线 / CHoCH 实线
         ctx.beginPath();
         ctx.moveTo(x0, yy);
         ctx.lineTo(x1, yy);

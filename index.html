@@ -144,8 +144,11 @@
              ★ 2026-12-22（G221）：按用户「把macd指标加回来」恢复 MACD 副图 ⇒ #macdQuick 四件套一起回来
                （紧随 EMA 之后，外壳同时挂 lg-ema lg-macd；文案恒为 MACD，只做副图开 / 关）。
              ★ 2026-12-22（G226）：按用户「删除MACD的快捷开关」⇒ #macdQuick 四件套整套删除，
-               图例只剩 #emaQuick 一颗芯片（MACD 副图开关只留在指标面板 MACD 组 #chkMacdOn）。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-ema-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-ema-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-ema-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+               图例只剩 #emaQuick 一颗芯片（MACD 副图开关只留在指标面板 MACD 组 #chkMacdOn）。
+             ★ 2026-12-23（G229）：按用户「在左上角为 bos/choch 提供快捷开关，名称为 B/C」⇒ 紧接 EMA 后
+               恢复第二颗芯片 #bcQuick 四件套（外壳 lg-ema lg-bc，文案恒为 B/C）：只做 BOS / CHoCH 总开关
+               一键开 / 关（走 bosPatch({ on })，与面板 #chkBosOn 同一条通道、同一个 kline_bos_v1）。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-ema-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-ema-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-ema-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-ema lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-ema-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-ema-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-ema-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
@@ -481,7 +484,8 @@
       <!-- BOS / CHoCH（G224，2026-12-22）：用户提供的 Pine v6「BOS & CHoCH」搬到主图（替换原 MSS 结构转变组）。
            组头 = 折叠箭头 + 标题 + 总开关；正文可折（默认收起，与 EMA 组同一口径）。
            判定口径（摆动点 / 收盘突破 / BOS·CHoCH 状态机）见 js/chart.js 的 _bosBuild。
-           出厂默认关闭（kline_bos_v1 无档时 on:false），组头开关拨开即显示。 -->
+           出厂默认关闭（kline_bos_v1 无档时 on:false），组头开关拨开即显示。
+           G228（2026-12-23）：BOS 线固定画虚线、CHoCH 线仍画实线（无新增可调项）。 -->
       <div class="ind-sec" data-page-node-id="indSecBos00001">
         <div class="ind-sec-h" data-page-node-id="indSecBosH0001">
           <button class="ind-fold" id="btnFoldBos" type="button" aria-expanded="false" title="展开 / 收起 BOS / CHoCH 参数" data-page-node-id="indFoldBos00001"></button>

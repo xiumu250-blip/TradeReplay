@@ -237,6 +237,9 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    ★ 沿革：MACD 芯片 G175 加过、G177 撤掉、G212（2026-12-21）恢复、同日 G213 随 MACD 副图整体删除、
      G221（2026-12-22）随 MACD 副图恢复、G226（2026-12-22）按用户「删除MACD的快捷开关」再次撤掉
      ⇒ 图例只剩这一颗 EMA 芯片，.lg-macd 的并排间距规则一并删掉。
+   ★ G229（2026-12-23）：按用户「在左上角为 bos/choch 提供快捷开关，名称为 B/C」⇒ 紧接 EMA 之后
+     加第二颗芯片 #bcQuick（外壳 lg-ema lg-bc，走同一套 .lg-ema-btn / .on / .off 样式）：
+     .lg-bc 把并排间距收紧 5px（当年 .lg-macd 那条间距规则同口径），线形图标改成虚线（对应 BOS 虚线）。
    ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
      所以这里必须把 .lg-ema 重新打开 auto —— 否则芯片根本点不到。
      打开后芯片那一小块会吞掉鼠标事件（十字光标在那儿停住），
@@ -244,6 +247,9 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
 .legend .lg-ema{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
+/* G229：第二颗芯片 B/C（BOS / CHoCH 总开关）—— 紧挨 EMA，间距 -5px；图标画成虚线（BOS 结构线就是虚线） */
+.legend .lg-bc{margin-left:-5px;}
+.legend .lg-bc .lg-ema-ic{background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 6.5px);}
 .lg-ema-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);

@@ -606,6 +606,19 @@
       reloadBos: function () { return bosLoad(); },
       bosReset: function () { return bosResetAll(); },
       get bosEvents() { return (chart && chart._bosEvents) ? chart._bosEvents().slice() : []; },
+      /* 左上角 B/C 快捷芯片（G229，2026-12-23）：读出芯片**当前呈现的状态**（文案 / 亮暗），
+       * 动作走与手点芯片同一条 bosPatch({ on }) 通道（落盘 / 推图 / 面板回填一次不少）。 */
+      get bcQuick() {
+        var box = $('bcQuick'), tx = $('bcQuickTx');
+        var on = !!(bosCfg && bosCfg.on);
+        return {
+          text: BC_QUICK_TEXT, on: on,
+          cls: (box && box.className) ? String(box.className) : '',
+          tx: tx ? String(tx.textContent || '') : ''
+        };
+      },
+      bcQuickToggle: function () { return bcQuickToggle(); },
+      bcQuickSync: function () { return bcQuickSync(); },
       get theme() { return themeRead(); },
       themeDefaults: THEME_DEFAULTS,
       resetTheme: function () {
@@ -8440,14 +8453,46 @@
   }
   /* 控件回填（打开面板 / 改完 / 恢复默认 / 读档后都走这里）；返回总开关是否打开 */
   function syncBosUI() {
-    if (!bosCfg) return 0;
+    if (!bosCfg) { bcQuickSync(); return 0; }
     if ($('chkBosOn')) $('chkBosOn').checked = !!bosCfg.on;
     if ($('chkBosLbl')) $('chkBosLbl').checked = !!bosCfg.lbl;
     if ($('inpBosPiv')) $('inpBosPiv').value = String(bosCfg.piv);
     if ($('inpBosW')) $('inpBosW').value = String(bosCfg.w);
     if ($('colBosBull')) $('colBosBull').value = bosCfg.colBull;
     if ($('colBosBear')) $('colBosBear').value = bosCfg.colBear;
+    bcQuickSync();                        // G229：左上角 B/C 芯片亮暗跟着总开关走
     return bosCfg.on ? 1 : 0;
+  }
+
+  /* ---------------- 图表左上角 BOS / CHoCH 快捷开关（G229，2026-12-23）----------------
+   * 用户原话：「在左上角为bos/choch提供快捷开关，名称为B/C」。
+   * 图例行首 EMA 芯片旁挂第二颗芯片 #bcQuick（外壳 lg-ema lg-bc），文案恒为「B/C」，
+   * 只有一个动作：把 BOS / CHoCH 总开关（bosCfg.on）翻一下 —— 直接走 bosPatch({ on })，
+   * 与面板 BOS 组 #chkBosOn 是同一条通道（推图 / 落盘 kline_bos_v1 / 面板回填一次不少）。
+   * 参数（摆动长度 / 线宽 / 两色 / 标签）仍回指标面板调，这颗芯片不掺和；关闭后点它恢复的是
+   * 当时那套参数（存档原样保留）。 */
+  var BC_QUICK_TEXT = 'B/C';
+  function bcQuickSync() {
+    var on = !!(bosCfg && bosCfg.on);
+    var box = $('bcQuick'), tx = $('bcQuickTx');
+    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
+    if (tx && tx.textContent !== BC_QUICK_TEXT) tx.textContent = BC_QUICK_TEXT;
+    return on;
+  }
+  function bcQuickToggle() {
+    return !!bosPatch({ on: !(bosCfg && bosCfg.on) }).on;
+  }
+  var bcQuickBound = false;
+  function bindBcQuick() {
+    bcQuickSync();                                  // 首屏先把芯片与模型对齐
+    if (bcQuickBound) return !!(bosCfg && bosCfg.on);
+    bcQuickBound = true;
+    var main = $('btnBcQuick');
+    if (main) main.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      bcQuickToggle();
+    };
+    return !!(bosCfg && bosCfg.on);
   }
   /* 换数据 / 切周期后：把新的闭合 K 线交给图表（chart.setData 之后调用） */
   function bosRefresh() { bosPushToChart(); }
@@ -8831,6 +8876,7 @@
     emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
     bindEmaQuick();                             // G171：左上角那颗均线快捷开关接上（含首屏回填）
     bosLoad();                                  // G224：BOS / CHoCH 的配置（无档 = 出厂默认：关闭）
+    bindBcQuick();                              // G229：左上角 B/C 快捷开关接上（含首屏回填）
     var pop = $('indModal');
     var openPop = function () {
       syncMacdUI();                             // G221：MACD 开关 / 三个周期 / 两个 MA 类型 / 两颗显示开关 / 三个色槽
