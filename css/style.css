@@ -248,7 +248,11 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
 .legend .lg-chip{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
-/* B/C 芯片图标画成虚线（BOS 结构线就是虚线） */
+/* EMA 芯片（#emaQuick）：图标颜色由 JS 按第一条均线的颜色写内联 background（关掉时清掉退回暗灰）；
+   外壳是通用 .lg-chip，位置 / 指针事件沿用同一套规则。 */
+.lg-ema .lg-chip-ic{background:currentColor;}
+/* B/C 芯片图标画成虚线（BOS 结构线就是虚线）；紧挨 EMA 芯片，并排间距收紧 5px */
+.legend .lg-bc{margin-left:-5px;}
 .lg-bc .lg-chip-ic{background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 6.5px);}
 .lg-chip-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
@@ -814,7 +818,26 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .sw:hover .sw-tr{border-color:var(--text-mute);}
 /* ---- 面板里的行式（G162 压缩行数）----
    ind-bos：BOS / CHoCH 参数表（见下）。
-   2026-12-24：原有 MACD / EMA 两组连同它们专用的 ind-r2 / ind-colors / ind-ema / macd-row 样式一并删除。 */
+   2026-12-24：MACD 组连同它专用的 ind-r2 / ind-colors / macd-row 样式已删除；
+     同日按用户「把均线加回来」恢复 EMA 均线组，ind-ema 与 .ema-row 系列样式一并接回。 */
+/* EMA 均线组：单条一行（右侧两列网格放 周期 / 级别 / 颜色，右上角删除叉） */
+.ind-grid.ind-ema{grid-template-columns:auto 52px auto 1fr auto 22px;gap:7px 8px;}
+.ind-grid.ind-ema .pal-wrap{width:22px;height:22px;}
+.ema-row{position:relative;padding:2px 0 4px;}
+.ema-row + .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
+.ema-row .ind-grid{margin-top:6px;}
+.ema-on{margin-bottom:0;display:flex;align-items:center;gap:6px;}
+.ema-on-txt{font-weight:600;font-variant-numeric:tabular-nums;}
+.ema-lv{cursor:pointer;padding:0 4px;}
+.ema-del{
+  position:absolute;top:2px;right:0;width:18px;height:18px;line-height:15px;padding:0;
+  border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
+  color:var(--text-dim);font-size:12px;cursor:pointer;transition:background .12s,color .12s,border-color .12s;
+}
+.ema-del:hover{background:#e34d59;border-color:#e34d59;color:#fff;}
+.ema-list:empty{display:none;}
+.ema-list .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
+.ema-add{width:100%;margin-top:9px;font-size:11px;padding:5px 0;}
 /* ---- BOS / CHoCH（G224，2026-12-22）----
    · .ind-grid.ind-bos：四列两对「标签 + 控件」，把 4 个参数压成 2 行
      （摆动长度 / 线宽 · 多头色 / 空头色）；

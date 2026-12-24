@@ -135,9 +135,10 @@
              —— 真机实测过这个位移（left 249→218，31px）。芯片是 flex:0 0 auto，钉死在第一格，
              文本再抖它也不动。芯片自身「不吃 innerHTML 重写」（updateLegend 只写 #legendText），
              所以不会每帧被冲掉。
-             ★ 2026-12-24：EMA 指标（含均线快捷芯片 #emaQuick）已整体删除，
-               图例里只保留 BOS / CHoCH 的 B/C 快捷开关 #bcQuick。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-chip-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-chip-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-chip-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+             ★ 2026-12-24：EMA 均线指标已按用户要求加回来（计算 / 绘制 / 面板 / 均线快捷芯片
+               #emaQuick 一并恢复；MACD 副图仍保持删除，不再有副图分区与 MACD 组）。
+               图例里现在两颗芯片：EMA 均线总开关（#emaQuick）+ BOS / CHoCH 的 B/C 快捷开关（#bcQuick）。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-chip-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-chip-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-chip-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-chip lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-chip-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-chip-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-chip-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
@@ -356,9 +357,9 @@
 
 
 
-<!-- ============ 指标设置弹窗（BOS / CHoCH） ============
-     2026-12-24：按用户要求删除 EMA 指标和 MACD 指标相关内容 ⇒ 面板只剩 BOS / CHoCH 一组
-     （原 MACD 副图 / EMA 均线组的节点、样式、脚本与存档键一并删除）。
+<!-- ============ 指标设置弹窗（EMA 均线 + BOS / CHoCH） ============
+     2026-12-24：按用户要求加回 EMA 均线指标 ⇒ 面板两组：EMA 均线 + BOS / CHoCH；
+     MACD 副图组保持删除（节点 / 样式 / 脚本 / 存档键都不在）。
      现在唯一入口＝顶栏右上角的「指标」按钮；面板里每一项都是「改完立即生效 + 立刻写进
      localStorage」，下次打开自动恢复。 -->
 <div class="modal-overlay" id="indModal" hidden data-page-node-id="indModal0000001">
@@ -373,11 +374,41 @@
       <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="indModalMain0001">
-      <!-- ===== 指标分组（2026-12-24：EMA 均线 / MACD 副图两组已删除，面板只剩 BOS / CHoCH）=====
-           本组占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
+      <!-- ===== 指标分组（2026-12-24：EMA 均线按用户要求加回来；MACD 副图仍保持删除）=====
+           两组：EMA 均线 + BOS / CHoCH。每组占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
              · 折叠箭头：默认收起，点开才露参数；收起态只留一行组头。
              · 组头开关：控制本组指标在图表上显示与否；「收起」是收纳、「开关」是门帘，互不影响。
            颜色一律 22px 方形色块，两列并排。 -->
+      <!-- EMA 均线（2026-11-13 升级为多条）：每行一条，可独立设「周期」和「级别」。
+           第 1 行是固定控件（#chkEmaOn / #inpEmaLen / #selEmaMul / #colEma，恒存在、不可删），
+           第 2 条起由 js/app.js 的 buildEmaRow() 动态插入 #emaList。
+           组头那颗 #chkEmaAll 是「全部均线」总开关（2026-11-27 新增）：拨掉 = 各条一起藏起来，
+           但「各自原来的勾选状态会被记住」，拨回来只恢复当时开着的那几条 —— 不是「全开」。
+           出厂默认不显示（EMA_DEFAULTS.show=false），面板里拨开即用。
+           「颜色」走原生取色控件（点开是方格调色板），值只有一个出处 it.color。 -->
+      <div class="ind-sec" id="indSecEma" data-page-node-id="indSecEma00001">
+        <div class="ind-sec-h" data-page-node-id="indSecEmaH0001">
+          <button class="ind-fold" id="btnFoldEma" type="button" aria-expanded="false" title="展开 / 收起均线参数" data-page-node-id="indFoldEma00001"></button>
+          <span class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</span>
+          <label class="sw" title="全部均线：显示 / 隐藏（各条原来的勾选状态会记住）" data-page-node-id="indEmaSw0000001"><input type="checkbox" id="chkEmaAll" data-page-node-id="indEmaAllChk001"><span class="sw-tr" data-page-node-id="indEmaSwTr00001"></span></label>
+        </div>
+        <div class="ind-sec-b" id="bodyEma" hidden data-page-node-id="indSecEmaB0001">
+          <div class="ema-row" id="emaRowFirst" data-page-node-id="emaRowFirst001">
+            <label class="chk ind-on ema-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"><span class="ema-on-txt" data-page-node-id="emaOnTxt00001">EMA 1</span></label>
+            <div class="ind-grid ind-ema" data-page-node-id="indEmaGrid0001">
+              <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
+              <input type="number" id="inpEmaLen" class="ind-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
+              <label for="selEmaMul" data-page-node-id="indEmaLbMul001">级别</label>
+              <select id="selEmaMul" class="ind-num ema-lv" data-page-node-id="indEmaSelMul01"></select>
+              <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
+              <input type="color" id="colEma" class="ind-col" data-page-node-id="indEmaCol00001">
+            </div>
+          </div>
+          <div class="ema-list" id="emaList" data-page-node-id="indEmaList00001"></div>
+          <button class="btn ema-add" id="btnEmaAdd" type="button" title="再加一条均线（最多 8 条）" data-page-node-id="indEmaAdd0001">+ 添加均线</button>
+        </div>
+      </div>
+
       <!-- BOS / CHoCH（G224，2026-12-22）：用户提供的 Pine v6「BOS & CHoCH」搬到主图（替换原 MSS 结构转变组）。
            组头 = 折叠箭头 + 标题 + 总开关；正文可折（默认收起）。
            判定口径（摆动点 / 收盘突破 / BOS·CHoCH 状态机）见 js/chart.js 的 _bosBuild。
@@ -412,6 +443,7 @@
       <button class="btn primary" id="btnIndOk" data-page-node-id="indModalOk00001">关闭</button>
     </div>
   </div>
+</div>
 </div>
 
 <!-- ===== 外观设置（2026-10-19）=====
