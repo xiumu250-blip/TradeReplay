@@ -241,40 +241,28 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    的亮色加粗；这里只补一句不换行 —— 否则窗口一窄就断成「高 3598.83」/「低 3550.21」两行。 */
 .legend .lg-hl{white-space:nowrap;}
 
-/* ---- 图例里的快捷开关芯片（EMA 2026-11-29 G171/G171b）----
-   左上角只有一颗 EMA 芯片，只有一颗键、只做一件事：全部均线显示 / 隐藏
-   （G171b：具体几根、各自周期颜色回指标面板调，这里不掺和）。
-   ★ 沿革：MACD 芯片 G175 加过、G177 撤掉、G212（2026-12-21）恢复、同日 G213 随 MACD 副图整体删除、
-     G221（2026-12-22）随 MACD 副图恢复、G226（2026-12-22）按用户「删除MACD的快捷开关」再次撤掉
-     ⇒ 图例只剩这一颗 EMA 芯片，.lg-macd 的并排间距规则一并删掉。
-   ★ G229（2026-12-23）：按用户「在左上角为 bos/choch 提供快捷开关，名称为 B/C」⇒ 紧接 EMA 之后
-     加第二颗芯片 #bcQuick（外壳 lg-ema lg-bc，走同一套 .lg-ema-btn / .on / .off 样式）：
-     .lg-bc 把并排间距收紧 5px（当年 .lg-macd 那条间距规则同口径），线形图标改成虚线（对应 BOS 虚线）。
+/* ---- 图例里的快捷开关芯片（B/C，G229）----
+   BOS / CHoCH 总开关：一颗键、一个动作（开 / 关）。
    ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
-     所以这里必须把 .lg-ema 重新打开 auto —— 否则芯片根本点不到。
-     打开后芯片那一小块会吞掉鼠标事件（十字光标在那儿停住），
-     这是可接受的最小代价：挪开就恢复。
+     所以这里必须把 .lg-chip 重新打开 auto —— 否则芯片根本点不到。
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
-.legend .lg-ema{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
-/* G229：第二颗芯片 B/C（BOS / CHoCH 总开关）—— 紧挨 EMA，间距 -5px；图标画成虚线（BOS 结构线就是虚线） */
-.legend .lg-bc{margin-left:-5px;}
-.legend .lg-bc .lg-ema-ic{background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 6.5px);}
-.lg-ema-btn{
+.legend .lg-chip{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
+/* B/C 芯片图标画成虚线（BOS 结构线就是虚线） */
+.lg-bc .lg-chip-ic{background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 6.5px);}
+.lg-chip-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
   border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
   color:var(--text-mute);font-size:9.5px;font-weight:600;letter-spacing:.05em;
   cursor:pointer;white-space:nowrap;transition:background .12s,color .12s,border-color .12s,opacity .12s;
 }
-.lg-ema-btn:hover{background:var(--panel-3);border-color:var(--line-strong);}
-/* 芯片里的「线」图标：开着＝第一条均线的实际颜色（JS 写 background）；
-   关掉时清掉内联色、退回 currentColor 的暗灰，配合整颗芯片变暗。 */
-.lg-ema-ic{display:inline-block;width:10px;height:2px;border-radius:1px;background:currentColor;}
-.lg-ema.on .lg-ema-btn{color:var(--text);border-color:var(--line-strong);background:var(--panel-2);opacity:1;}
-/* 关掉的状态要「一眼可辨」：文字转灰 + 整颗压到 55% + 图标只剩一丝。
-   文案恒定（EMA，不报条数 / 参数），所以状态全靠这三处颜色 / 明暗表达。 */
-.lg-ema.off .lg-ema-btn{color:var(--text-mute);border-color:var(--line);opacity:.55;}
-.lg-ema.off .lg-ema-ic{opacity:.3;}
+.lg-chip-btn:hover{background:var(--panel-3);border-color:var(--line-strong);}
+/* 芯片里的「线」图标 */
+.lg-chip-ic{display:inline-block;width:10px;height:2px;border-radius:1px;background:currentColor;}
+.lg-chip.on .lg-chip-btn{color:var(--text);border-color:var(--line-strong);background:var(--panel-2);opacity:1;}
+/* 关掉的状态要「一眼可辨」：文字转灰 + 整颗压到 55% + 图标只剩一丝。 */
+.lg-chip.off .lg-chip-btn{color:var(--text-mute);border-color:var(--line);opacity:.55;}
+.lg-chip.off .lg-chip-ic{opacity:.3;}
 .drop-hint{
   position:absolute;inset:8px;border:2px dashed var(--accent);border-radius:6px;
   background:var(--accent-soft);color:var(--accent);display:none;
@@ -521,6 +509,37 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   padding:0 8px;background:var(--panel-2);color:var(--text);font-family:inherit;font-size:11.5px;
 }
 .fav-field input:focus{outline:none;border-color:var(--accent);}
+/* 弹窗内校验提示（数量弹窗 #qtyModalErr 用） */
+.gate-err{margin-top:6px;font-size:11px;line-height:1.4;color:#e34d59;}
+/* ---- 盈亏比记录浮层（2026-12-24：图表右上角、无遮罩）----
+   挂在 .canvas-host 里、绝对定位在绘图区右上角（top:10px / right:12px），与左上角的图例相对；
+   不压工具栏、回放条与右侧面板，也不拦画布操作（无遮罩、打开时不抢焦点，见 app.js）。
+   2026-12-24 用户要求「显示在图表右上角，明显一些」：主体底色加亮到 --panel-hi、整块蓝色描边
+   外发光、输入框与「保存」按钮放大（32px 高、14/13px 字），保存用主色实心按钮，一眼能看到。
+   z-index 26：在画布之上，低于右键菜单（40）与模态弹窗（80），开菜单 / 弹窗时不会被它压住。 */
+.rmul-float{
+  position:absolute;top:10px;right:12px;z-index:26;
+  display:flex;align-items:center;gap:5px;
+  padding:5px 6px;background:var(--panel-hi);
+  border:1px solid var(--accent);border-radius:var(--radius-lg);
+  box-shadow:0 0 0 1px rgba(79,140,255,.16),0 0 16px rgba(79,140,255,.32),0 8px 22px rgba(0,0,0,.55);
+  animation:rmulIn .18s ease-out;
+}
+@keyframes rmulIn{from{opacity:0;transform:translateY(-6px) scale(.96);}to{opacity:1;transform:none;}}
+.rmul-float input{
+  width:112px;height:32px;padding:0 8px;font-size:14px;font-weight:600;text-align:center;
+  background:var(--panel-2);border:1px solid var(--line-strong);color:var(--text);
+  border-radius:var(--radius);font-variant-numeric:tabular-nums;
+  -moz-appearance:textfield;appearance:textfield;
+}
+.rmul-float input::placeholder{font-weight:500;color:var(--text-mute);}
+.rmul-float input:focus{border-color:var(--accent);background:#0a0e15;}
+.rmul-float input::-webkit-outer-spin-button,
+.rmul-float input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+.rmul-float input.err{border-color:#e34d59;box-shadow:0 0 0 2px rgba(227,77,89,.18);}
+.rmul-float .btn{height:32px;padding:0 14px;font-size:13px;font-weight:600;border-radius:var(--radius);}
+.rmul-float .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+.rmul-float .btn.primary:hover{background:var(--accent-2);border-color:var(--accent-2);color:#fff;}
 
 /* ---- toast ---- */
 .toast{
@@ -749,15 +768,12 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* ---- 快捷键设置（.km-row / .km-name / .km-key）已于 2026-10-10 整体删除：
         自定义快捷键功能连同工具栏「快捷键」按钮与设置弹窗一并移除，样式不再需要。 ---- */
 
-/* 指标设置弹窗里的分组（2026-11-19 起只剩 EMA 一段，规则保留给后续新增分组用）
+/* 指标设置弹窗里的分组（2026-12-24 起只剩 BOS / CHoCH 一组；通用规则保留给后续新增分组用）
    2026-11-27（G162）改版：每段头顶多出「折叠箭头 + 标题 + 开关」这一行，见下。 */
 .ind-sec + .ind-sec{margin-top:10px;padding-top:9px;border-top:1px solid var(--line);}
 .ind-sec-t{font-size:11px;color:var(--text);font-weight:600;letter-spacing:.04em;margin-bottom:8px;}
 /* ---- 指标分组头（G162）：[⌄ 折叠] 标题 ................ [开关] ---- */
 .ind-sec-h{display:flex;align-items:center;gap:7px;min-height:20px;}
-/* 没有折叠箭头的组（均线交叉 / 十字光标）：补上和箭头同等宽度的左内边距，
-   四组的标题才能在一条竖线上对齐，不会一深一浅地缩进。 */
-.ind-sec-h.plain{padding-left:25px;}
 /* 组头里的标题不再自带下边距 —— 收起时这一行就是整段，留着下边距会白白多出一截 */
 .ind-sec-h .ind-sec-t{margin-bottom:0;flex:1 1 auto;min-width:0;}
 /* 折叠箭头：纯 CSS 画的 V 形，收起指右、展开指下。aria-expanded 就是唯一状态源
@@ -797,21 +813,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .sw input:focus-visible + .sw-tr{box-shadow:0 0 0 2px rgba(41,98,255,.28);}
 .sw:hover .sw-tr{border-color:var(--text-mute);}
 /* ---- 面板里的行式（G162 压缩行数）----
-   ind-r2：MACD 组的「两颗一行」（标签 + 控件 ×2，四列）；ind-colors：三色两列（标签 + 22px 色块 ×2）；
-   ind-ema：单条均线的「周期 + 级别 + 颜色」；ind-bos：BOS / CHoCH 参数表（见下）。
-   ★ G213（2026-12-21）曾把只有 MACD 组用到的行式一并删掉；G221（2026-12-22）恢复 MACD 副图时
-     把 ind-r2 与 ind-colors 原样接回来（ind-gap 空占位 / ind-r3 已不再需要）。 */
-.ind-grid.ind-r2{grid-template-columns:auto 1fr auto 1fr;gap:7px 8px;}
-.ind-grid.ind-colors{grid-template-columns:auto 22px auto 22px;gap:6px 10px;justify-content:start;}
-.ind-grid.ind-colors .pal-wrap{width:22px;height:22px;}
-/* MACD 组的两颗线显示开关（显示快线 / 显示慢线）：观感同 .bos-row */
-.macd-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px;}
-.macd-row .chk{font-size:11px;color:var(--text-dim);gap:5px;}
-.macd-row .chk input{width:12px;height:12px;}
-.ind-grid.ind-ema{grid-template-columns:auto 52px auto 1fr auto 22px;gap:7px 8px;}
-/* 方形色块要求包装层也是 22px —— .pal-wrap 默认 width:100%，这里按用途收窄
-   （只有指标面板的色卡要方，别处的取色控件不受影响） */
-.ind-grid.ind-ema .pal-wrap{width:22px;height:22px;}
+   ind-bos：BOS / CHoCH 参数表（见下）。
+   2026-12-24：原有 MACD / EMA 两组连同它们专用的 ind-r2 / ind-colors / ind-ema / macd-row 样式一并删除。 */
 /* ---- BOS / CHoCH（G224，2026-12-22）----
    · .ind-grid.ind-bos：四列两对「标签 + 控件」，把 4 个参数压成 2 行
      （摆动长度 / 线宽 · 多头色 / 空头色）；
@@ -821,24 +824,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .bos-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px;}
 .bos-row .chk{font-size:11px;color:var(--text-dim);gap:5px;}
 .bos-row .chk input{width:12px;height:12px;}
-/* 多条 EMA 均线（2026-11-13）：一行一条 —— 左上是「勾选 + EMA N」，右侧两列网格放
-   周期 / 级别 / 颜色，右上角一个删除叉。第一条不可删（它是面板上的静态控件），
-   所以删除键只出现在动态行里。 */
-.ema-row{position:relative;padding:2px 0 4px;}
-.ema-row + .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
-.ema-row .ind-grid{margin-top:6px;}
-.ema-on{margin-bottom:0;display:flex;align-items:center;gap:6px;}
-.ema-on-txt{font-weight:600;font-variant-numeric:tabular-nums;}
-.ema-lv{cursor:pointer;padding:0 4px;}
-.ema-del{
-  position:absolute;top:2px;right:0;width:18px;height:18px;line-height:15px;padding:0;
-  border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
-  color:var(--text-dim);font-size:12px;cursor:pointer;transition:background .12s,color .12s,border-color .12s;
-}
-.ema-del:hover{background:#e34d59;border-color:#e34d59;color:#fff;}
-.ema-list:empty{display:none;}
-.ema-list .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
-.ema-add{width:100%;margin-top:9px;font-size:11px;padding:5px 0;}
 @media (max-width:1100px){
   .side{width:220px;flex-basis:220px;}
 }

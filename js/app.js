@@ -228,12 +228,13 @@
     /* 随机起点的「勾选品种」存档随功能一起下线（2026-11-13）：老档案里可能还留着这份 JSON，
      * 随机已改为恒用顶栏当前标的，这份清单既不会被读也不会再被写，清掉免得日后被人翻出来误解。 */
     try { localStorage.removeItem('kline_random_pick_v1'); } catch (e) { }
-    /* 同上：RSI 副图 2026-11-19 整体下线，'kline_rsi_v1' 不再被读也不再被写，
-     * 清掉免得日后翻出来以为还有这套指标（清的是配置，不涉及任何历史成交 / 画线）。
-     * ★ G213（2026-12-21）：MACD 副图整体删除（G155 加入 → G172 精简 → G209 加回慢线 → G213 删）；
-     * ★ G221（2026-12-22）：按用户「把macd指标加回来」恢复 —— 'kline_macd_v1' 重新启用为它的配置档，
-     *   这里**不再清它**（清掉就等于每次启动都把用户的 MACD 设置抹回默认）。 */
+    /* 已删除指标的旧配置档一律清掉（只清配置，不涉及任何历史成交 / 画线）：
+     * RSI 副图（2026-11-19 下线）、MACD 副图（kline_macd_v1）与
+     * EMA 均线（kline_ema_v1 / 旧版单色键 kline_ema_color_v1）均随指标删除而不再读写。 */
     try { localStorage.removeItem('kline_rsi_v1'); } catch (e) { }
+    try { localStorage.removeItem('kline_macd_v1'); } catch (e) { }
+    try { localStorage.removeItem('kline_ema_v1'); } catch (e) { }
+    try { localStorage.removeItem('kline_ema_color_v1'); } catch (e) { }
     canvas = $('chart');
     host = $('canvasHost');
     chart = new KLineChart(canvas);
@@ -265,10 +266,11 @@
     bindChart();
     bindContextMenu();
     bindQtyModal();          // 数量输入弹窗（G187）：右键止盈线设数量 / Ctrl+C 按量平仓
+    bindRMulModal();         // 盈亏比记录面板（2026-12-24）：平仓归档盈利单时自动弹，必填正数
     bindHist();
     bindHistWipe();
     bindFibModal();
-    bindIndicatorModal();    // 顶栏「指标」面板（EMA 均线的参数 / 颜色 / 色卡）+ 已保存配置的恢复
+    bindIndicatorModal();    // 顶栏「指标」面板（BOS / CHoCH 的参数 / 颜色 / 色卡）+ 已保存配置的恢复
     bindThemeModal();        // 顶栏「外观」面板（背景 / K 线实体 / 边框 / 影线 / 座右铭）+ 已保存配色的恢复
     bindKeys();
     bindMouseSideButton();   // 鼠标侧前键 = 测量（该工具没有工具栏按钮，侧键是唯一入口）
@@ -404,6 +406,16 @@
       histProtected: function (rec) { return histProtected(rec); },
       histDeletableCount: function () { return histDeletableItems().length; },
       get histWipeOpen() { var m = $('histWipeModal'); return !!(m && !m.hidden); },
+      /* 盈亏比记录浮层（2026-12-24 由私人版恢复，公开版保留；同日改为右上角极简浮层）：
+       * 盈利单平仓归档时自动出现（无遮罩、不拦画布操作）；历史记录上的「待填」点开同一条浮层。
+       * 自动化可读状态、并用与界面完全相同的校验通道提交。 */
+      get rMulModal() {
+        var m = $('rMulModal');
+        return { open: !!(m && !m.hidden), mode: rMulMode, uid: rMulUid };
+      },
+      rMulOpen: function (uid) { return openRMulModal(uid, 'fill'); },
+      rMulSubmit: function (v) { return submitRMulModal(v); },
+      rMulClose: function () { return closeRMulModal(true); },
       /* 星标已改为收藏夹的派生指示（2026-09-20），原来的 toggleHistFav 手动收藏句柄随之删除。
        * G231（2026-12-23）：复盘记录整体下线 —— openRvBox / closeRvBox / saveRvBox / setRvDraft 一并删除。 */
       /* 收藏夹（2026-09-20 取代原「统计」页）：供控制台 / 自动化验证使用 */
@@ -537,63 +549,16 @@
        * 2026-11-16 起落点不再是开盘那根（改为交易时段内任意一根），sessionOpens 的用途
        * 只剩分日核对，别拿它当落点白名单。 */
       setTheme: function (p) { return applyTheme(p); },
-      /* 指标：EMA 均线（2026-11-13）—— emaConfig 给出全部均线的配置（含「级别」），
-       * setEmaConfig 整体替换（与面板走同一套归一 / 落盘 / 重算），emaAdd / emaRemove
-       * 对应面板上的「+ 添加均线」与行尾删除。 */
-      emaConfig: function () { return emaRead(); },
-      setEmaConfig: function (list) {
-        emaList = emaNormList({ list: list });
-        /* 传进来的配置里有开着的那就显示出来（总闸也一并打开），否则保持关闭口径 */
-        emaAllOn = emaList.some(function (x) { return !!x.on; });
-        rebuildEmaRows(); syncEmaUI(); emaPushToChart(); emaPersist(); requestRender();
-        return emaRead();
-      },
-      reloadEma: function () { emaLoad(); return emaRead(); },
-      emaAdd: function () { return emaAdd(); },
-      emaRemove: function (i) { return emaRemove(i); },
-      emaReset: function () { return emaResetAll(); },
       /* 指标总开关（G125，2026-11-19）：面板顶部「隐藏 / 显示指标」那一键。
        * 只读状态 + 切换入口，与按钮走同一个 indHideApply，自动化不必模拟点击。
-       * 注意它**不改** emaConfig 里的 on —— 门帘而已，刷新即恢复显示。 */
+       * 它只翻渲染层门帘，不改各指标自己的开关；不落盘，刷新即恢复显示。 */
       get indicatorsHidden() { return indHidden; },
       setIndicatorsHidden: function (v) { return indHideApply(v); },
-      /* G223（2026-12-22）：均线交叉点亮点恒开（不再是可选项）⇒ 面板开关、存档键与
-       * 两个对外句柄一并退役（无 emaCrossMark / setEmaCrossMark）。 */
-      /* 指标面板的折叠与均线总开关（G162，2026-11-27）：自动化不必去猜 DOM 的
-       * aria-expanded —— 这里读的就是面板真正的状态（与 DOM 由同一处写入同步翻）。
-       * 读写都走面板用的那两个函数，所以程序化操作与手点完全同一条路径。 */
-      get indFoldState() { return { macd: indFold.macd, ema: indFold.ema, bos: indFold.bos }; },
+      /* 指标面板的折叠状态（自动化不必去猜 DOM 的 aria-expanded）：
+       * 读写都走面板用的那两个函数，所以程序化操作与手点完全同一条路径。
+       * 2026-12-24 删掉 EMA / MACD 指标后，面板只剩 BOS / CHoCH 这一组。 */
+      get indFoldState() { return { bos: indFold.bos }; },
       setIndFold: function (key, open) { return indFoldApply(key, open); },
-      get emaAllVisible() { return emaAllOn; },
-      setEmaAllVisible: function (v) { return emaAllApply(v); },
-      /* 均线快捷开关（G171 / G171b，2026-11-29）：左上角那颗 EMA 芯片。
-       * emaQuick 读出芯片**当前呈现的状态**（文案 / 亮暗 / 图上有几条），
-       * 自动化据此核对「控件是否清晰标识当前状态」；动作只有 quickToggle 一个，
-       * 走的与手点芯片是同一条路径，不另开一套逻辑。 */
-      get emaQuick() {
-        var total = emaList.length, shown = emaQuickShown();
-        var box = $('emaQuick');
-        return {
-          text: EMA_QUICK_TEXT, shown: shown, total: total,
-          on: shown > 0,
-          cls: (box && box.className) ? String(box.className) : '',
-          icColor: ($('emaQuickIc') && $('emaQuickIc').style) ? String($('emaQuickIc').style.background || '') : ''
-        };
-      },
-      emaQuickToggle: function () { return emaQuickToggle(); },
-      emaQuickSync: function () { return emaQuickSync(); },
-      /* MACD 副图（G155 加入 / G172 精简 / G209 加回慢线 / G213 删 / G221 恢复）：
-       * 只读句柄 + 重读存档 + 单键改色 + 整包改写。col 是三色的一份拷贝（改它不影响内部状态）；
-       * setMacdColor 与面板色槽走的是同一条 macdPatch 通道，落盘 / 重绘 / 回填一次不少。 */
-      get macdConfig() { return macdRead(); },
-      reloadMacd: function () { macdLoad(); return macdRead(); },
-      setMacdColor: function (key, hex) {
-        var p = {}; p[key] = hex;
-        return macdPatch({ col: p });
-      },
-      setMacdConfig: function (patch) { return macdPatch(patch || {}); },
-      macdReset: function () { return macdResetAll(); },
-      /* G226：左上角 MACD 快捷芯片连同 macdQuick* 句柄已删（副图开关只留面板 #chkMacdOn）。 */
       /* BOS / CHoCH 结构突破（G224，2026-12-22）：配置读写 + 当前结构事件（自动化据此核对线与条数）。 */
       bosConfig: function () { return bosRead(); },
       setBosConfig: function (patch) { return bosPatch(patch || {}); },
@@ -836,20 +801,10 @@
       state.data[k] = state.capPristine;
       state.capIdx = -1; state.capPristine = null;
     }
-    syncChartBaseLimit();
     /* G224：BOS / CHoCH 结构线也只在「已确认的 K」上推进 —— 当前周期桶没走完时，前沿那根是实时合成的
      * 未收盘 K，状态机不许拿它当突破 K（与 Pine 的 barstate.isconfirmed 同一口径；
      * 闭合序列走 state.fullData，这里只给「最远能画到哪一根」）。 */
     if (chart) chart.bosLimit = (state.capIdx >= 0 && state.capIdx === state.idx) ? state.idx - 1 : Infinity;
-  }
-  /* 均线的「已播放边界」（2026-11-13）：跨级别均线取值时必须按已播放的基K根数钳制，
-   * 否则那根「未走完」的显示K线会取到未来目标K线的 EMA —— 等于偷看行情。
-   * 「全部」范围模式本来就把未来 K 线摊开了，这里同步放开，均线才不会在后半段断掉。 */
-  function syncChartBaseLimit() {
-    if (!chart) return;
-    /* 只有 'all'（右侧也放开）才解除均线边界；'prevAll' 右侧仍封顶在回放点，
-     * 均线必须继续按已播放基K数钳制，否则前沿那根会取到未来的 EMA。 */
-    chart.baseLimit = (state.dayScope === 'all') ? Infinity : state.basePos;
   }
   /* 由 basePos 推导 idx / startIdx（起点镜像）并应用前沿封顶 */
   function applyCapAtCurrent() {
@@ -901,8 +856,6 @@
     state.basePos = state.startBase;
     applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
     chart.setData(state.data);
-    emaRefresh();                          // 换了数据：每条均线按自己的级别重算（2026-11-13）
-    macdRefresh();                         // G225：MACD 按「级别」重算（跨级别序列跟着新数据换）
     bosRefresh();                          // G224：BOS / CHoCH 结构事件跟着新数据重算（闭合K线 = state.fullData）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.limitAnchor = state.startIdx;   // 可查看下限锚定回放起点（见 syncChart 注释）
@@ -959,8 +912,6 @@
     applyCapAtCurrent();
     remapDrawings(oldFull, prevMul);
     chart.setData(state.data);
-    emaRefresh();                          // 切了周期：「跟随当前周期」的那几条要按新周期重算
-    macdRefresh();                         // G225：MACD 级别判定跟着新周期重（跨级别序列仍按绝对毫秒算）
     bosRefresh();                          // G224：BOS / CHoCH 也按新周期重算（它读的就是当前周期的闭合K线）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.cw = prevCw;                     // 保住用户的横向缩放（setData 会重置为 9）
@@ -1746,8 +1697,6 @@
       if (n === 0) toast('剩下的 ' + lockedN + ' 条画线已锁定，需逐条解除锁定后才能清除');
       else toast('已清除 ' + n + ' 条画线' + (lockedN ? '（' + lockedN + ' 条已锁定，保留）' : ''));
     };
-    /* EMA 的开关 / 周期 / 颜色已统一收进顶栏「指标」面板（见 bindIndicatorModal），
-     * 这里不再单独处理 —— 旧版那个只存颜色的键由 emaLoad() 负责迁移。 */
     $('btnFullscreen').onclick = toggleFullscreen;
   }
 
@@ -1777,6 +1726,9 @@
      * 却被浏览器整个丢弃（不在 fullscreen 子树里），表现就是「点了没反应」。
      * ★ 以后再新增 .modal-overlay，必须同步加进这里，否则只在全屏下失灵、极难发现。 */
     'qtyModal',
+    /* 2026-12-24：盈亏比记录浮层 #rMulModal 已改为图表右上角极简浮层，并且**挂在 .canvas-host
+     * 里**（#chartWrap 的子节点）—— 全屏渲染的就是 #chartWrap 子树，它天然跟着进去，
+     * 不再需要换挂（换挂反而会让绝对定位的锚点从画布区变成整个 chartWrap，落到工具栏上去）。 */
     'palPop', 'histMenu', 'toast'
   ];
   /* 记录「原父节点 + 原下一个兄弟」。★ 别用下标：搬走第一个之后，后面元素的「实时
@@ -2013,7 +1965,6 @@
     /* 右侧前沿：只有 'all' 放开到数据末尾；'prevAll' 只画到回放点（隐藏未来数据）。
      * 注意不能用 chart.setData 的默认值代替 —— 交换周期 / 定位回放点后都要靠这里收回。 */
     chart.maxIndex = all ? Math.max(0, state.data.length - 1) : state.idx;
-    syncChartBaseLimit();            // 均线的取值边界跟随范围模式（见 syncChartBaseLimit）
   }
   /* 日历里「之前 / 全部」两个选项的**唯一**入口：只改「下次跳转用」的值 + 刷新按钮态。
    * 绝不调用 applyDayScope —— 这正是「跳转完成后改选项不影响当前图表」的保证。 */
@@ -3402,12 +3353,6 @@
         cancelDrawTool(); return;
       }
       var p = mousePos(e);
-      /* MACD 副图区（G155 / G221）：右键不弹任何菜单。那里的一条横线换算不出主图价格 ——
-       * 若照旧弹「限价 xx / 突破 xx」，用户会拿着一个越界价下单；画线也不该落在副图里。 */
-      if (typeof chart.inMacdPane === 'function' && chart.inMacdPane(p.x, p.y)) {
-        closeCtxMenu();
-        return;
-      }
       // 命中挂单线 → 菜单仅「撤销此挂单」；命中空白图表 → 菜单仅「限价/突破」下单（均不显示价格）
       var hit = overlayHitTest(p.x, p.y);
       /* 命中止盈线（G187，2026-12-01）→ 直接弹「平仓数量」面板，改的是**这一条**线的减仓量。
@@ -3633,19 +3578,6 @@
     // 右侧价格轴：上下拖动缩放纵轴
     if (chart.hitAxisY(p.x)) { drag = { mode: 'axisY', lastY: p.y }; return; }
 
-    /* MACD 副图区（G155 / G221）：只接受「拖拽平移屏幕」这一种操作。
-     * 副图的纵轴是 MACD 读数，和主图价格不是同一个坐标系 —— 在这里落笔、选中画线、
-     * 拖挂单线、框选全都该无效，否则会拿一个越界的 y 去反算价格（算出几千点的胡话）。
-     * 位置在框选判定**之前**：CAPS 拉着框划过副图也不该把主图的画线删掉。 */
-    if (typeof chart.inMacdPane === 'function' && chart.inMacdPane(p.x, p.y)) {
-      drawings.selectedId = null;
-      state.snap = null;
-      drag = { mode: 'pan', lastX: p.x, lastY: p.y };
-      state.follow = false;
-      requestRender();
-      return;
-    }
-
     /* ---------- 框选删除（G104）：CapsLock 按住 + 左键拖动 ----------
      * 位置必须在「绘画线 / 选中画线 / 平移屏幕」三条分支**之前** —— 这是显式修饰键动作，
      * 按下 CAPS 就等于声明「这一下我在框选」，于是：
@@ -3805,10 +3737,6 @@
         mx = chart.x(arrowDrag ? arrowSnapIndex(p.x) : Math.round(chart.idxAt(p.x)));
       }
     }
-    /* MACD 副图区（G155 / G221）：这一格只做两件事 —— 平移屏幕、看读数。
-     * 悬停不再去 hitTest 主图的画线 / 挂单（副图里的 y 换算不出主图价格），
-     * 画线预览也走不到这里；十字光标的右轴读数由 chart._crosshair 按区域切换。 */
-    var inMacdPaneNow = (typeof chart.inMacdPane === 'function') && chart.inMacdPane(p.x, p.y);
     chart.mouse = inside ? { x: mx, y: p.y } : null;
     updateLegend();
 
@@ -3848,8 +3776,8 @@
       }
     }
 
-    // 画线预览：跟随鼠标（MACD 副图里不给预览 —— 那里的 y 换算不出有效价格）
-    if (pending && !inMacdPaneNow) {
+    // 画线预览：跟随鼠标
+    if (pending) {
       var curP = chart.priceAt(p.y);
       if (state.snap) curP = state.snap.p;
       if (shiftHeld && pending.pts.length >= 1 && isHorizType(pending.type)) curP = pending.pts[0].p;
@@ -3859,14 +3787,6 @@
     }
 
     if (!drag) {
-      if (inMacdPaneNow) {
-        /* 副图里既不悬停画线、也不给移动光标 —— 它不承接任何主图编辑 */
-        hoverOverlay = null;
-        drawings.hoverId = null;
-        canvas.style.cursor = 'default';
-        requestRender();
-        return;
-      }
       if (inside && state.tool === 'select') {
         // 价格轴 / 挂单持仓线 / 画线 的光标反馈
         var onAxis = chart.hitAxisY(p.x);
@@ -4440,9 +4360,7 @@
     var pl = c.plot, pp = c.pricePane;
     ctx.save();
     ctx.beginPath();
-    /* 裁剪到价格区（G155 / G221）：MACD 副图打开后 plot 里多出一块副图，
-     * 挂单 / 持仓线是按价格算 y 的，越出主图范围的部分不该画到副图上。
-     * 没有副图时 pp 就是 pl 本身，行为与从前逐像素一致。 */
+    /* 裁剪到价格区（挂单 / 持仓线按价格算 y，不越出价格区绘制） */
     ctx.rect(pp.x, pp.y, pp.w, pp.h);
     ctx.clip();
     ctx.font = '10px ' + FONT;
@@ -4806,9 +4724,8 @@
       : (chart.mouse ? chart.barAt(chart.mouse.x) : -1);
     if (idx < 0) idx = state.idx;
     var b = state.data[idx];
-    /* ★ 2026-11-29（G171）：图例里现在有两块 —— #legendText（本函数每帧重写的文本）与
-     *   它右边那颗均线快捷开关。以前写的是 $('legend').innerHTML，会把芯片一起冲掉；
-     *   改成只写文本容器（旧结构 / 精简桩没有这个容器时退回 legend 本身）。 */
+    /* 图例里有两块 —— #legendText（本函数每帧重写的文本）与它左边的 B/C 快捷开关。
+     * 只写文本容器，避免把芯片一起冲掉；旧结构 / 精简桩没有这个容器时退回 legend 本身。 */
     var lgBox = $('legendText') || $('legend');
     if (!b) { if (lastLegendHtml !== '') { lgBox.innerHTML = ''; lastLegendHtml = ''; } return; }
     /* 纵轴状态：缩放倍数 / 是否已解除「固定」（解除后可上下拖动平移价格区间，
@@ -5348,6 +5265,11 @@
        * 注意：这一轮只做「亏损」夹（pnl < 0），
        * 判据与复盘内容无关，随时可重算。 */
       autoSyncAll();
+      /* 盈亏比记录浮层（2026-12-24 由私人版恢复，公开版保留）：
+       * 这一拍归档的记录若为盈利单（rMultiple 留空待填，rMulNeed 只看 pnl > 0）→ 右上角浮层
+       * 出现、等用户手填正数（无遮罩，不拦画布：可以画完图再回来填）。与旧版一致：一批评仓
+       * 只对**最后一条**打开，其余几条留在历史卡片的「待填」，点它切到同一条浮层（见 bindHist）。 */
+      if (lastRec && rMulNeed(lastRec) && rMulOf(lastRec) == null) openRMulModal(lastRec.uid, 'close');
     }
   }
 
@@ -5931,7 +5853,7 @@
         var hpts = pnlPtsTxt(r2);
         /* 盈亏比（G148）：紧跟盈亏点数，格式 1R / 2.5R / -1R。
          * · 已有值 → 带盈亏色的倍数文本（亏损 -1R 是归档自动给的，老记录按 pnl 派生）；
-         * · 盈利但还没填 → 「待填」小字（公开版没有补填入口，恒不可点）——
+         * · 盈利但还没填 → 「待填」小字（点它打开盈亏比记录面板补填，见 bindHist）——
          *   一批评仓时面板只弹最后一条，其余几条的 R 就靠这里补。
          * · 缺开平仓价 → 留空占位（附 none 类，CSS 据此收掉分隔竖线），保持与星标的相对位置稳定。 */
         var hrMul = rMulOf(r2);
@@ -6004,6 +5926,13 @@
        * 放在卡片判断之前 —— 分组头不是卡片，但必须优先拦下，避免冒泡去触发定位。 */
       var dh = e.target.closest('[data-day-toggle]');
       if (dh) { e.stopPropagation(); toggleHistDay(dh.dataset.dayToggle); return; }
+      /* 「待填」盈亏比（2026-12-24）：点它就切到右上角浮层补填（不拦画布操作）——
+       * 放在卡片判断之前：别让这一下顺手把记录跳转 / 选中了。 */
+      var needRM = e.target.closest('.hist-r.need');
+      if (needRM) {
+        var needCard = needRM.closest('[data-uid]');
+        if (needCard) { e.stopPropagation(); openRMulModal(needCard.dataset.uid, 'fill'); return; }
+      }
       /* 星标已改造为「是否已归入收藏夹」的派生指示（只读），不再是可点按钮，
        * 因此这里不再有星标点击分支 —— 归类请走右键菜单「归类到收藏夹」。 */
       var card = e.target.closest('[data-uid]');
@@ -7327,6 +7256,111 @@
     m.addEventListener('mousedown', function (e) { if (e.target === this) qtyModalClose(); });
   }
 
+  /* ================= 盈亏比记录浮层（2026-12-24 由私人版恢复为公开功能；同日改为极简浮层）=================
+   * 口径（G148 / G211）：1R = 这一笔自己承担的初始风险（止损距离），记录里只存**结果倍数**。
+   *   · 平仓归档时离场盈亏 pnl > 0 → rMultiple 留空（null），由用户在浮层里手填正数；
+   *     止损被抬高后以盈利状态离场同样要填（判据只看 pnl）。
+   *   · pnl < 0 → 归档即 -1R；pnl = 0 → 归档即 0R；两者都不出现浮层。
+   *   · 一批评仓只对**最后一条**记录出现浮层；其余盈利记录在历史卡片上显示「待填」，
+   *     点它切到同一条浮层补填。
+   * 面板形态（2026-12-24 需求）：**图表右上角极简浮层**（#rMulModal，.rmul-float，挂在 .canvas-host
+   *   里、绝对定位在绘图区右上角 top:10px / right:12px，与左上角的图例相对）——
+   *   · 无遮罩、无模态、无任何说明文字：只有输入框 + 「保存」两件；
+   *   · 不拦截点击 / 拖拽 / 绘制与全局快捷键：开面板**不自动聚焦输入框**，避免焦点落进
+   *     输入框后全局 keydown 的 inField 闸门把空格 / B / S / C 这些快捷键吃掉；
+   *   · 提交成功才收起；校验失败不收起，输入框标红 + toast 提示，可继续改。
+   * 校验与数量弹窗同一套手感：点「保存」才校验。 */
+  var rMulUid = null;       // 正在填写的记录 uid
+  var rMulMode = '';        // '' | 'close'（平仓后出现）| 'fill'（从历史「待填」切过来）—— 仅状态留档，界面不区分
+
+  function rMulRec() {
+    if (!rMulUid) return null;
+    var i = histIndexOf(rMulUid);
+    return i >= 0 ? hist.list[i] : null;
+  }
+  function rMulErr(msg) {
+    var inp = $('inpRMul');
+    if (inp) {
+      inp.classList.add('err');
+      if (inp.focus) inp.focus();
+    }
+    toast(msg, 'err');
+  }
+
+  function openRMulModal(uid, mode) {
+    var m = $('rMulModal');
+    if (!m || !uid) return false;
+    var idx = histIndexOf(uid);
+    if (idx < 0) return false;
+    var rec = hist.list[idx];
+    if (!rec || !rMulNeed(rec)) return false;        // 只有盈利单需要填（亏损 / 持平自动给定）
+    rMulUid = uid;
+    rMulMode = (mode === 'fill') ? 'fill' : 'close';
+    var inp = $('inpRMul');
+    if (inp) {
+      inp.value = (typeof rec.rMultiple === 'number' && isFinite(rec.rMultiple)) ? String(rec.rMultiple) : '';
+      inp.classList.remove('err');
+    }
+    m.hidden = false;
+    /* ★ 这里**不 focus 输入框**：浮层不能抢焦点 —— 一旦焦点落进输入框，全局 keydown 的
+     *   inField 闸门会把空格 / B / S / C 等快捷键全部吃掉，用户想先画完图再填也做不到。
+     *   等用户自己点输入框（或点「保存」校验失败时 rMulErr 里补 focus）。 */
+    return true;
+  }
+
+  function closeRMulModal() {
+    var m = $('rMulModal');
+    if (m) m.hidden = true;
+    /* 焦点必须还回画布：否则 activeElement 还停在输入框，全局 keydown 的 inField 闸门
+     * 会把空格 / C 这些快捷键全吃掉（同 qtyModalClose 的坑）。 */
+    var inp = $('inpRMul');
+    if (inp) {
+      inp.classList.remove('err');
+      if (document.activeElement === inp && inp.blur) inp.blur();
+    }
+    rMulUid = null;
+    rMulMode = '';
+    return true;
+  }
+
+  /* 提交盈亏比：value 省略时读输入框（界面「保存」/ 回车）；API rMulSubmit(v) 直接传值。
+   * 校验：必须 > 0 的有限数字（空 / 0 / 负数 / 非数字一律拒绝，不收起浮层）。 */
+  function submitRMulModal(value) {
+    var rec = rMulRec();
+    if (!rec) { rMulErr('这条记录已不存在'); return false; }
+    var inp = $('inpRMul');
+    var raw = (value === undefined)
+      ? (inp ? String(inp.value == null ? '' : inp.value).trim() : '')
+      : String(value).trim();
+    var v = raw === '' ? NaN : Number(raw);
+    if (!isFinite(v) || !(v > 0)) { rMulErr('请输入大于 0 的数字（例如 2 或 2.5）'); return false; }
+    v = Math.round(v * 10000) / 10000;
+    if (!(v > 0)) { rMulErr('请输入大于 0 的数字（例如 2 或 2.5）'); return false; }
+    rec.rMultiple = v;
+    histPersist();
+    historyDirty = true;
+    closeRMulModal();
+    renderHistory();                        // 立即把「待填」/ 旧值换成新填的 R 倍数
+    toast('已记录盈亏比 ' + trimNum(v) + 'R', 'ok');
+    return true;
+  }
+
+  function bindRMulModal() {
+    var ok = $('btnRMulOk'); if (ok) ok.addEventListener('click', function () { submitRMulModal(); });
+    var inp = $('inpRMul');
+    if (inp) {
+      inp.addEventListener('input', function () { inp.classList.remove('err'); });
+      inp.addEventListener('keydown', function (e) {
+        var k = e.key || '';
+        if (k === 'Enter') { e.preventDefault(); e.stopPropagation(); submitRMulModal(); return; }
+        /* ★ stopPropagation：否则在框里敲 C / 空格 / B 会漏到全局快捷键，一按 C 就把持仓全平 */
+        e.stopPropagation();
+      });
+    }
+    /* 没有遮罩、没有关闭 / 取消按钮：「点别处 / Esc」都不关浮层 —— 画图、拖拽、快捷键全部照常，
+     * 浮层就待在右上角，用户随时回来填；只有保存成功才收起。 */
+  }
+
   /* ---- 面板渲染 ---- */
   /* 2026-09-20：原「统计」页（当次胜率 / 总胜率 / 权益曲线 / 面板快捷键清单）已整体移除，
    * 该页签改为收藏夹管理，不再参与每帧刷新 —— 收藏夹只在自身数据变化时重渲染。 */
@@ -7471,306 +7505,12 @@
 
   /* 【2026-10-10 移除】bindKeyModal() / closeKeyModal() —— 「快捷键」设置弹窗已整体删除。 */
 
-  /* ================= MACD 副图（2026-11-25 G155 加入；G172 精简；G209 加回慢线；G221 恢复；G225 加级别）=================
-   * 需求原话（G221，2026-12-22）：「把macd指标加回来」—— 按 G209 的最后一版原样恢复：
-   *   「把macd的慢线快线都加回来，改为可选显示与隐藏」⇒ 副图 = 零轴 + 快线（MACD 线）+ 慢线（信号线），
-   *   两条线各有显示开关（lineOn / sigOn），可以只留其中一条，也可以两条都关（只剩零轴）。
-   * 参数口径照搬 TradingView 官方 Pine v6（"Moving average convergence divergence"）：
-   *   快线 12 / 慢线 26 / 信号 9；振荡 MA 与信号 MA 各自可选 EMA / SMA（默认都是 EMA）；
-   *   macd = maFast − maSlow；signal = MA(macd, sig, sigType)。
-   * ★ 不画柱状图、不算 hist（G172 删掉后不再恢复）：chart 侧零 fillRect。
-   * 分工与均线一致：**参数 / 读档 / 落盘 / 面板**都在这里，**计算与绘制**在 chart.js
-   *   （chart._macdSeq 算快线 + 慢线、chart._macdPaneDraw 画副图）。chart 只认一个 macd 对象：
-   *     { on, fast, slow, sig, sigType, osc, ms, lineOn, sigOn, col: { line, sig, zero }, level }
-   * ★ G225（2026-12-22）：按用户「允许设置MACD周期，可以在一分钟图表上看五分钟的MACD」
-   *   新增「级别」字段 ms（与均线同一套语义：0 = 跟随当前周期；正数 = 固定按该级别（绝对毫秒）的 K 线算）。
-   *   跨级别时由 app 侧把 rawData 聚合到目标级别、算好快线 / 慢线（macdLvSeqFor），
-   *   连同 starts / ends 交给 chart；chart 仍按「已播放的基K边界」采样到每根显示K，
-   *   回放前沿不偷看未来。级别 = 当前周期时走 chart 原算路（逐字不变）。
-   * ★ 存档键 kline_macd_v1：只认白名单字段、坏值一律回落默认 —— 老档里残留的四个柱色键
-   *   读进来会被 macdColNorm 的白名单直接丢掉，不报错、不影响这三色。
-   * ★ 默认**关**：加的是能力不是占地。关着时 pricePane 与从前逐像素一致；
-   *   打开才出现副图（主图让出约 24% 的高度），再关掉就原样收回。 */
-  var MACD_KEY = 'kline_macd_v1';
-  var MACD_DEFAULTS = {
-    on: false, fast: 12, slow: 26, sig: 9, sigType: 'ema', osc: 'ema',
-    ms: 0,                            // G225：级别（0 = 跟随当前周期；正数 = 固定按该级别算，如 300000 = 5 分）
-    lineOn: true, sigOn: true
-  };
-  var MACD_INT_MIN = 1;
-  var MACD_FAST_MAX = 400, MACD_SLOW_MAX = 400, MACD_SIG_MAX = 400;
-  /* ---- 三色（G157 七个 → G172 两色 → G209 加回慢线三槽 → G221 恢复）----
-   * line 快线 / sig 慢线（信号线）/ zero 零轴。line 与 sig 的空串是**合法值**
-   * （＝自动：按底色亮度取，见 chart.macdLineColor / macdSigColor），zero 空串＝跟随轴线色；
-   * 所以三槽都不参加「坏值回落」那条路。老档里的 up / upW / dn / dnW 四个柱色被白名单丢掉。 */
-  var MACD_COL_DEFAULTS = { line: '', sig: '', zero: '' };
-  var MACD_COL_KEYS = ['line', 'sig', 'zero'];
-  /* key → 面板上那个 <input type="color"> 的 id（回填与绑定共用这一张表，
-   * 加一个色槽只改这里 + index.html 一行） */
-  var MACD_COL_INPUTS = { line: 'colMacdLine', sig: 'colMacdSig', zero: 'colMacdZero' };
-  /* 空串＝自动的三个色槽（值显示「此刻真正画出来的色」，见 syncMacdUI） */
-  var MACD_COL_AUTO = { line: 1, sig: 1, zero: 1 };
-  function macdColNorm(c) {
-    var out = {}, src = (c && typeof c === 'object') ? c : {};
-    for (var i = 0; i < MACD_COL_KEYS.length; i++) {
-      var k = MACD_COL_KEYS[i], def = MACD_COL_DEFAULTS[k];
-      var v = src[k];
-      if (MACD_COL_AUTO[k]) { out[k] = (typeof v === 'string') ? (normHex(v, '') || '') : def; }
-      else { out[k] = normHex(v, def); }
-    }
-    return out;
-  }
-  var macdConf = {
-    on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
-    sig: MACD_DEFAULTS.sig, sigType: MACD_DEFAULTS.sigType, osc: MACD_DEFAULTS.osc,
-    ms: MACD_DEFAULTS.ms,
-    lineOn: MACD_DEFAULTS.lineOn, sigOn: MACD_DEFAULTS.sigOn,
-    /* 初值直接写字面量：此刻 HEX6（normHex 依赖的 var）还没赋值，走归一化会炸 ——
-     * 默认值本来全是合法值，不必过一遍校验。 */
-    col: { line: '', sig: '', zero: '' }
-  };
-  /* 周期整数夹取：非法值（NaN / 空串 / 字符串）一律回落 def */
-  function macdInt(v, def, max) {
-    var n = Math.round(Number(v));
-    if (!isFinite(n)) return def;
-    return clampNum(n, MACD_INT_MIN, max);
-  }
-  function macdMA(v, def) { return (v === 'sma') ? 'sma' : (v === 'ema' ? 'ema' : def); }
-  /* 级别归一（G225）：0 / 负数 / 非法值一律当「跟随当前周期」 */
-  function macdMsOf(v) {
-    var n = Math.round(Number(v));
-    return (isFinite(n) && n > 0) ? n : 0;
-  }
-  /* 级别下拉填充（G225）：选项与均线的「级别」共用 emaLevelOpts()（当前周期 + 各周期档位）；
-   * 存档里不在当前档位表的值补一个 option，避免控件与内存分叉（与 fillEmaLevel 同一做法）。 */
-  function fillMacdLevel(sel, ms) {
-    if (!sel) return;
-    var opts = emaLevelOpts(), html = '', has = false;
-    for (var i = 0; i < opts.length; i++) {
-      if (opts[i].ms === ms) has = true;
-      html += '<option value="' + opts[i].ms + '">' + opts[i].label + '</option>';
-    }
-    sel.innerHTML = html;
-    if (!has && ms > 0) {
-      var extra = window.document.createElement('option');
-      extra.value = String(ms);
-      extra.textContent = DataUtil.periodText(ms);
-      sel.appendChild(extra);
-    }
-    sel.value = String(ms || 0);
-  }
-  /* ---- 跨级别（G225）：MACD 按「级别」所选周期的 K 线计算，再交给图表采样到当前显示K ----
-   * 与均线同一套口径：目标级别 = ms（0 = 跟随当前周期）；目标K = aggNatural(rawData, specOf(m, base))；
-   * 在目标K的收盘价上按当前参数算快线 / 慢线（MA 递推直接复用 chart._maOn，与当前级别同口径）。
-   * starts / ends 一并交给 chart：回放前沿那个没走完的目标桶由 chart 按 baseLimit 退回上一桶，
-   * 不偷看未来。级别 == 当前周期（m === state.periodMul）时返回 null，走 chart 原算路。 */
-  var macdLvBarsCache = null;      // { raw, mul, bars }
-  var macdLvSeqCache = null;       // { raw, mul, key, seq }
-  function macdLvSeqFor() {
-    if (!macdConf.ms) return null;
-    var base = state.baseKInterval || 0;
-    if (!base) return null;
-    var m = Math.max(1, Math.round(macdConf.ms / base));
-    if (m === state.periodMul) return null;
-    var raw = state.rawData;
-    if (!raw || raw.length < 2) return null;
-    if (!chart || typeof chart._maOn !== 'function') return null;
-    var key = macdConf.fast + '|' + macdConf.slow + '|' + macdConf.sig + '|' +
-      macdConf.osc + '|' + macdConf.sigType;
-    if (macdLvSeqCache && macdLvSeqCache.raw === raw && macdLvSeqCache.mul === m && macdLvSeqCache.key === key)
-      return macdLvSeqCache.seq;
-    var bars;
-    if (macdLvBarsCache && macdLvBarsCache.raw === raw && macdLvBarsCache.mul === m) bars = macdLvBarsCache.bars;
-    else {
-      bars = DataUtil.aggNatural(raw, DataUtil.specOf(m, base));
-      macdLvBarsCache = { raw: raw, mul: m, bars: bars };
-    }
-    var n = bars ? bars.length : 0, i, seq = null;
-    if (n >= 2) {
-      var closes = new Array(n), starts = new Array(n), ends = new Array(n);
-      for (i = 0; i < n; i++) {
-        closes[i] = bars[i].c;
-        starts[i] = (bars[i]._s != null) ? bars[i]._s : i;
-        ends[i] = ((bars[i]._e != null) ? bars[i]._e : i + 1) - 1;
-      }
-      var mf = chart._maOn(closes, macdConf.fast, macdConf.osc);
-      var ms = chart._maOn(closes, macdConf.slow, macdConf.osc);
-      var macd = new Array(n);
-      for (i = 0; i < n; i++) macd[i] = (mf[i] == null || ms[i] == null) ? null : mf[i] - ms[i];
-      var signal = chart._maOn(macd, macdConf.sig, macdConf.sigType);
-      seq = { mul: m, macd: macd, signal: signal, starts: starts, ends: ends };
-    }
-    macdLvSeqCache = { raw: raw, mul: m, key: key, seq: seq };
-    return seq;
-  }
-  /* 换数据 / 切周期后重推（「级别 = 当前周期」这一档走不走跨级别路取决于当前周期的倍数） */
-  function macdRefresh() { macdApply(); syncMacdUI(); }
-  /* 把配置推给图表（切数据 / 切周期后会经 macdRefresh 再推一次；跨级别序列 status 也在里面） */
-  function macdApply() {
-    if (!chart || !chart.setMACD) return macdConf;
-    chart.setMACD({
-      on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
-      sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
-      ms: macdConf.ms,             // G225：级别（0 = 跟随当前周期）
-      level: macdLvSeqFor(),       // G225：跨级别序列（级别 = 当前周期时为 null，chart 走原算路）
-      lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
-      col: macdConf.col            // 每次传副本语义：chart 侧自己拷进 macd.col，不共享引用
-    });
-    requestRender();
-    return macdConf;
-  }
-  function macdPersist() {
-    try {
-      localStorage.setItem(MACD_KEY, JSON.stringify({
-        on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
-        sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
-        ms: macdConf.ms,
-        lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
-        col: macdConf.col
-      }));
-    } catch (e) { }
-  }
-  /* 读档：只认白名单字段；on / lineOn / sigOn 必须是 boolean（老档里可能是 1 / 'true'，一律当默认） */
-  function macdLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(MACD_KEY); } catch (e) { }
-    var o = null;
-    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    if (!o || typeof o !== 'object') o = {};
-    macdConf = {
-      on: (typeof o.on === 'boolean') ? o.on : MACD_DEFAULTS.on,
-      fast: macdInt(o.fast, MACD_DEFAULTS.fast, MACD_FAST_MAX),
-      slow: macdInt(o.slow, MACD_DEFAULTS.slow, MACD_SLOW_MAX),
-      /* 慢线（信号线，G209）：老档没有这三个字段 ⇒ 一律按默认（9 / ema / 显示） */
-      sig: macdInt(o.sig, MACD_DEFAULTS.sig, MACD_SIG_MAX),
-      sigType: macdMA(o.sigType, MACD_DEFAULTS.sigType),
-      osc: macdMA(o.osc, MACD_DEFAULTS.osc),
-      /* G225：级别（老档没有 ms ⇒ 0 = 跟随当前周期，行为与加级别之前一致） */
-      ms: macdMsOf(o.ms),
-      lineOn: (typeof o.lineOn === 'boolean') ? o.lineOn : MACD_DEFAULTS.lineOn,
-      sigOn: (typeof o.sigOn === 'boolean') ? o.sigOn : MACD_DEFAULTS.sigOn,
-      /* 老存档没有 col 字段 ⇒ 三色都走「自动」；有的话逐键归一化，
-       * 里面残留的 up / upW / dn / dnW 四个柱色由 macdColNorm 的白名单直接丢掉 */
-      col: macdColNorm(o.col)
-    };
-    macdApply();
-    return macdConf;
-  }
-  /* 改一项：即时生效 + 立刻落盘 + 控件回填（面板开着时控件一起对齐） */
-  function macdPatch(patch) {
-    if (!patch) return macdConf;
-    if (patch.on != null) macdConf.on = !!patch.on;
-    if (patch.fast != null) macdConf.fast = macdInt(patch.fast, macdConf.fast, MACD_FAST_MAX);
-    if (patch.slow != null) macdConf.slow = macdInt(patch.slow, macdConf.slow, MACD_SLOW_MAX);
-    if (patch.sig != null) macdConf.sig = macdInt(patch.sig, macdConf.sig, MACD_SIG_MAX);
-    if (patch.sigType != null) macdConf.sigType = macdMA(patch.sigType, macdConf.sigType);
-    if (patch.osc != null) macdConf.osc = macdMA(patch.osc, macdConf.osc);
-    if (patch.ms != null) macdConf.ms = macdMsOf(patch.ms);
-    if (patch.lineOn != null) macdConf.lineOn = !!patch.lineOn;
-    if (patch.sigOn != null) macdConf.sigOn = !!patch.sigOn;
-    if (patch.col && typeof patch.col === 'object') {
-      /* 只合并**传进来的那几个键**，其余保持原样（改一个色不能把另两个重置） */
-      var merged = {};
-      for (var ci = 0; ci < MACD_COL_KEYS.length; ci++) {
-        var ck = MACD_COL_KEYS[ci];
-        merged[ck] = (patch.col[ck] !== undefined) ? patch.col[ck] : macdConf.col[ck];
-      }
-      macdConf.col = macdColNorm(merged);
-    }
-    macdApply();
-    macdPersist();
-    syncMacdUI();
-    return macdConf;
-  }
-  /* 只读快照（对外句柄 / 自动化用；col 是拷贝，改它不影响内部状态） */
-  function macdRead() {
-    return {
-      on: macdConf.on, fast: macdConf.fast, slow: macdConf.slow,
-      sig: macdConf.sig, sigType: macdConf.sigType, osc: macdConf.osc,
-      ms: macdConf.ms,
-      lineOn: macdConf.lineOn, sigOn: macdConf.sigOn,
-      col: macdColNorm(macdConf.col)
-    };
-  }
-  /* 把内存里的值写回控件（打开面板 / 改完回填 / 恢复默认） */
-  function syncMacdUI() {
-    if ($('chkMacdOn')) $('chkMacdOn').checked = !!macdConf.on;
-    if ($('inpMacdFast')) $('inpMacdFast').value = String(macdConf.fast);
-    if ($('inpMacdSlow')) $('inpMacdSlow').value = String(macdConf.slow);
-    if ($('inpMacdSig')) $('inpMacdSig').value = String(macdConf.sig);
-    if ($('selMacdOsc')) $('selMacdOsc').value = macdConf.osc;
-    if ($('selMacdSigType')) $('selMacdSigType').value = macdConf.sigType;
-    fillMacdLevel($('selMacdMul'), macdConf.ms);   // G225：级别下拉（选项跟着当前数据集的周期档位）
-    if ($('chkMacdLine')) $('chkMacdLine').checked = !!macdConf.lineOn;
-    if ($('chkMacdSig')) $('chkMacdSig').checked = !!macdConf.sigOn;
-    /* 三个色槽：值一律来自 macdConf.col；是「自动」时，色槽显示**此刻真正画出来的那个色**
-     * （line / sig 随底色深浅切换，zero 跟随当前中性色的轴线色），免得色槽是空的让人以为没上色。 */
-    for (var ci = 0; ci < MACD_COL_KEYS.length; ci++) {
-      var ck = MACD_COL_KEYS[ci], el = $(MACD_COL_INPUTS[ck]);
-      if (!el) continue;
-      if (ck === 'line') el.value = (chart && chart.macdLineColor) ? chart.macdLineColor()
-        : (macdConf.col.line || '#42a5f5');
-      else if (ck === 'sig') el.value = (chart && chart.macdSigColor) ? chart.macdSigColor()
-        : (macdConf.col.sig || '#ff6d00');
-      else if (ck === 'zero') el.value = (chart && chart.macdZeroColor) ? chart.macdZeroColor()
-        : (macdConf.col.zero || '#2a2e39');
-      else el.value = macdConf.col[ck];
-    }
-    return macdConf;
-  }
-  function macdResetAll() {
-    macdConf = {
-      on: MACD_DEFAULTS.on, fast: MACD_DEFAULTS.fast, slow: MACD_DEFAULTS.slow,
-      sig: MACD_DEFAULTS.sig, sigType: MACD_DEFAULTS.sigType, osc: MACD_DEFAULTS.osc,
-      ms: MACD_DEFAULTS.ms,
-      lineOn: MACD_DEFAULTS.lineOn, sigOn: MACD_DEFAULTS.sigOn,
-      col: macdColNorm(MACD_COL_DEFAULTS)
-    };
-    macdApply();
-    macdPersist();
-    syncMacdUI();
-    return macdConf;
-  }
-
-  /* ================= 指标面板（EMA 均线 + MACD 副图，2026-11-27 定稿；G221 恢复 MACD）=================
+  /* ================= 指标面板（2026-12-24：EMA 均线 / MACD 副图已整体删除）=================
    * 入口只有一个：顶栏右上角的「指标」按钮 → 居中弹窗 #indModal。
-   * 构成（G224 起三组）：MACD 副图 + EMA 均线 + BOS / CHoCH 结构突破（RSI 仍未恢复；市场结构已随 G222 移除；
-   *   均线交叉亮点与十字光标高低点已随 G223 改为恒开，不再占面板条目）。
-   * ★ G213（2026-12-21）：MACD 副图整体删除（G155 加入 → G172 精简 → G209 加回慢线 → G213 删）；
-   * ★ G221（2026-12-22）：按用户「把macd指标加回来」恢复 —— 副图计算 / 绘制 / 高度分配（chart.js）、
-   *   面板 MACD 组、存档键 'kline_macd_v1' 一起回来；参数与 G209 同口径。G226 删掉左上角 MACD 芯片，开关只在面板。
-   * 均线（EMA）每一项都**即时生效**并立刻写进 'kline_ema_v1'，下次打开自动恢复；
-   *   读取时只认白名单字段、非法值一律回落到默认，坏档不会把图表弄坏。
-   *   每行颜色用原生取色控件（点开是方格调色板），值写进 it.color 一个字段。 */
+   * 用户要求「删掉 EMA 指标和 MACD 指标相关内容」⇒ 面板只剩 BOS / CHoCH 结构突破一组
+   * （均线交叉亮点随 EMA 一并删除；十字光标高低点保持常显）。
+   * BOS / CHoCH 每一项都即时生效并立刻写进 'kline_bos_v1'，下次打开自动恢复。 */
 
-  var EMA_KEY = 'kline_ema_v1';
-  var EMA_MAX = 8;                       // 均线条数上限（再多主图就成蜘蛛网了）
-  var EMA_LEN_MIN = 2, EMA_LEN_MAX = 200;
-  /* 线宽（2026-11-22 G138 定稿）：**均线一律 1px 细线，不设任何调整入口**。
-   * G135 曾做过「每条均线可选粗细」（模型字段 w + 面板五档下拉），同日按用户要求撤掉：
-   * 模型里不再有 w，渲染端的 ctx.lineWidth 由 chart._emaOne 固定为 1 ——
-   * 所以老存档里残留的 w（比如调到 4）读回来也不会再生效，刷新即回细线。 */
-  /* ★ 2026-11-30（G178）：show 由 true 改成 false —— **均线出厂默认不显示**。
-   *   模型里第 1 条仍然是「EMA20、跟随当前级别、金色」这一份配置，只是 on 默认关着；
-   *   要看得自己打开（面板 #chkEmaAll 或左上角 EMA 芯片），打开后照旧写进 kline_ema_v1。
-   *   参数一个字没动：周期 20、级别跟随、颜色 #ffd700 都还是原值，打开就是一键复位。 */
-  var EMA_DEFAULTS = { show: false, len: 20, ms: 0, color: '#ffd700' };
-  /* 存档版本（G178 / G180，2026-11-30）：
-   * v2 = 均线出厂默认由「显示」改成「隐藏」；
-   * v3 = 第二轮修正（用户「刷新后还是显示」）—— 老档一律关掉；
-   * v4 = 第三轮修正（用户「进入网页还是自动打开」）—— **总闸也落盘**。
-   * ★★ v4 之前的老问题：只把每条 `on` 落了盘，**总闸 `emaAllOn` 从来没落盘**。
-   *   于是「点芯片 / 面板总闸把它关掉」只改了内存，档里各条 `on` 仍是 true，
-   *   下次进页面 `emaAllOn = some(on)` ⇒ 又变成 true ⇒ 均线自己回来了。
-   *   现在 `kline_ema_v1` 里多存一个 `all` 字段（总闸状态），开关一拨就落盘。
-   * ★ 老档（没有 v，或 v < 4）读到就做一次性迁移（emaMigrate）：
-   *   **每条的 on 关掉、总闸 all 也关掉**，周期 / 级别 / 颜色 / 条数原样保留，然后写 v。
-   * 写过 v 之后再也不会干预：自己拨开就一直是开着的（关着也一直是关着的）。 */
-  var EMA_VER = 4;
-  /* 新加一条时的配色轮换：第 1 条沿用原来的金，往后依次蓝 / 橙 / 紫 / 青 …，
-   * 保证任意两条颜色都拉得开（用户仍可逐条改色）。 */
-  var EMA_COLORS = ['#ffd700', '#42a5f5', '#ff9800', '#ab47bc', '#26c6da', '#ec407a', '#8bc34a', '#b0bec5'];
-  var EMA_COLOR_LEGACY_KEY = 'kline_ema_color_v1';   // 旧版只存了一个裸颜色，读回时迁移
   var HEX6 = /^#[0-9a-fA-F]{6}$/;
   /* 颜色规范化：<input type=color> 只认小写 #rrggbb，所以 #abc → #aabbcc、大写转小写；
    * 无法识别的值返回 def（调色板不会因为一个坏存档变成黑色）。 */
@@ -7780,51 +7520,11 @@
     return HEX6.test(v) ? v.toLowerCase() : def;
   }
 
-  /* ================= EMA 均线：多条 + 每条独立级别（2026-11-13 需求）=================
-   * 要求原话：支持配置多条均线，每条可独立设置周期和所属级别，例如在一分钟K线图上查看
-   *   五分钟级别的 EMA20；不同级别的均线都要正确计算与显示，配置的生效互不干扰。
-   *
-   * 模型（一条 = 面板上的一行，第 1 行是 index.html 里的静态控件）：
-   *   { on, len, ms, color }
-   *     on    该条是否显示（关掉只是不画，参数照旧留着）
-   *     len   周期（2~200）
-   *     ms    级别 = **绝对毫秒**，0 = 跟随图表当前周期
-   *     color 颜色
-   *   为什么存毫秒而不是「基础K倍数」：换数据集时基础周期会变（内置两份都是 1 分，
-   *   导入的 CSV 可能是任意周期），存倍数会让「15 分级别的均线」在换数据后悄悄漂成别的级别。
-   *
-   * 计算（每条均线只看自己的级别，所以互不干扰）：
-   *   ① 把基础K聚合到目标级别（DataUtil.specOf → aggNatural，目标级别等于当前周期时
-   *     直接复用 state.fullData，等于基础周期时就是 rawData 本身）；
-   *   ② 在该级别的**收盘价序列**上按标准 EMA 递推（前 p−1 根 null，首值用 p 根简单平均做种子，
-   *     与 chart._emaArr / TradingView 的 ta.ema 同一口径）；
-   *   ③ 落成 { starts, vals, ends }：starts/ends[k] = 第 k 根目标K覆盖的首/末根基K索引，
-   *      vals[k] = 它的 EMA。目标K还没走完时（采样点不是它的最后一根基K），chart 会按
-   *      EMA 的递推定义用**已播放**的收盘价补一步 —— 否则就等于拿未来收盘价算均线。
-   *      交给 chart，渲染时按「本根显示K线的最后一根基K落在哪个目标桶」二分取值 ——
-   *      于是 1 分钟图上画的 5 分钟级别 EMA 是阶梯状的（一根 5 分钟K覆盖 5 根 1 分钟K），
-   *      这正是 TradingView 用 request.security 取高级别均线时的观感。
-   *   缓存两层：aggNatural 结果按级别缓存（多条同级别共享），EMA 序列按「级别 + 周期」缓存。
-   *   换数据 / 切周期时整层清空（emaCacheReset），避免拿旧周期的聚合结果。
-   *
-   * 存档：'kline_ema_v1' = { list: [...] }（外加 show / len / color 三个旧字段供旧版读回，
-   *   值取第一条）。旧版单条档 {show,len,color} 读回时自动迁移成「一条、当前级别」。
-   * ========================================================================= */
-  var emaList = [];            // 模型（真值源）
-  var emaRows = [];            // 面板行引用：第 0 行是静态控件，其余动态创建
-  var emaCacheBars = {};       // 级别 → 聚合后的目标级别K线
-  var emaCacheSeq = {};        // '级别:周期' → { starts, vals }
-  var emaCacheRaw = null;      // 上面两层缓存绑定的原始数据（换了就整层作废）
-
   /* ---------------- 临时隐藏全部指标（2026-11-19 需求）----------------
-   * 面板顶部那个「隐藏指标 / 显示指标」按钮：一刀切把图表上的指标全部盖住，
-   * 再点一下全部回来。
-   *
-   * ★ 它只是**渲染层的一道门帘**（chart.hideIndicators），一概不碰各条均线的 on ——
-   *   「藏起来」和「关掉」是两件事。用户把 EMA1 勾着、EMA2 取消，隐藏再显示之后
-   *   必须还是「1 开 2 关」，否则这个按钮就成了误伤配置的陷阱。
-   * ★ 不落盘：需求说的是「暂时隐藏」，刷新页面即恢复显示；也没有新增任何存档键。
-   *   顶栏的「指标」按钮在隐藏态下会同时变灰，免得用户以为指标被删掉了。 */
+   * 面板顶部「隐藏指标 / 显示指标」按钮：一键把图表上的指标全部盖住，
+   * 再点一下全部回来。它只是**渲染层的一道门帘**（chart.hideIndicators），
+   * 不改各指标自己的开关与参数；不落盘：刷新页面即恢复显示。
+   * 顶栏的「指标」按钮在隐藏态下会同时变灰。 */
   var indHidden = false;
 
   /* 切换并立刻重绘（chart 侧只认 chart.hideIndicators 一个布尔） */
@@ -7841,7 +7541,7 @@
     if (b) {
       b.textContent = indHidden ? '显示指标' : '隐藏指标';
       b.title = indHidden
-        ? '把图表上的指标全部显示回来（各条的开关状态原样保留）'
+        ? '把图表上的指标全部显示回来（各指标的开关状态原样保留）'
         : '暂时把图表上的所有指标藏起来，再点一下即可显示回来';
       if (b.classList) {
         if (indHidden) b.classList.add('on'); else b.classList.remove('on');
@@ -7857,31 +7557,12 @@
     return indHidden;
   }
 
-  /* ---------------- 分组折叠 + 均线总开关（2026-11-27，G162）----------------
-   * 面板改版的三件事，都只影响「面板怎么摆」，不碰任何指标的计算与存档：
-   *  ① **折叠**：MACD / EMA / BOS 三组组头各有一颗 V 形箭头，点它收起 / 展开参数区
-   *     （G224 起第三组是 BOS / CHoCH，原 MSS 结构转变组已整体撤掉）。
-   *     ★ 默认**全部收起** —— 打开面板先看到「MACD / EMA 均线 / BOS / CHoCH [开关]」几行，
-   *     而不是二十多个控件。收起只是**收纳**：值全在内存与存档里，收起时照样生效。
-   *  ② **开关**：组头右侧那颗拨动开关控制本组指标在图上显不显示。
-   *     「收起」是收纳、「开关」是门帘，两者互不干扰 —— 收着也能拨。
-   *  ③ **均线总开关**（#chkEmaAll）：拨掉＝各条一起藏起来，但**每条自己的勾选状态被记住**；
-   *     拨回来只恢复当时开着的那几条 —— 不是「全开」。
-   * ★ 折叠状态只存内存（不落盘、不新增存档键）：刷新页面回到「全部收起」这个默认态，
-   *   既符合「默认收起」，也不会因为上次展开过就在下次顶着一屏控件。 */
-  var indFold = { macd: false, ema: false, bos: false };   // false = 收起（默认态；G221 恢复 MACD 组）
-  /* ★ 2026-11-30（G178 第二轮）：初值由 true 改成 false —— 出厂就是「一条均线都没显示」，
-   *   面板组头那颗总闸、左上角 EMA 芯片、图上的线三处状态一致，不再出现
-   *   「开关亮着但图上什么都没有」这种看着像没生效的样子。
-   *   语义没变：它仍然只管显隐、不改各条自己的 on（G162）。为免变成死键，
-   *   用户自己勾开任意一条 / 新加一条 / 点芯片时会把总闸一并打开（见 emaPatch / emaAdd）。 */
-  var emaAllOn = false;                         // 均线总开关：只管显隐，不改各条的 on
+  /* ---------------- 分组折叠（2026-11-27 G162）----------------
+   * 面板组头有一颗 V 形箭头，点它收起 / 展开参数区（默认收起）；
+   * 折叠只影响面板摆放，不碰指标配置与存档。状态只存内存、不落盘。 */
+  var indFold = { bos: false };
   /* 一组折叠的 DOM 句柄表（key → [按钮 id, 正文 id]） */
-  var IND_FOLD_IDS = {
-    macd: ['btnFoldMacd', 'bodyMacd'],
-    ema: ['btnFoldEma', 'bodyEma'],
-    bos: ['btnFoldBos', 'bodyBos']
-  };
+  var IND_FOLD_IDS = { bos: ['btnFoldBos', 'bodyBos'] };
   function indFoldApply(key, open) {
     var ids = IND_FOLD_IDS[key];
     if (!ids) return false;
@@ -7896,123 +7577,17 @@
     return indFold[key];
   }
   function indFoldToggle(key) { return indFoldApply(key, !indFold[key]); }
-  /* 打开面板时把各组摆回各自记住的折叠态（本会话第一次 = 全收起） */
+  /* 打开面板时把各组摆回各自记住的折叠态（本会话第一次 = 收起） */
   function syncIndFoldUI() {
-    indFoldApply('macd', indFold.macd);
-    indFoldApply('ema', indFold.ema);
     indFoldApply('bos', indFold.bos);
   }
-  /* 均线总开关：只改「推给图表时那条线 on 不 on」，模型里的 on 一个不动 */
-  function emaAllApply(v) {
-    emaAllOn = !!v;
-    emaPushToChart();
-    /* ★ G180：总闸状态也落盘 —— 少了这一句，「关掉」只活到本次会话结束，
-     *   刷新后 emaAllOn 又按 some(on) 算回 true，均线自己就回来了（用户报的就是这个）。 */
-    emaPersist();
-    requestRender();
-    syncEmaAllUI();
-    return emaAllOn;
-  }
-  function syncEmaAllUI() {
-    var c = $('chkEmaAll');
-    if (c) c.checked = emaAllOn;
-    /* G171：左上角那颗 EMA 芯片与面板里这颗是同一个状态，一起回填 */
-    emaQuickSync();
-  }
 
-  /* ---------------- 图表左上角均线快捷开关（2026-11-29，G171 / G171b）----------------
-   * 图例（左上角时间 / 高低那一行）**行首**挂一颗 EMA 芯片，**只做一件事：全部显示 / 全部隐藏**。
-   *   · 点它 = 一键开关。口径与面板里那颗 #chkEmaAll 完全一致（直接走 emaAllApply），
-   *     所以「各条自己的 on 被记住、拨回来恢复的是当时开着的那几条」这条 G162 语义原样保留
-   *     —— 这里不是第二套逻辑，只是第二个入口。
-   *   · ★ G171b（2026-11-29，用户当天定口）：「只控制 ema 显示即可，具体几根我在指标里调整，
-   *     这里快捷只控制显示和隐藏」⇒ **撤掉 ▾ 与逐条列表**、撤掉「EMA 2/3」这种计数文案，
-   *     芯片恒为「EMA」。要改哪几条、各条周期 / 颜色 / 级别，一律回指标面板 —— 别再往这颗芯片上
-   *     加动作，它就是一颗开关。
-   * ★ 不新增模型字段、不新增存档键：状态仍然只有 emaAllOn 与 emaList[i].on 两份。
-   * ★ 只管「均线显不显示」：K 线、MACD、画线、十字光标、回放一律没碰
-   *   （emaPushToChart 里只改推给图表的 on，别的字段一个不动）。
-   * ★ 图例本身是 pointer-events:none（要让鼠标穿透到画布），芯片靠 CSS 单独开 auto。 */
-  function emaQuickShown() {
-    if (!emaAllOn) return 0;
-    var n = 0;
-    for (var i = 0; i < emaList.length; i++) if (emaList[i].on) n++;
-    return n;
-  }
-  /* 芯片文案恒为「EMA」：G171b 起不报条数 —— 条数归指标面板管，这颗只表达开 / 关 */
-  var EMA_QUICK_TEXT = 'EMA';
-  function emaQuickSync() {
-    var shown = emaQuickShown(), on = shown > 0;
-    var col = normHex((emaList[0] || EMA_DEFAULTS).color, EMA_DEFAULTS.color);
-    var txt = EMA_QUICK_TEXT;
-    /* 左右两张图各一颗：同一状态、同一文案，点哪颗都是同一个开关 */
-    var pair = [
-      { box: 'emaQuick', tx: 'emaQuickTx', ic: 'emaQuickIc' },
-      { box: 'emaQuick2', tx: 'emaQuick2Tx', ic: 'emaQuick2Ic' }
-    ];
-    for (var k = 0; k < pair.length; k++) {
-      var b = $(pair[k].box);
-      if (b && b.classList) { b.classList.toggle('on', on); b.classList.toggle('off', !on); }
-      var t = $(pair[k].tx);
-      if (t && t.textContent !== txt) t.textContent = txt;
-      /* 图标取第一条均线的实际颜色（开着时），关掉时清掉内联色退回暗灰 */
-      var ic = $(pair[k].ic);
-      if (ic && ic.style) ic.style.background = on ? col : '';
-    }
-    return shown;
-  }
-  /* 一键：有任一条在图上 → 全藏；一条都没有 → 恢复（各条全被单独关掉时，这一下把它们都打开，
-   * 保证「点了就一定有线条出来」，不会出现点了没反应的死键） */
-  function emaQuickToggle() {
-    if (emaAllOn && emaQuickShown() > 0) { emaAllApply(false); return false; }
-    var any = false, i;
-    for (i = 0; i < emaList.length; i++) if (emaList[i].on) any = true;
-    if (!any) {
-      for (i = 0; i < emaList.length; i++) emaList[i].on = true;
-      syncEmaUI();
-      emaPersist();
-    }
-    emaAllApply(true);
-    return true;
-  }
-  var emaQuickBound = false;
-  function bindEmaQuick() {
-    emaQuickSync();                                  // 首屏先把芯片与模型对齐
-    if (emaQuickBound) return emaQuickShown();
-    emaQuickBound = true;
-    /* 只有一颗键、一个动作：开 / 关。（G171b 撤掉了 ▾ 与逐条列表 ——
-     * 具体哪几条、各条的周期 / 颜色 / 级别，回指标面板调，这里不掺和） */
-    var main = $('btnEmaQuick');
-    if (main) main.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      emaQuickToggle();
-    };
-    /* 右图那颗 = 同一个开关（左右均线本来就同参数同色，G167） */
-    var m2 = $('btnEmaQuick2');
-    if (m2) m2.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      emaQuickToggle();
-    };
-    return emaQuickShown();
-  }
-
-  /* ---------------- 图表左上角 MACD 快捷开关已删（G212 加 / G213 删 / G221 恢复 / G226 删）--------
-   * 2026-12-22 G226：按用户「删除MACD的快捷开关」⇒ 芯片 #macdQuick 四件套、MACD_QUICK_TEXT、
-   *   macdQuickSync / macdQuickToggle / bindMacdQuick 与对外句柄 macdQuick* 整套撤掉；
-   *   MACD 副图开关只留在指标面板 MACD 组 #chkMacdOn（仍走 macdPatch，同一个 kline_macd_v1）。 */
-
-  /* ---------------- 均线交叉点亮点（2026-11-21 需求；G223 起恒开）----------------
-   * 任意两条「正在显示」的均线相交处画一颗小亮点，一眼能看出交叉发生在哪。
-   * ★ 纯装饰层：均线怎么算、K 线怎么画一行没动 —— 检测与绘制全在 chart 的 _emaCrossPts / _emaCrossMark 里。
-   * ★ G223（2026-12-22）：用户「均线交叉和十字光标保持常开，不需要作为可选项出现」
-   *   ⇒ 面板开关、kline_ema_cross_v1 存档、切换函数整套撤掉，亮点**恒开**
-   *   （emaPushToChart 里恒写 chart.showEmaCross = true；「隐藏指标」门帘照旧连带盖住）。 */
   /* ================= BOS / CHoCH 结构突破（2026-12-22 G224） =================
    * 用户原话：「删掉MSS结构转变指标，将这个指标添加到我的网站」+ Pine v6 源码「BOS & CHoCH」。
    * 计算与绘制全在 chart.js（_bosBuild / _bosEvents / _bosDraw），这里只管「配置 + 面板 + 存档」。
    * 判定口径与 Pine 逐条对应（详见 chart.js 里的长注释）；Pine 的 alert() / alertcondition()
    * 没有搬 —— 本站没有提醒系统。
-   * 存档键 'kline_bos_v1'；出厂默认 on:false（与 EMA 同口径，不自动往主图上铺线，面板拨开即用）。 */
+   * 存档键 'kline_bos_v1'；出厂默认 on:false（不自动往主图上铺线，面板拨开即用）。 */
   var BOS_KEY = 'kline_bos_v1';
   var BOS_DEFAULTS = {
     on: false,                        // 组头总开关
@@ -8094,7 +7669,7 @@
 
   /* ---------------- 图表左上角 BOS / CHoCH 快捷开关（G229，2026-12-23）----------------
    * 用户原话：「在左上角为bos/choch提供快捷开关，名称为B/C」。
-   * 图例行首 EMA 芯片旁挂第二颗芯片 #bcQuick（外壳 lg-ema lg-bc），文案恒为「B/C」，
+   * 图例行首挂快捷芯片 #bcQuick（外壳 lg-chip lg-bc），文案恒为「B/C」，
    * 只有一个动作：把 BOS / CHoCH 总开关（bosCfg.on）翻一下 —— 直接走 bosPatch({ on })，
    * 与面板 BOS 组 #chkBosOn 是同一条通道（推图 / 落盘 kline_bos_v1 / 面板回填一次不少）。
    * 参数（摆动长度 / 线宽 / 两色 / 标签）仍回指标面板调，这颗芯片不掺和；关闭后点它恢复的是
@@ -8125,393 +7700,17 @@
   /* 换数据 / 切周期后：把新的闭合 K 线交给图表（chart.setData 之后调用） */
   function bosRefresh() { bosPushToChart(); }
 
-  /* 数值夹取（通用工具，原来的副图分隔条段里也用到它，副图下线后仍被均线周期等调用） */
+  /* 数值夹取（通用工具） */
   function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
-  function emaClampLen(v) { return clampNum(Math.round(v), EMA_LEN_MIN, EMA_LEN_MAX); }
-  function emaClone(it) {
-    return { on: !!it.on, len: emaClampLen(it.len), ms: (it.ms > 0 ? Math.round(it.ms) : 0), color: it.color };
-  }
 
-  /* 级别下拉的选项：0 = 当前周期，其后是周期下拉里那些档位（按当前数据集的基础周期换算）。
-   * 标签去掉「初始 · 」前缀 —— 作为均线级别时「5分」比「初始 · 5分」清楚。 */
-  function emaLevelOpts() {
-    var opts = [{ ms: 0, label: '当前周期' }];
-    var list = periodOptionList();
-    var base = state.baseKInterval || 0;
-    for (var i = 0; i < list.length; i++) {
-      var ms = list[i].mul * base;
-      if (!(ms > 0)) continue;
-      /* 基础级别这一档也要留着：在 15 分图上画「5 分级别 EMA20」正是这次需求的场景之一。
-       * 它和「当前周期」并不重复 —— 前者锁定级别、切周期不跟着变，后者跟着图表周期走。 */
-      opts.push({ ms: ms, label: String(list[i].label).replace(/^初始 · /, '') });
-    }
-    return opts;
-  }
-  /* 一条均线对应的**基础K倍数**：0（当前周期）→ 当前周期倍数；否则按毫秒换算 */
-  function emaMulOf(it) {
-    if (!it || !it.ms) return Math.max(1, state.periodMul || 1);
-    var base = state.baseKInterval || 0;
-    if (!base) return 1;
-    return Math.max(1, Math.round(it.ms / base));
-  }
-  /* 目标级别的 K 线序列 */
-  function emaTargetBars(m) {
-    if (m === state.periodMul && state.fullData && state.fullData.length) return state.fullData;
-    if (m <= 1) return state.rawData;
-    var key = 'm' + m;
-    if (emaCacheBars[key]) return emaCacheBars[key];
-    var bars = DataUtil.aggNatural(state.rawData, DataUtil.specOf(m, state.baseKInterval));
-    emaCacheBars[key] = bars;
-    return bars;
-  }
-  /* 任意K线序列收盘价上的标准 EMA（与 chart._emaArr 逐位同口径） */
-  function emaCloses(bars, p) {
-    var n = bars.length, out = new Array(n), mult = 2 / (p + 1), sum = 0;
-    for (var i = 0; i < n; i++) {
-      var c = bars[i].c;
-      if (i < p - 1) { out[i] = null; sum += c; }
-      else if (i === p - 1) { sum += c; out[i] = sum / p; }
-      else out[i] = (c - out[i - 1]) * mult + out[i - 1];
-    }
-    return out;
-  }
-  function emaCacheReset() {
-    emaCacheBars = {}; emaCacheSeq = {}; emaCacheRaw = state.rawData;
-  }
-  function emaCacheEnsure() {
-    if (emaCacheRaw !== state.rawData) emaCacheReset();
-  }
-  /* 某条均线的 { starts, vals }（带缓存） */
-  function emaSeqFor(it) {
-    emaCacheEnsure();
-    var m = emaMulOf(it), len = emaClampLen(it.len);
-    var key = m + ':' + len;
-    if (emaCacheSeq[key]) return emaCacheSeq[key];
-    var bars = emaTargetBars(m);
-    var vals = emaCloses(bars, len);
-    var starts = new Array(bars.length), ends = new Array(bars.length);
-    for (var i = 0; i < bars.length; i++) {
-      starts[i] = (bars[i]._s != null) ? bars[i]._s : i;
-      ends[i] = ((bars[i]._e != null) ? bars[i]._e : i + 1) - 1;
-    }
-    /* ends[i] = 第 i 根目标K覆盖的**最后一根基K**索引。chart 拿它跟 baseLimit 比，
-     * 判断这根目标K有没有收完：没干透就退回上一桶（阶梯口径，见 chart._emaValAt）。 */
-    var out = { starts: starts, vals: vals, ends: ends };
-    emaCacheSeq[key] = out;
-    return out;
-  }
-  /* 把模型算成 chart 要的形态（改配置 / 换数据 / 切周期后都要走一次） */
-  function emaPushToChart() {
-    if (!chart || !chart.setEMAs) return;
-    emaCacheEnsure();
-    var items = [];
-    for (var i = 0; i < emaList.length; i++) {
-      var it = emaList[i];
-      var seq = emaSeqFor(it);
-      items.push({
-        /* G162：总开关拨掉时**一律推 on:false**，但 it.on 原样留在模型里 ——
-         * 拨回来立刻恢复「当时开着的那几条」，不是全开。 */
-        on: emaAllOn && !!it.on,
-        len: emaClampLen(it.len),
-        mul: emaMulOf(it),
-        color: normHex(it.color, EMA_COLORS[i % EMA_COLORS.length]),
-        vals: seq.vals,
-        starts: seq.starts,
-        ends: seq.ends            // 目标K覆盖的最后一根基K：chart 用它判断这一桶收完没有
-      });
-    }
-    chart.setEMAs(items);
-    /* 每次把配置推给图表都顺手补一次门帘状态：万一 chart 实例被重建，
-     * 「隐藏指标」不会因为丢了个字段就自己弹回来。 */
-    chart.hideIndicators = indHidden;
-    /* 交叉点亮点（G223 起恒开）：chart 实例重建后也不会丢这个字段 */
-    chart.showEmaCross = true;
-  }
-  function emaRead() {
-    var e0 = emaList[0] || EMA_DEFAULTS;
-    return {
-      v: EMA_VER,
-      /* G180：总闸状态（true = 显示中）。老档没有这个字段时按「有没有开着的条」推断。 */
-      all: !!emaAllOn,
-      /* 三个旧字段（第一条）—— 旧版读回与自动化仍在读它们 */
-      show: !!e0.on, len: emaClampLen(e0.len), color: normHex(e0.color, EMA_DEFAULTS.color),
-      list: emaList.map(function (x, i) {
-        return {
-          on: !!x.on, len: emaClampLen(x.len), ms: (x.ms > 0 ? Math.round(x.ms) : 0),
-          color: normHex(x.color, EMA_COLORS[i % EMA_COLORS.length])
-        };
-      })
-    };
-  }
-  function emaPersist() {
-    try { localStorage.setItem(EMA_KEY, JSON.stringify(emaRead())); } catch (e) { }
-  }
-  /* 存档归一：只认白名单字段，坏值回落默认；旧版单条档自动迁移成一条 */
-  function emaNormList(o) {
-    var out = [];
-    var src = (o && Object.prototype.toString.call(o.list) === '[object Array]') ? o.list : null;
-    if (src && src.length) {
-      for (var i = 0; i < src.length && out.length < EMA_MAX; i++) {
-        var it = src[i] || {};
-        out.push({
-          /* 缺 on 字段的老档：回落到出厂默认（G178 起是 false），不再硬写 true */
-          on: (typeof it.on === 'boolean') ? it.on : EMA_DEFAULTS.show,
-          len: isFinite(it.len) ? emaClampLen(it.len) : EMA_DEFAULTS.len,
-          ms: (isFinite(it.ms) && it.ms > 0) ? Math.round(it.ms) : 0,
-          color: normHex(it.color, EMA_COLORS[out.length % EMA_COLORS.length])
-        });
-      }
-    }
-    if (!out.length) {
-      var legacy = (o && typeof o === 'object') ? o : {};
-      out.push({
-        on: (typeof legacy.show === 'boolean') ? legacy.show : EMA_DEFAULTS.show,
-        len: isFinite(legacy.len) ? emaClampLen(legacy.len) : EMA_DEFAULTS.len,
-        ms: 0,
-        color: normHex(legacy.color, EMA_DEFAULTS.color)
-      });
-    }
-    return out;
-  }
-  /* 老档一次性迁移（G178）：**老版本档一律先关一次**，参数一条不动。
-   * ★ 2026-11-30 第二轮修正：v2 那版写的是「只关从没调过参数的出厂态，改过参数的保留 on」，
-   *   用户刷新后照样看到均线（他的档正好改过颜色）⇒ v3 起不看参数了：
-   *   只要是老档，进页面就是关的；要看自己拨开，拨开之后（v:3）永不再干预。 */
-  function emaMigrate(o) {
-    if (!o || typeof o !== 'object' || Number(o.v) === EMA_VER) return o;   // 宽容 v 被写成字符串的情况
-    var arr = (Object.prototype.toString.call(o.list) === '[object Array]') ? o.list : null;
-    if (arr) {
-      for (var i = 0; i < arr.length; i++) {
-        if (arr[i] && typeof arr[i] === 'object') arr[i].on = false;
-      }
-    } else {
-      o.show = false;              // v1 更早的单条档 {show,len,color}
-    }
-    o.all = false;                 // G180：总闸也一起关（老档从来没存过它）
-    o.v = EMA_VER;
-    return o;
-  }
-  function emaLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(EMA_KEY); } catch (e) { }
-    var o = null;
-    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    if (!o || typeof o !== 'object') {
-      /* 2026-10-10 之前 EMA 只有颜色可配，存在一个独立的键里、值是裸颜色字符串 */
-      var legacyColor = null;
-      try { legacyColor = localStorage.getItem(EMA_COLOR_LEGACY_KEY); } catch (e) { }
-      /* 无档时直接带上 v：它本来就是新口径，不需要“迁移”，也不该因此白写一份档案 */
-      o = { v: EMA_VER, show: EMA_DEFAULTS.show, len: EMA_DEFAULTS.len, color: normHex(legacyColor, EMA_DEFAULTS.color) };
-    }
-    var migrated = (Number(o.v) !== EMA_VER);
-    o = emaMigrate(o);
-    emaList = emaNormList(o);
-    /* ★ 总闸状态（G180）：优先读档里那个 `all`；老档没有这个字段就按「有没有开着的条」
-     *   推断（= G178 第二轮的口径）。两个条件都要满足才显示 —— 总闸关着、或者一条都没勾，
-     *   图上就是空的。这样「关掉之后刷新」不会自己打开，而「打开之后刷新」也还是开着的。
-     * ★ 顺序很重要：**先算出 emaAllOn 再落盘**，否则迁移回写时会用上一轮的旧总闸值，
-     *   档里那个 `all` 就跟着错（第一次跑就是栽在这里）。 */
-    var storedAll = (typeof o.all === 'boolean') ? o.all : true;
-    emaAllOn = storedAll && emaList.some(function (x) { return !!x.on; });
-    if (migrated) emaPersist();    // 只有真的迁移了才回写（写下版本号与 current 总闸，之后永不再干预）
-    emaPushToChart();
-    syncEmaAllUI();
-  }
-
-  /* ---------------- 面板行：读 / 写 / 增删 ---------------- */
-  /* 级别下拉填选项（保留存档里那些不在当前档位表里的值，别让控件与内存分叉） */
-  function fillEmaLevel(sel, ms) {
-    if (!sel) return;
-    var opts = emaLevelOpts();
-    var html = '';
-    var has = false;
-    for (var i = 0; i < opts.length; i++) {
-      if (opts[i].ms === ms) has = true;
-      html += '<option value="' + opts[i].ms + '">' + opts[i].label + '</option>';
-    }
-    sel.innerHTML = html;
-    if (!has && ms > 0) {
-      var extra = window.document.createElement('option');
-      extra.value = String(ms);
-      extra.textContent = DataUtil.periodText(ms);
-      sel.appendChild(extra);
-    }
-    sel.value = String(ms || 0);
-  }
-  /* 动态行（第 2 条起）。真实页面与 DOM 桩都能跑：所有控件都靠闭包引用操作，
-   * 不依赖 $('id') —— 桩里的动态节点不会注册进 registry。 */
-  function buildEmaRow(idx) {
-    var doc = window.document;
-    var root = doc.createElement('div');
-    root.className = 'ema-row';
-    var lab = doc.createElement('label');
-    lab.className = 'chk ind-on ema-on';
-    var chk = doc.createElement('input');
-    chk.type = 'checkbox';
-    var txt = doc.createElement('span');
-    txt.className = 'ema-on-txt';
-    lab.appendChild(chk); lab.appendChild(txt);
-    root.appendChild(lab);
-
-    var grid = doc.createElement('div');
-    /* ★ 与 index.html 里第 1 行同构：ind-grid + ind-ema（周期 / 级别 / 颜色 三格一行）。
-     * 2026-11-27（G162）之前这里只写 'ind-grid'，于是第 2 条起比第 1 行矮一半、控件各占
-     * 一行 —— 同一个面板里两种排法，看着像两套不同的东西。 */
-    grid.className = 'ind-grid ind-ema';
-    var lbLen = doc.createElement('label'); lbLen.textContent = '周期';
-    var inpLen = doc.createElement('input');
-    inpLen.type = 'number'; inpLen.className = 'ind-num';
-    inpLen.min = String(EMA_LEN_MIN); inpLen.max = String(EMA_LEN_MAX); inpLen.step = '1';
-    var lbMul = doc.createElement('label'); lbMul.textContent = '级别';
-    var selMul = doc.createElement('select'); selMul.className = 'ind-num ema-lv';
-    var lbCol = doc.createElement('label'); lbCol.textContent = '颜色';
-    var col = doc.createElement('input'); col.type = 'color'; col.className = 'ind-col';
-    grid.appendChild(lbLen); grid.appendChild(inpLen);
-    grid.appendChild(lbMul); grid.appendChild(selMul);
-    grid.appendChild(lbCol); grid.appendChild(col);
-    root.appendChild(grid);
-
-    /* 动态行的取色控件接上方格调色板（palette.init 只扫一次，后加的行要自己挂） */
-    if (window.Palette && typeof window.Palette.attach === 'function') window.Palette.attach(col);
-
-    var del = doc.createElement('button');
-    del.type = 'button'; del.className = 'ema-del'; del.title = '删除这条均线'; del.textContent = '×';
-    root.appendChild(del);
-
-    chk.addEventListener('change', function () { emaPatch(idx, { on: !!chk.checked }); });
-    inpLen.addEventListener('input', function () {
-      var n = parseFloat(inpLen.value);
-      if (!isFinite(n)) return;
-      emaPatch(idx, { len: n });
-    });
-    inpLen.addEventListener('change', function () { syncEmaUI(); });
-    selMul.addEventListener('change', function () {
-      emaPatch(idx, { ms: parseFloat(selMul.value) || 0 });
-      releasePickFocus(selMul);                        // G204：选完级别还焦点（否则空格/B/S 全哑）
-    });
-    col.addEventListener('input', function () {
-      var v = normHex(col.value, null);
-      if (!v) return;
-      emaPatch(idx, { color: v });
-    });
-    del.addEventListener('click', function () { emaRemove(idx); });
-    return { root: root, chk: chk, lbl: txt, len: inpLen, mul: selMul, col: col, del: del };
-  }
-  /* 重建全部行（增删后调用；第一条永远是 index.html 里的静态控件） */
-  function rebuildEmaRows() {
-    emaRows = [{
-      root: $('emaRowFirst'), chk: $('chkEmaOn'), lbl: null, len: $('inpEmaLen'),
-      mul: $('selEmaMul'), col: $('colEma'), del: null
-    }];
-    var box = $('emaList');
-    if (!box || !box.appendChild) return;      // 旧页面 / 精简桩：只保留第一条
-    box.innerHTML = '';
-    for (var i = 1; i < emaList.length; i++) {
-      var row = buildEmaRow(i);
-      box.appendChild(row.root);
-      emaRows.push(row);
-    }
-  }
-  /* 把模型写回控件（打开面板 / 改完回填 / 恢复默认时调） */
-  function syncEmaRows() {
-    for (var i = 0; i < emaRows.length && i < emaList.length; i++) {
-      var r = emaRows[i], it = emaList[i];
-      if (!r || !it) continue;
-      if (r.chk) r.chk.checked = !!it.on;
-      if (r.lbl) r.lbl.textContent = 'EMA ' + (i + 1);
-      if (r.len) r.len.value = String(it.len);
-      if (r.mul) fillEmaLevel(r.mul, it.ms || 0);
-      if (r.col) r.col.value = normHex(it.color, EMA_COLORS[i % EMA_COLORS.length]);
-    }
-  }
-  function syncEmaUI() {
-    /* G171：左上角那颗芯片与面板是同一份状态 —— 增删改一条也要让它跟着变，
-     * 而且它不依赖指标面板存不存在，所以放在 indModal 早退之前。 */
-    emaQuickSync();
-    if (!$('indModal')) return;
-    /* 行数与模型条数不一致就重建（读档后 / 增删后 / 换数据集档位变了都走这里） */
-    if (emaRows.length !== emaList.length) rebuildEmaRows();
-    syncEmaRows();
-    syncEmaAllUI();                       // 组头那颗总开关与 emaAllOn 对齐
-  }
-  /* 改某一条（on / len / ms / color）：即时生效 + 立刻落盘 */
-  function emaPatch(idx, patch) {
-    var it = emaList[idx];
-    if (!it || !patch) return;
-    if (patch.on != null) {
-      it.on = !!patch.on;
-      /* 自己勾开某一条 ⇒ 总闸跟着打开（否则勾了也看不见线，等于死键） */
-      if (it.on && !emaAllOn) { emaAllOn = true; syncEmaAllUI(); }
-    }
-    if (patch.len != null && isFinite(patch.len)) it.len = emaClampLen(patch.len);
-    if (patch.ms != null) it.ms = (isFinite(patch.ms) && patch.ms > 0) ? Math.round(patch.ms) : 0;
-    if (typeof patch.color === 'string' && patch.color) it.color = normHex(patch.color, it.color);
-    emaPushToChart();
-    emaPersist();
-    /* 界面同步：取色控件跟着模型走（改色来源可能是方格调色板，框里得跟着变） */
-    var row = emaRows[idx];
-    if (row && row.col) row.col.value = normHex(it.color, row.col.value);
-    emaQuickSync();                       // G171：左上角那颗芯片的文案 / 亮暗跟着变
-    requestRender();
-  }
-  function emaAdd() {
-    if (emaList.length >= EMA_MAX) { toast('最多 ' + EMA_MAX + ' 条均线', 'err'); return false; }
-    if (!emaAllOn) { emaAllOn = true; syncEmaAllUI(); }   // 新加一条就是要看，总闸一并打开
-    emaList.push({
-      on: true,
-      len: 50,                                   // 新加的多半是长周期，默认给 50 省一次输入
-      ms: 0,
-      color: EMA_COLORS[emaList.length % EMA_COLORS.length]
-    });
-    rebuildEmaRows();
-    syncEmaUI();
-    emaPushToChart();
-    emaPersist();
-    requestRender();
-    return true;
-  }
-  function emaRemove(idx) {
-    /* 第一条不可删：它是面板上的静态控件，也是「至少有一条均线」这条口径的落点 */
-    if (idx <= 0 || idx >= emaList.length) return false;
-    emaList.splice(idx, 1);
-    rebuildEmaRows();
-    syncEmaUI();
-    emaPushToChart();
-    emaPersist();
-    requestRender();
-    return true;
-  }
-  function emaResetAll() {
-    emaAllOn = EMA_DEFAULTS.show;      // 恢复默认 = 回到出厂（不显示），总闸跟着回位
-    emaList = [{
-      on: EMA_DEFAULTS.show, len: EMA_DEFAULTS.len, ms: EMA_DEFAULTS.ms, color: EMA_DEFAULTS.color
-    }];
-    rebuildEmaRows();
-    syncEmaUI();
-    emaPushToChart();
-    emaPersist();
-    requestRender();
-    return emaList.length;
-  }
-  /* 换数据 / 切周期后重算（chart.setData 之后调用） */
-  function emaRefresh() {
-    emaCacheReset();
-    if (!emaList.length) return;
-    emaPushToChart();
-  }
   function bindIndicatorModal() {
-    macdLoad();                                 // G221：恢复 MACD 副图的配置（无存档则关着、12/26/9、两条线都显示）
-    emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
-    bindEmaQuick();                             // G171：左上角那颗均线快捷开关接上（含首屏回填）
-    bosLoad();                                  // G224：BOS / CHoCH 的配置（无档 = 出厂默认：关闭）
-    bindBcQuick();                              // G229：左上角 B/C 快捷开关接上（含首屏回填）
+    bosLoad();                                  // BOS / CHoCH 的配置（无档 = 出厂默认：关闭）
+    bindBcQuick();                              // 左上角 B/C 快捷开关接上（含首屏回填）
     var pop = $('indModal');
     var openPop = function () {
-      syncMacdUI();                             // G221：MACD 开关 / 三个周期 / 两个 MA 类型 / 两颗显示开关 / 三个色槽
-      syncEmaUI();
-      syncBosUI();                              // G224：BOS / CHoCH 控件与内存里的配置对齐
+      syncBosUI();                              // BOS / CHoCH 控件与内存里的配置对齐
       syncIndHideUI();                          // 「隐藏 / 显示指标」按钮的文案与高亮
-      syncIndFoldUI();                          // 各组的折叠态（三组都默认收起）
+      syncIndFoldUI();                          // 分组折叠态（默认收起）
       if (pop) pop.hidden = false;
     };
     var closePop = function () { if (pop) pop.hidden = true; };
@@ -8524,114 +7723,13 @@
     /* 点遮罩空白处也关（和收藏夹那几个弹窗同一套手感） */
     if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closePop(); });
 
-    /* ---- 折叠箭头（G162 / G213 / G214 / G221）：只翻 aria-expanded / .on 与正文的 hidden，
-     * 参数值与指标本身一概不动。默认收起，见 indFold 的初值。
-     * 三颗：MACD 副图（G155 起，G221 恢复）、EMA 均线（G162 起）、BOS / CHoCH（G224 加）—— 三组都有可折参数。 ---- */
-    if ($('btnFoldMacd')) { $('btnFoldMacd').onclick = function () { indFoldToggle('macd'); }; }
-    if ($('btnFoldEma')) { $('btnFoldEma').onclick = function () { indFoldToggle('ema'); }; }
+    /* ---- 折叠箭头：只翻 aria-expanded / .on 与正文的 hidden，配置一概不动 ---- */
     if ($('btnFoldBos')) { $('btnFoldBos').onclick = function () { indFoldToggle('bos'); }; }
 
-
-    /* ---- MACD 副图（G221 恢复；口径同 G209；G225 加级别）：开关 + 快线 / 慢线 / 信号三个周期 +
-     *      振荡 MA / 信号 MA / 级别 三个下拉 + 两颗线显示开关 + 三个色槽 ----
-     * 和均线同一套手感：输入过程中就生效（所见即所得），空框 / 半成品数字先不写，
-     * 失焦时用钳制值回填 —— 所以输入框里永远不会留下 0 / NaN / 超界的值。 */
-    if ($('chkMacdOn')) {
-      $('chkMacdOn').addEventListener('change', function () { macdPatch({ on: !!this.checked }); });
-    }
-    var macdNums = [
-      ['inpMacdFast', 'fast'],
-      ['inpMacdSlow', 'slow'],
-      ['inpMacdSig', 'sig']
-    ];
-    for (var mi = 0; mi < macdNums.length; mi++) {
-      (function (id, key) {
-        var el = $(id);
-        if (!el) return;
-        el.addEventListener('input', function () {
-          var n = parseFloat(this.value);
-          if (!isFinite(n)) return;                 // 空框 / 半成品：先不动模型
-          var p = {}; p[key] = n;
-          macdPatch(p);
-        });
-        el.addEventListener('change', function () { syncMacdUI(); });   // 失焦回填钳制后的值
-      })(macdNums[mi][0], macdNums[mi][1]);
-    }
-    if ($('selMacdOsc')) {
-      $('selMacdOsc').addEventListener('change', function () {
-        macdPatch({ osc: this.value });
-        releasePickFocus(this);                        // G204
-      });
-    }
-    if ($('selMacdSigType')) {
-      $('selMacdSigType').addEventListener('change', function () {
-        macdPatch({ sigType: this.value });
-        releasePickFocus(this);                        // G204
-      });
-    }
-    /* G225：MACD 级别下拉（0 = 当前周期；选 5 分即在一分钟图上算 5 分钟级别的 MACD） */
-    if ($('selMacdMul')) {
-      $('selMacdMul').addEventListener('change', function () {
-        macdPatch({ ms: parseFloat(this.value) || 0 });
-        releasePickFocus(this);                        // G204
-      });
-    }
-    if ($('chkMacdLine')) {
-      $('chkMacdLine').addEventListener('change', function () { macdPatch({ lineOn: !!this.checked }); });
-    }
-    if ($('chkMacdSig')) {
-      $('chkMacdSig').addEventListener('change', function () { macdPatch({ sigOn: !!this.checked }); });
-    }
-    /* 三个色槽（G157 / G209 / G221）：拖动取色器时 input 连续触发 —— 每一下都即时重绘，与均线色槽同一手感。
-     * 用 addEventListener（不是 onX），因为要读 this.value。 */
-    for (var mc2 = 0; mc2 < MACD_COL_KEYS.length; mc2++) {
-      (function (key, id) {
-        var el = $(id);
-        if (!el) return;
-        el.addEventListener('input', function () {
-          var v = normHex(this.value, null);
-          if (!v) return;                          // 取色器偶尔给出空值：先不动模型
-          var p = {}; p[key] = v;
-          macdPatch({ col: p });
-        });
-      })(MACD_COL_KEYS[mc2], MACD_COL_INPUTS[MACD_COL_KEYS[mc2]]);
-    }
-
-    /* ---- EMA 控件（2026-11-13：第 1 行静态三件套 + 级别下拉，第 2 条起动态行） ----
-     * 第 1 行的控件就是 index.html 里那几个固定 id；动态行的事件在 buildEmaRow 里绑定。 */
-    if ($('chkEmaOn')) {
-      $('chkEmaOn').addEventListener('change', function () { emaPatch(0, { on: !!this.checked }); });
-    }
-    if ($('inpEmaLen')) {
-      /* 输入过程中就生效（所见即所得）；空框 / 半成品数字先不写，等失焦再用钳制值回填 */
-      $('inpEmaLen').addEventListener('input', function () {
-        var n = parseFloat(this.value);
-        if (!isFinite(n)) return;
-        emaPatch(0, { len: n });
-      });
-      $('inpEmaLen').addEventListener('change', function () { syncEmaUI(); });
-    }
-    if ($('selEmaMul')) {
-      $('selEmaMul').addEventListener('change', function () {
-        emaPatch(0, { ms: parseFloat(this.value) || 0 });
-        releasePickFocus(this);                        // G204
-      });
-    }
-    if ($('colEma')) {
-      $('colEma').addEventListener('input', function () {
-        var v = normHex(this.value, null);
-        if (!v) return;
-        emaPatch(0, { color: v });
-      });
-    }
-    if ($('btnEmaAdd')) {
-      $('btnEmaAdd').onclick = function () { emaAdd(); };
-    }
-    /* ---- BOS / CHoCH 结构突破控件（G224）：每一项即时生效 + 立刻写进 kline_bos_v1 ---- */
+    /* ---- BOS / CHoCH 结构突破控件：每一项即时生效 + 立刻写进 kline_bos_v1 ---- */
     if ($('chkBosOn')) $('chkBosOn').addEventListener('change', function () { bosPatch({ on: !!this.checked }); });
     if ($('chkBosLbl')) $('chkBosLbl').addEventListener('change', function () { bosPatch({ lbl: !!this.checked }); });
-    /* 数字框与 EMA 周期同一套口径：输入过程中就生效（所见即所得），
-     * 空框 / 半成品数字先不写，等失焦（change）再用钳制值回填。 */
+    /* 数字框：输入过程中就生效（所见即所得），空框 / 半成品数字先不写，等失焦（change）再用钳制值回填。 */
     var bindBosNum = function (id, key) {
       var el = $(id);
       if (!el) return;
@@ -8657,22 +7755,7 @@
         if (v) bosPatch({ colBear: v });
       });
     }
-    /* 均线总开关（G162）：拨掉＝各条一起藏起来，拨回＝只恢复当时开着的那几条。
-     * ★ G180：老档迁移后各条全是关的，这时候把总闸拨开本该「一条都不出来」——
-     *   跟芯片 emaQuickToggle 一样做一次死键保护：一条都没勾就把它们都勾上。 */
-    if ($('chkEmaAll')) {
-      $('chkEmaAll').addEventListener('change', function () {
-        var v = !!this.checked;
-        if (v && !emaList.some(function (x) { return !!x.on; })) {
-          for (var i = 0; i < emaList.length; i++) emaList[i].on = true;
-          syncEmaUI();
-          emaPersist();
-        }
-        emaAllApply(v);
-      });
-    }
-    /* 顶部「隐藏指标 / 显示指标」（2026-11-19）：一键盖住 / 放回全部指标。
-     * 只翻 chart.hideIndicators 这个门帘，各条均线的勾选状态原样留着。 */
+    /* 顶部「隐藏指标 / 显示指标」：一键盖住 / 放回全部指标。 */
     if ($('btnIndHide')) {
       $('btnIndHide').onclick = function () {
         indHideApply(!indHidden);
@@ -8682,12 +7765,8 @@
 
     if ($('btnIndReset')) {
       $('btnIndReset').onclick = function () {
-        emaResetAll();                // 均线回到「一条、默认周期、当前级别、默认色」，总闸回关
-        emaAllApply(EMA_DEFAULTS.show);   // G180：出厂默认是「不显示」，恢复默认就该是关的
-        macdResetAll();               // G221：MACD 回到「关着、12 / 26 / 9、两条 MA 都 EMA、两线都显示、三色自动」
-        bosResetAll();                // G224：BOS / CHoCH 回到出厂（关闭 + 默认参数 / 颜色），随后把图推回关闭态
+        bosResetAll();                // BOS / CHoCH 回到出厂（关闭 + 默认参数 / 颜色），随后把图推回关闭态
         indHideApply(false);          // 「恢复默认」= 全部露出来，不能还原成一片空白
-        syncEmaUI();
         toast('指标已恢复默认');
       };
     }

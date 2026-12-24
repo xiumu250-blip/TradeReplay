@@ -30,14 +30,12 @@
   ];
 
   /* 需要接上调色板的取色控件（新增颜色项时把 id 加进这张表；
-   * 2026-11-19：RSI / MACD 副图下线，那八个色槽的 id 一并移除；
+   * 2026-12-24：RSI / MACD / EMA 指标删除后，对应色槽的 id 一并移除，
+   * 只保留画线、BOS / CHoCH 与外观的色槽；
    * 真实浏览器里还会再扫一遍 input[type=color] 兜底，所以漏了也不会没人管） */
   var TARGET_IDS = [
     'colorPick',
-    'colEma',
-    /* G221（2026-12-22）：MACD 副图恢复 ⇒ 三个色槽（MACD 线 / 信号线 / 零轴）接回方格调色板 */
-    'colMacdLine', 'colMacdSig', 'colMacdZero',
-    /* G224（2026-12-22）：BOS / CHoCH 的两个色槽（多头 / 空头）也走方格调色板 */
+    /* BOS / CHoCH 的两个色槽（多头 / 空头）走方格调色板 */
     'colBosBull', 'colBosBear',
     'colBg', 'colCandleUp', 'colCandleDn', 'colBorderUp', 'colBorderDn', 'colWickUp', 'colWickDn'
   ];

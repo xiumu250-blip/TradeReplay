@@ -30,7 +30,7 @@
     <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
     <!-- 座右铭：2026-10-27 定稿为现文案（24 字），字体 / 颜色 / 字号不再改动；位置在回放条左侧。 -->
     <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
-      <button class="btn" id="btnIndicator" title="指标设置：EMA 均线（周期 / 级别 / 颜色 / 显示）" data-page-node-id="btnIndicator0001">指标</button>
+      <button class="btn" id="btnIndicator" title="指标设置：BOS / CHoCH 结构线（摆动长度 / 线宽 / 颜色 / 标签）" data-page-node-id="btnIndicator0001">指标</button>
       <button class="btn" id="btnAppearance" title="外观设置：图表背景 / K 线实体 / K 线边框 / 影线颜色与座右铭" data-page-node-id="btnTheme00000001">外观</button>
       <label class="btn" for="fileInput" data-page-node-id="l64G7b3Uz4pksq8nlSaC39">导入 CSV</label>
       <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden data-page-node-id="QLZSIcgwIojvqh33TWeNdg">
@@ -86,7 +86,7 @@
                  「指标」—— 顶栏的 #btnIndicator 全屏后点不到（2026-11-23 G147）。
                带 class="tool fs-only"：只在全屏态显示，退出全屏自动隐藏、平时不占工具栏宽度；
                绑定与顶栏那颗共用同一个函数（openPop），绝不另起一份状态。 -->
-          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：EMA 均线（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
+          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：BOS / CHoCH 结构线（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
           <button class="tool" id="btnFullscreen" title="图表全屏 / 退出" data-page-node-id="jCbfTpNfQwq7N5WNloQCe4">全屏</button>
         </div>
       </div>
@@ -135,25 +135,13 @@
              —— 真机实测过这个位移（left 249→218，31px）。芯片是 flex:0 0 auto，钉死在第一格，
              文本再抖它也不动。芯片自身「不吃 innerHTML 重写」（updateLegend 只写 #legendText），
              所以不会每帧被冲掉。
-             ★ 2026-11-29 当天定口（G171b）：「只控制 ema 显示即可，具体几根我在指标里调整，
-             这里快捷只控制显示和隐藏」⇒ 它只有一颗键、一个动作（全显 / 全隐），
-             原来那个 ▾ 与逐条弹出列表已经撤掉，别再加回来。
-             ★ 2026-12-20（G210）：ZigZag 指标整体删除 ⇒ 图例只剩 EMA 一颗芯片，并排间距规则一并撤掉。
-             ★ 2026-12-21（G212）：按用户要求恢复 MACD 快捷芯片（#macdQuick 四件套，紧随 EMA 后）；
-               同日 G213 按用户要求「删掉MACD」—— 副图连同这颗芯片整套删除 ⇒ 图例只回 EMA 一颗；
-             ★ 2026-12-22（G221）：按用户「把macd指标加回来」恢复 MACD 副图 ⇒ #macdQuick 四件套一起回来
-               （紧随 EMA 之后，外壳同时挂 lg-ema lg-macd；文案恒为 MACD，只做副图开 / 关）。
-             ★ 2026-12-22（G226）：按用户「删除MACD的快捷开关」⇒ #macdQuick 四件套整套删除，
-               图例只剩 #emaQuick 一颗芯片（MACD 副图开关只留在指标面板 MACD 组 #chkMacdOn）。
-             ★ 2026-12-23（G229）：按用户「在左上角为 bos/choch 提供快捷开关，名称为 B/C」⇒ 紧接 EMA 后
-               恢复第二颗芯片 #bcQuick 四件套（外壳 lg-ema lg-bc，文案恒为 B/C）：只做 BOS / CHoCH 总开关
-               一键开 / 关（走 bosPatch({ on })，与面板 #chkBosOn 同一条通道、同一个 kline_bos_v1）。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-ema-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-ema-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-ema-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-ema lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-ema-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-ema-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-ema-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+             ★ 2026-12-24：EMA 指标（含均线快捷芯片 #emaQuick）已整体删除，
+               图例里只保留 BOS / CHoCH 的 B/C 快捷开关 #bcQuick。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-chip-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-chip-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-chip-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
-        <!-- 副图分隔条：2026-11-19 随 RSI / MACD 副图一起下线；2026-11-25 MACD 加回时也没恢复，
-             2026-12-21 G213 MACD 整体删除后更不存在任何副图 / 可拖窗格。 -->
+        <!-- 副图分隔条：所有副图指标（RSI / MACD）均已删除，不存在任何副图 / 可拖窗格。 -->
 
         <!-- 右键菜单（空白=「限价/突破」两项下单；命中挂单线=仅「撤销此挂单」） -->
         <div class="ctx-menu" id="ctxMenu" hidden data-page-node-id="bU8z6Bea5F1ZtewX2alIJJ">
@@ -164,6 +152,19 @@
           <button class="cm-item buy" id="cmB" hidden data-page-node-id="c0lvXGbUZGW7jb3W1iwCUC"></button>
           <button class="cm-item danger" id="cmC" hidden data-page-node-id="vEwrcNbAdI7IzKafeR0Hmh"></button>
         </div>
+        <!-- ============ 盈亏比记录浮层（2026-12-24 由私人面板恢复为公开功能；同日改为图表右上角极简浮层）============
+             2026-12-24 改版：从模态弹窗改成**极简浮层**（.rmul-float），挂在 .canvas-host 里、绝对定位在
+             绘图区右上角（top:10px / right:12px，见 css）—— 与左上角的图例相对，不压工具栏 / 回放条 /
+             右侧面板；**没有遮罩、没有关闭 / 取消按钮、没有任何说明文字**，只有输入框 + 「保存」两件。
+             不拦截画布的点击 / 拖拽 / 绘制，也不拦截全局快捷键：可以照常画完图，再回来填写盈亏比。
+             行为不变：盈利单（离场盈亏 pnl > 0）平仓归档时自动出现；亏损 / 持平单不出现（归档即 -1R / 0R）；
+             一批评仓只对最后一条记录出现，其余留在历史卡片的「待填」，点它切到同一条浮层补填。
+             校验失败不收起浮层：输入框标红 + toast 提示（不再有常驻说明文字）。 -->
+        <div class="rmul-float" id="rMulModal" hidden>
+          <input type="number" id="inpRMul" min="0.01" step="0.1" placeholder="盈亏比 R" aria-label="盈亏比（R 倍数）" autocomplete="off">
+          <button class="btn primary" id="btnRMulOk" type="button">保存</button>
+        </div>
+
       </div>
     </section>
 
@@ -355,134 +356,30 @@
 
 
 
-<!-- ============ 指标设置弹窗（EMA 均线） ============
-     2026-11-19：RSI / MACD 副图曾整体下线，面板只剩均线。
-     2026-11-25：按用户要求把 MACD 加回（副图 + 面板 MACD 组 + 左上角芯片）。
-     ★ 2026-12-21（G213）：按用户要求「删掉MACD」⇒ MACD 整套删除，面板回到三组：
-       EMA 均线 → 均线交叉 / 十字光标；RSI 不再恢复。
-     ★ 2026-12-21（G214）：按用户要求「把MSS指标添加到我的网站」⇒ 加回第四组「MSS 结构转变」
-       （Pine v6「Simple MSS (Structure Shift)」移植，可折叠 + 组头总开关，出厂默认关闭）。
-     ★ 2026-12-22（G216）：加过第五组「市场结构」（CHoCH + HH / LH / HL / LL 高低点）；
-       ★ 2026-12-22（G222）：按用户要求「移除choch和HH/HL指标」⇒ 该组整体移除，面板回到五组
-       （MACD 副图 / EMA 均线 / MSS 结构转变 / 均线交叉 / 十字光标）。
-       ★ 2026-12-22（G223）：按用户要求「均线交叉和十字光标保持常开，不需要作为可选项出现」
-       ⇒ 这两组开关整体撤掉（亮点 / 高低点恒开），面板只余三组：MACD 副图 / EMA 均线 / MSS 结构转变。
-       ★ 2026-12-22（G224）：按用户要求「删掉MSS结构转变指标，将这个指标添加到我的网站」
-       ⇒ MSS 组原样撤掉，第三组换成 Pine v6「BOS & CHoCH」移植的「BOS / CHoCH」组（同样可折叠 +
-       组头总开关 + 出厂默认关闭），面板仍是三组：MACD 副图 / EMA 均线 / BOS / CHoCH。
+<!-- ============ 指标设置弹窗（BOS / CHoCH） ============
+     2026-12-24：按用户要求删除 EMA 指标和 MACD 指标相关内容 ⇒ 面板只剩 BOS / CHoCH 一组
+     （原 MACD 副图 / EMA 均线组的节点、样式、脚本与存档键一并删除）。
      现在唯一入口＝顶栏右上角的「指标」按钮；面板里每一项都是「改完立即生效 + 立刻写进
-     localStorage」，下次打开自动恢复。
-     原「快捷键设置弹窗」#keyModal 随自定义快捷键功能整体删除（2026-10-10）。 -->
+     localStorage」，下次打开自动恢复。 -->
 <div class="modal-overlay" id="indModal" hidden data-page-node-id="indModal0000001">
   <div class="modal modal-sm" data-page-node-id="indModalBody0001">
     <div class="modal-head" data-page-node-id="indModalHead0001">
       <b data-page-node-id="indModalTitle001">指标</b>
       <!-- 顶部总开关（2026-11-19）：一键把图表上的指标全部藏起来，再点一下全部显示回来。
-           它只是渲染层的临时门帘，不改各条均线的勾选状态 —— 藏起来不等于关掉，
+           它只是渲染层的临时门帘，不改指标自身的开关 —— 藏起来不等于关掉，
            所以「隐藏 → 显示」原样回来，配置一点不动。状态只存内存、不落盘，刷新即恢复显示。
            隐藏时顶栏的「指标」按钮会同时变灰，提示当前处于隐藏态。 -->
       <button class="ind-hide" id="btnIndHide" type="button" title="暂时把图表上的所有指标藏起来，再点一下即可显示回来" data-page-node-id="indHideBtn00001">隐藏指标</button>
       <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="indModalMain0001">
-      <!-- ===== 指标分组（2026-11-27 重排，G162；G213 删 MACD；G221 恢复 MACD；G222 移除市场结构；G223 撤均线交叉 / 十字光标开关；G224 撤 MSS 换 BOS / CHoCH；G225 MACD 加级别 = 三组）=====
-           三组各占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
-             · 折叠箭头（MACD 副图、EMA 均线、BOS / CHoCH 三组都有）：「默认收起」，点开才露参数。
-               收起态只留一行组头 —— 打开面板先看到三条指标，而不是二十多行控件。
-             · 组头开关（三组各一颗）：控制本组指标在图表上显示与否。
-               「收起」是收纳、「开关」是门帘，两者互不影响：收着也能拨。
-               「收起」是收纳、「开关」是门帘，两者互不影响：收着也能拨。
-               EMA 那组的开关是「全部均线」的总闸，各条自己的勾选状态照样记着。
-           颜色一律 22px 方形色块（原来铺满整列的长条太占地方），两列并排。
-           原有的 id 与存档键都没动 —— 这里只换皮，指标算法 / 落盘 / 快捷键一概不碰。 -->
-      <!-- MACD 副图（G155 加入；G172 精简到「快线 + 零轴」；G209 加回慢线；G213 删；G221 恢复；G225 加级别）：
-           组头 = 折叠箭头 + 标题 + 副图开关；正文是参数三行 + 两颗线显示开关 + 三色槽：
-             · ind-r2 ×3：快线 / 慢线、振荡 MA / 信号 MA、信号 / 级别（G225：级别下拉
-               #selMacdMul = 计算 MACD 的 K 线周期；0 当前周期，选 5 分即 1 分图上看 5 分 MACD）；
-               振荡 MA 与信号 MA 各自可选 EMA / SMA（默认 EMA）；
-             · macd-row：显示快线（chkMacdLine）/ 显示慢线（chkMacdSig）两颗勾选；
-             · ind-colors：三个 22px 色块两列排开（MACD 线 / 信号线 一行、零轴 一行）。
-           ★ 不画柱状图 ⇒ 没有四档柱色槽；RSI 仍不在（G213 删后未恢复）。 -->
-      <div class="ind-sec" id="indSecMacd" data-page-node-id="indSecMacd00001">
-        <div class="ind-sec-h" data-page-node-id="indSecMacdH0001">
-          <button class="ind-fold" id="btnFoldMacd" type="button" aria-expanded="false" title="展开 / 收起 MACD 参数" data-page-node-id="indFoldMacd0001"></button>
-          <span class="ind-sec-t" data-page-node-id="indSecMacdTit01">MACD</span>
-          <label class="sw" title="显示 / 隐藏 MACD 副图" data-page-node-id="indMacdSw00001"><input type="checkbox" id="chkMacdOn" data-page-node-id="indMacdOnChk001"><span class="sw-tr" data-page-node-id="indMacdSwTr001"></span></label>
-        </div>
-        <div class="ind-sec-b" id="bodyMacd" hidden data-page-node-id="indSecMacdB0001">
-          <div class="ind-grid ind-r2" data-page-node-id="indMacdGrid0001">
-            <label for="inpMacdFast" data-page-node-id="indMacdLbF00001">快线</label>
-            <input type="number" id="inpMacdFast" class="ind-num" min="1" max="400" step="1" data-page-node-id="indMacdInFast01">
-            <label for="inpMacdSlow" data-page-node-id="indMacdLbS00001">慢线</label>
-            <input type="number" id="inpMacdSlow" class="ind-num" min="1" max="400" step="1" data-page-node-id="indMacdInSlow01">
-          </div>
-          <div class="ind-grid ind-r2" data-page-node-id="indMacdGridMA01">
-            <label for="selMacdOsc" data-page-node-id="indMacdLbO00001">振荡 MA</label>
-            <select id="selMacdOsc" class="ind-num" data-page-node-id="indMacdSelOsc01">
-              <option value="ema">EMA</option>
-              <option value="sma">SMA</option>
-            </select>
-            <label for="selMacdSigType" data-page-node-id="indMacdLbT00001">信号 MA</label>
-            <select id="selMacdSigType" class="ind-num" data-page-node-id="indMacdSelSigT1">
-              <option value="ema">EMA</option>
-              <option value="sma">SMA</option>
-            </select>
-          </div>
-          <div class="ind-grid ind-r2" data-page-node-id="indMacdGridSig001">
-            <label for="inpMacdSig" data-page-node-id="indMacdLbG00001">信号</label>
-            <input type="number" id="inpMacdSig" class="ind-num" min="1" max="400" step="1" data-page-node-id="indMacdInSig001">
-            <label for="selMacdMul" data-page-node-id="indMacdLbMul0001">级别</label>
-            <select id="selMacdMul" class="ind-num ema-lv" title="MACD 按哪个周期的 K 线计算（例如 1 分图选 5 分 = 5 分钟级别 MACD）" data-page-node-id="indMacdSelMul01"></select>
-          </div>
-          <div class="macd-row" data-page-node-id="indMacdRow0001">
-            <label class="chk" data-page-node-id="indMacdRowL0001"><input type="checkbox" id="chkMacdLine" data-page-node-id="indMacdLineChk01"><span data-page-node-id="indMacdLineTxt01">显示快线</span></label>
-            <label class="chk" data-page-node-id="indMacdRowS0001"><input type="checkbox" id="chkMacdSig" data-page-node-id="indMacdSigChk001"><span data-page-node-id="indMacdSigTxt01">显示慢线</span></label>
-          </div>
-          <!-- 三色（G157 七个 → G172 两色 → G209 加回慢线三槽 → G221 恢复）：三个 key 与 chart 侧
-               macd.col 一一对应。line / sig 留空串＝「自动」（随底色深浅在黑 / 浅两档间切），
-               zero 留空串＝跟随轴线色；拖选取色即时生效、即时落盘。 -->
-          <div class="ind-grid ind-colors" data-page-node-id="indMacdGridCol1">
-            <label for="colMacdLine" data-page-node-id="indMacdColL0001Lb">MACD 线</label>
-            <input type="color" id="colMacdLine" class="ind-col" data-page-node-id="indMacdColL0001">
-            <label for="colMacdSig" data-page-node-id="indMacdColS0001Lb">信号线</label>
-            <input type="color" id="colMacdSig" class="ind-col" data-page-node-id="indMacdColS0001">
-            <label for="colMacdZero" data-page-node-id="indMacdColZ0001Lb">零轴</label>
-            <input type="color" id="colMacdZero" class="ind-col" data-page-node-id="indMacdColZ0001">
-          </div>
-        </div>
-      </div>
-
-      <!-- EMA 均线（2026-11-13 升级为多条）：每行一条，可独立设「周期」和「级别」。
-           第 1 行是固定控件（#chkEmaOn / #inpEmaLen / #selEmaMul / #colEma，恒存在、不可删），
-           第 2 条起由 js/app.js 的 buildEmaRow() 动态插入 #emaList。
-           组头那颗 #chkEmaAll 是「全部均线」总开关（2026-11-27 新增）：拨掉 = 各条一起藏起来，
-           但「各自原来的勾选状态会被记住」，拨回来只恢复当时开着的那几条 —— 不是「全开」。
-           「颜色」走原生取色控件（点开是方格调色板），值只有一个出处 it.color。 -->
-      <div class="ind-sec" data-page-node-id="indSecEma00001">
-        <div class="ind-sec-h" data-page-node-id="indSecEmaH0001">
-          <button class="ind-fold" id="btnFoldEma" type="button" aria-expanded="false" title="展开 / 收起均线参数" data-page-node-id="indFoldEma00001"></button>
-          <span class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</span>
-          <label class="sw" title="全部均线：显示 / 隐藏（各条原来的勾选状态会记住）" data-page-node-id="indEmaSw0000001"><input type="checkbox" id="chkEmaAll" data-page-node-id="indEmaAllChk001"><span class="sw-tr" data-page-node-id="indEmaSwTr00001"></span></label>
-        </div>
-        <div class="ind-sec-b" id="bodyEma" hidden data-page-node-id="indSecEmaB0001">
-          <div class="ema-row" id="emaRowFirst" data-page-node-id="emaRowFirst001">
-            <label class="chk ind-on ema-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"><span class="ema-on-txt" data-page-node-id="emaOnTxt00001">EMA 1</span></label>
-            <div class="ind-grid ind-ema" data-page-node-id="indEmaGrid0001">
-              <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
-              <input type="number" id="inpEmaLen" class="ind-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
-              <label for="selEmaMul" data-page-node-id="indEmaLbMul001">级别</label>
-              <select id="selEmaMul" class="ind-num ema-lv" data-page-node-id="indEmaSelMul01"></select>
-              <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
-              <input type="color" id="colEma" class="ind-col" data-page-node-id="indEmaCol00001">
-            </div>
-          </div>
-          <div class="ema-list" id="emaList" data-page-node-id="indEmaList00001"></div>
-          <button class="btn ema-add" id="btnEmaAdd" type="button" title="再加一条均线（最多 8 条）" data-page-node-id="indEmaAdd0001">+ 添加均线</button>
-        </div>
-      </div>
-
+      <!-- ===== 指标分组（2026-12-24：EMA 均线 / MACD 副图两组已删除，面板只剩 BOS / CHoCH）=====
+           本组占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
+             · 折叠箭头：默认收起，点开才露参数；收起态只留一行组头。
+             · 组头开关：控制本组指标在图表上显示与否；「收起」是收纳、「开关」是门帘，互不影响。
+           颜色一律 22px 方形色块，两列并排。 -->
       <!-- BOS / CHoCH（G224，2026-12-22）：用户提供的 Pine v6「BOS & CHoCH」搬到主图（替换原 MSS 结构转变组）。
-           组头 = 折叠箭头 + 标题 + 总开关；正文可折（默认收起，与 EMA 组同一口径）。
+           组头 = 折叠箭头 + 标题 + 总开关；正文可折（默认收起）。
            判定口径（摆动点 / 收盘突破 / BOS·CHoCH 状态机）见 js/chart.js 的 _bosBuild。
            出厂默认关闭（kline_bos_v1 无档时 on:false），组头开关拨开即显示。
            G228（2026-12-23）：BOS 线固定画虚线、CHoCH 线仍画实线（无新增可调项）。 -->
