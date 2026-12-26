@@ -190,7 +190,8 @@
     /* ---- ZigZag 结构指标（2026-12-25 按用户要求加回；算法沿用 G183/G186 的官方库口径）----
      * 参数：depth（Pivot legs，默认 10）/ dev（反转幅度 %，默认 5）/
      *   project（投影枢轴，默认 true）/ show（显示折线，默认 true）/ col.zig（折线色，''=自动）。
-     * 全量算、按 maxIndex 截断渲染（回放不偷看未来）；图上不写任何文字。
+     * ★ 2026-12-26 起严格无未来函数：序列按「已播放前缀 0..maxIndex」计算（只读 ≤ maxIndex 的 K 线），
+     *   右侧 legs 根走完并确认前只画虚线投影，确认后才变实线；图上不写任何文字。
      * 默认关；关着时主图与从前逐像素一致。 */
     this.zz = {
       on: false, depth: 10, dev: 5, project: true, show: true,
@@ -1143,20 +1144,54 @@
       var c = (this.zz && this.zz.col) || {};
       return normHex(c.zig) || C.text;
     },
-    /* ---- 官方 Zig Zag 主体 --------------------------------------------------------
-     * 两步：
+    /* ---- 官方 Zig Zag 主体（2026-12-26 起严格「无未来」口径）----------------------
+     * 两步（与官方库 ZigZag/9 同口径；唯一差别是右侧 legs 根必须已经走完才算确认）：
      *   ① 找枢轴：第 i 根是枢轴高 ⟺ 它 >= 左边 legs 根的最高价、且 > 右边 legs 根的最高价
      *      （低点同理取反）。左右各扫一遍单调队列，O(n)。
      *      「>= 左、> 右」这条不对等是刻意的：平台期（几根同价顶）取**最右**那根，
      *      免得同一段行情连出两个等高枢轴。
+     *      ★ 候选只在 i + legs ≤ limit 时成立 —— 右侧 legs 根还没走完的点不算已确认枢轴，
+     *        只由 _zzProject 画虚线；等后面的 K 把右侧补齐、条件仍满足，才变成实线枢轴。
      *   ② 走状态机：同向更极端就把段端点挪过来（官方 line.set_xy2 的语义）；
      *      反向必须走出 dev% 才确认新枢轴 —— 这就是 Zig Zag 与「连所有极值」的分水岭。
+     * ★ 只读 data[0..limit]（limit = 已播放前沿 maxIndex，钳到数据末尾），limit 之后一根不看。
      * ---------------------------------------------------------------------------- */
-    _zzBuild: function (depth, dev) {
-      var d = this.data, n = d.length;
-      var pivots = [];
-      if (n < 2) return { pivots: pivots };
+    _zzStep: function (st, k, p, isHigh) {
+      var ext = st.ext;
+      if (!ext) {
+        st.ext = { i: k, p: p, hi: isHigh };
+        st.pivots.push(st.ext);
+        st.dir = isHigh ? 1 : -1;
+        return;
+      }
+      if (isHigh === ext.hi) {
+        /* 同向：更极端 ⇒ 把这一段端点挪过来（替换末尾枢轴，不新增） */
+        if (isHigh ? p > ext.p : p < ext.p) {
+          st.ext = { i: k, p: p, hi: isHigh };
+          st.pivots[st.pivots.length - 1] = st.ext;
+        }
+        return;
+      }
+      /* 反向：走出 dev% 才算反转成立，走不够就只当盘整，忽略这个枢轴 */
+      var base = Math.abs(ext.p) || 1;
+      var chg = isHigh ? (p - ext.p) / base * 100 : (ext.p - p) / base * 100;
+      if (chg + 1e-12 < st.dev) return;
+      st.ext = { i: k, p: p, hi: isHigh };
+      st.pivots.push(st.ext);
+      st.dir = isHigh ? 1 : -1;
+    },
+    /* 前缀构建：只读 data[0..limit]。候选确认要求右侧 legs 根都已在前缀内（i + legs ≤ limit）。
+     * 返回状态机快照 { pivots, ext, dir, dev, undo }；undo 记录最后一个候选（= limit − legs）
+     * 的那一步操作，供「最后一根实时K被改写」时原地撤销并重算这一个候选。 */
+    _zzBuild: function (depth, dev, limit) {
+      var L = (limit == null) ? (this.data.length - 1) : limit;
+      if (L > this.data.length - 1) L = this.data.length - 1;
+      var st = { pivots: [], ext: null, dir: 0, dev: dev, undo: null };
+      if (L < 1) return st;
+      var n = L + 1, d = this.data;
       var legs = Math.max(1, Math.floor(depth / 2));
+      var candMax = L - legs;
+      if (candMax < 0) return st;
       var cap = Math.min(legs, n - 1);
       var leftMaxH = new Float64Array(n), leftMinL = new Float64Array(n);
       var rightMaxH = new Float64Array(n), rightMinL = new Float64Array(n);
@@ -1190,45 +1225,69 @@
         while (tail > head && d[q[tail - 1]].l >= d[i].l) tail--;
         q[tail++] = i;
       }
-      /* 状态机 */
-      var dir = 0, ext = null;
-      var step = function (k, p, isHigh) {
-        if (!ext) {
-          ext = { i: k, p: p, hi: isHigh };
-          pivots.push(ext);
-          dir = isHigh ? 1 : -1;
-          return;
-        }
-        if (isHigh === ext.hi) {
-          /* 同向：更极端 ⇒ 把这一段端点挪过来（替换末尾枢轴，不新增） */
-          if (isHigh ? p > ext.p : p < ext.p) {
-            ext = { i: k, p: p, hi: isHigh };
-            pivots[pivots.length - 1] = ext;
-          }
-          return;
-        }
-        /* 反向：走出 dev% 才算反转成立，走不够就只当盘整，忽略这个枢轴 */
-        var base = Math.abs(ext.p) || 1;
-        var chg = isHigh ? (p - ext.p) / base * 100 : (ext.p - p) / base * 100;
-        if (chg + 1e-12 < dev) return;
-        ext = { i: k, p: p, hi: isHigh };
-        pivots.push(ext);
-        dir = isHigh ? 1 : -1;
-      };
-      for (i = 0; i < n; i++) {
+      /* 状态机：候选按 i 递增进入（右侧 legs 根全部落在前缀内） */
+      for (i = 0; i <= candMax; i++) {
         var up = d[i].h >= leftMaxH[i] && d[i].h > rightMaxH[i];
         var dn = d[i].l <= leftMinL[i] && d[i].l < rightMinL[i];
         if (!up && !dn) continue;
         /* 同一根两头都够（极窄的内包线）时按当前方向取舍：上行认高、下行认低 */
-        if (up && dn) { if (dir < 0) up = false; else dn = false; }
-        if (up) step(i, d[i].h, true);
-        if (dn) step(i, d[i].l, false);
+        if (up && dn) { if (st.dir < 0) up = false; else dn = false; }
+        var len0 = st.pivots.length, ext0 = st.ext, dir0 = st.dir;
+        if (up) this._zzStep(st, i, d[i].h, true);
+        else this._zzStep(st, i, d[i].l, false);
+        if (i === candMax) {
+          if (st.pivots.length > len0) st.undo = { type: 1, oldExt: ext0, oldDir: dir0 };
+          else if (st.ext !== ext0) st.undo = { type: 2, oldExt: ext0, oldDir: dir0 };
+        }
       }
-      return { pivots: pivots };
+      return st;
     },
-    /* 序列缓存（与均线缓存同一套判据）：depth / dev / 数据引用 / 根数任一变化才重算。
+    /* 单个候选的增量判定（O(legs)：窗口直接扫；与批量构建的单调队列逐位等价） */
+    _zzTryCandidate: function (c, i) {
+      var d = this.data, legs = c.legs;
+      var lh = -Infinity, ll = Infinity, rh = -Infinity, rl = Infinity;
+      var j, b, a = i - legs; if (a < 0) a = 0;
+      for (j = a; j < i; j++) { b = d[j]; if (b.h > lh) lh = b.h; if (b.l < ll) ll = b.l; }
+      for (j = i + 1; j <= i + legs; j++) { b = d[j]; if (b.h > rh) rh = b.h; if (b.l < rl) rl = b.l; }
+      var di = d[i];
+      var up = di.h >= lh && di.h > rh;
+      var dn = di.l <= ll && di.l < rl;
+      if (!up && !dn) return null;
+      if (up && dn) { if (c.dir < 0) up = false; else dn = false; }
+      var len0 = c.pivots.length, ext0 = c.ext, dir0 = c.dir;
+      if (up) this._zzStep(c, i, di.h, true); else this._zzStep(c, i, di.l, false);
+      if (c.pivots.length > len0) return { type: 1, oldExt: ext0, oldDir: dir0 };
+      if (c.ext !== ext0) return { type: 2, oldExt: ext0, oldDir: dir0 };
+      return null;
+    },
+    _zzUndoLast: function (c) {
+      var r = c.undo;
+      if (!r) { c.undo = null; return; }
+      if (r.type === 1) c.pivots.pop();
+      else if (r.type === 2) c.pivots[c.pivots.length - 1] = r.oldExt;
+      c.ext = r.oldExt; c.dir = r.oldDir; c.undo = null;
+    },
+    /* 前缀向前延伸（单步 / 少量推进）：只判新增候选，每根 O(legs) */
+    _zzExtend: function (c, newL) {
+      var end = newL - c.legs;
+      if (end < 0) { c.candMax = -1; c.undo = null; }
+      else if (end > c.candMax) {
+        var start = Math.max(0, c.candMax + 1);
+        for (var i = start; i <= end; i++) {
+          var rec = this._zzTryCandidate(c, i);
+          if (i === end) c.undo = rec;
+        }
+        c.candMax = end;
+      }
+      c.limit = newL;
+      var lb = this.data[newL];
+      c.lastH = lb ? lb.h : null; c.lastL = lb ? lb.l : null; c.lastC = lb ? lb.c : null;
+    },
+    /* 序列缓存：参数 / 数据引用 / 根数 / 前缀长度 limit 任一变化才重算。
+     * ★ 2026-12-26：limit = 已播放前沿（maxIndex），只读 data[0..limit]，绝不引用未来 K 线；
+     *   单步前进只增量确认新候选（O(legs)）；最后一张实时K被改写时只撤销并重算受影响的那一个候选。
      * ★ project 不进 key —— 它只影响渲染时的投影虚线，不改变已确认的枢轴。 */
-    _zzSeq: function () {
+    _zzSeq: function (limit) {
       var z = this.zz || {};
       var depth = clamp(Math.round(z.depth || 10), 2, 200);
       var dev = Number(z.dev);
@@ -1236,24 +1295,45 @@
       dev = clamp(dev, 0.00001, 100);
       var key = depth + '|' + dev;
       var n = this.data.length;
+      var L = (limit == null) ? (n - 1) : Math.floor(limit);
+      if (L > n - 1) L = n - 1;
+      if (L < 0) L = 0;
+      var legs = Math.max(1, Math.floor(depth / 2));
       var c = this._zzCache;
-      if (c && c.key === key && c.raw === this.data && c.n === n) return c;
-      var out = this._zzBuild(depth, dev);
-      this._zzCache = { key: key, raw: this.data, n: n, pivots: out.pivots };
-      return this._zzCache;
+      if (c && c.key === key && c.raw === this.data && c.n === n && c.legs === legs) {
+        if (c.limit === L) {
+          var lb = this.data[L];
+          var lh = lb ? lb.h : null, ll = lb ? lb.l : null, lc = lb ? lb.c : null;
+          if (c.lastH !== lh || c.lastL !== ll || c.lastC !== lc) {
+            /* 同一条前沿上最后一根被改写（实时合成中的周期K）：只重算受影响的那一个候选 */
+            if (c.candMax >= 0) {
+              this._zzUndoLast(c);
+              c.undo = this._zzTryCandidate(c, c.candMax);
+            }
+            c.lastH = lh; c.lastL = ll; c.lastC = lc;
+          }
+          return c;
+        }
+        if (L > c.limit && (L - c.limit) <= 256) { this._zzExtend(c, L); return c; }
+      }
+      var st = this._zzBuild(depth, dev, L);
+      st.key = key; st.raw = this.data; st.n = n; st.limit = L; st.legs = legs;
+      st.candMax = (L >= legs) ? (L - legs) : -1;
+      var b = this.data[L];
+      st.lastH = b ? b.h : null; st.lastL = b ? b.l : null; st.lastC = b ? b.c : null;
+      this._zzCache = st;
+      return st;
     },
     /* 投影枢轴（官方 v9 的 projectionPivots）：最后一个已确认枢轴之后，
      * 找一个「左侧已是窗口极值、右侧还没确认」的候选点，且已走出 dev%，返回它。
-     * ★ 按 limit（= maxIndex 截断后的可见右端）现算 —— 它本来就该跟着最后一根走，
-     *   不进缓存，也不偷看未来。 */
+     * ★ 2026-12-26：seq 是「前缀 ≤ maxIndex」算出来的（不含任何未来 K），这里再按视图右沿
+     *   limit（≤ maxIndex）现算 —— 候选点只用 [last.i+1, limit] 这段已播放行情，不偷看未来。 */
     _zzProject: function (seq, limit) {
       var z = this.zz || {};
       if (!z.project) return null;
       var pv = seq.pivots;
       if (!pv.length) return null;
       var d = this.data, n = d.length;
-      /* ★ 序列是**全量**算的（含 limit 之后的枢轴）⇒ 必须挑「最后一个不晚于 limit 的枢轴」，
-       *   直接拿 pv[length-1] 会在回放中拿到未来那一个，投影永远不出现（这条当初就踩过）。 */
       var last = null, li;
       for (li = pv.length - 1; li >= 0; li--) { if (pv[li].i <= limit) { last = pv[li]; break; } }
       if (!last) return null;
@@ -1280,12 +1360,14 @@
       return { i1: last.i, p1: last.p, i2: k, p2: best, hi: findHigh };
     },
     /* 渲染：已确认折线（实线）+ 投影枢轴（虚线），全部落在价格区裁剪内、只用 maxIndex 以内的行情。
+     * ★ 2026-12-26：实线枢轴与虚线候选都来自「前缀 ≤ maxIndex」的序列（无未来函数），
+     *   虚线 = 右侧 legs 根还没走完 / 尚未被确认的候选，走完后确认即进实线。
      * 放在 _emaLine 之后：指标层叠在 K 线之上、又在画线层之下。
      * ★ 图上零文字（G184 用户口径）—— 别再往这里加 fillText。 */
     _zzDraw: function (pp) {
       if (!this.zz || !this.zz.on) return;
       if (this.hideIndicators) return;          // 「隐藏指标」门帘与均线 / BOS 同一个开关
-      var seq = this._zzSeq();
+      var seq = this._zzSeq(this.maxIndex);     // ★ 只算到已播放前沿：不引用任何未来 K 线
       var ctx = this.ctx;
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
       if (i1 < 0) return;

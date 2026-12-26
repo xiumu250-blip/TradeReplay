@@ -865,8 +865,9 @@
   /* 前沿封顶：idx 所在周期桶若“未走完”→ state.data[idx] 换成实时合成K线；
      已走完 → 还原成完整闭合K线（capPristine）。state.data 与 chart 共享同一数组。 */
   function syncFrontierCap() {
-    var fd = state.fullData, bp = state.basePos, k = state.idx, partial;
+    var fd = state.fullData, bp = state.basePos, k = state.idx, partial, modK = -1;
     if (state.capIdx >= 0 && state.capIdx !== k) {        // 前沿已移动，先清理旧封顶
+      modK = state.capIdx;
       state.data[state.capIdx] = state.capPristine;
       state.capIdx = -1; state.capPristine = null;
     }
@@ -874,9 +875,17 @@
     if (partial) {
       if (state.capIdx !== k) { state.capIdx = k; state.capPristine = fd[k]; }
       state.data[k] = buildPartialBar(k, bp);
+      modK = k;
     } else if (state.capIdx >= 0) {                       // 同一位置但已走完 → 还原闭合K线
       state.data[k] = state.capPristine;
       state.capIdx = -1; state.capPristine = null;
+      modK = k;
+    }
+    /* ZigZag 序列按「已播放前缀」算：若被改写的不是前缀最后一张（例如「全部」范围下
+     * 实时合成的当前桶位于数据中段），缓存作废重算；正好是最后一张时由 chart 侧
+     * 原地撤销 / 重算那一个候选，不用整段重建。 */
+    if (chart && chart._zzCache && modK >= 0) {
+      if (!(state.dayScope !== 'all' && modK === state.idx)) chart._zzCache = null;
     }
     /* G224：BOS / CHoCH 结构线也只在「已确认的 K」上推进 —— 当前周期桶没走完时，前沿那根是实时合成的
      * 未收盘 K，状态机不许拿它当突破 K（与 Pine 的 barstate.isconfirmed 同一口径；
