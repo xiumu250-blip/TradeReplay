@@ -73,7 +73,7 @@
              原分组内容为「RSI + 快捷键」两个按钮，二者已随功能调整而删除：
                · 「快捷键」（自定义快捷键弹窗）—— 功能整体移除；
                · 「RSI」—— 指标设置统一收到顶栏右上角的「指标」按钮里
-                 （弹窗见页尾的 #indModal），工具栏与副图上都不再放设置入口。
+                 （面板见图表右侧的停靠列 #indModal，不遮挡画布），工具栏与副图上都不再放设置入口。
              腾出的位置改放「周期 + 全屏」—— 它们原本挂在 spacer 之前的独立分组里，
              现在并到本组，工具栏从「左侧工具 + 空白 + 周期全屏 + RSI快捷键」四段
              收敛为「左侧工具 + 空白 + 周期全屏」三段，配合流式压缩保证单行不溢出。 -->
@@ -106,8 +106,9 @@
         <button class="rp wide" id="btnRewind" title="回退：选一根更早的 K 线作为新的起点" data-page-node-id="btnRewind0000001">&#8630; 回退</button>
         <!-- 随机起点（2026-11-16 改）：只在「顶栏当前选中的标的」里随机，落点不再是开盘那根，
              改为交易时段内的任意一根（区间与精度见 js/app.js 的 randomStartRange）。
-             原先右键弹出的「参与随机的标的」勾选面板已整套移除。 -->
-        <button class="rp wide" id="btnRandom" title="在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始" data-page-node-id="XtaalsSckJ3sl10xEhXgLu">&#127922; 随机起点</button>
+             2026-12-25 用户要求：右键它可设「随机时间段」（如 08:00–15:00），启用后只在时间段内抽 K 线；
+             启用时按钮点亮并在文字后挂一枚时段小标签（#randTimeTag）。 -->
+        <button class="rp wide" id="btnRandom" title="在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始；右键可设置随机时间段" data-page-node-id="XtaalsSckJ3sl10xEhXgLu">&#127922; 随机起点<span class="rt-tag" id="randTimeTag" hidden data-page-node-id="randTimeTag00001"></span></button>
         <!-- 起始日期：浏览器原生日期框（保留系统日历的「年 → 月 → 日」逐层逐级切换）。
              「之前 / 全部」无法塞进系统日历弹层（原生控件不可扩展、无插槽），因此改为
              随日历一起出现：点开日期框（聚焦 = 系统日历弹出）时紧贴其下方浮出这条
@@ -126,6 +127,9 @@
         </div>
       </div>
 
+      <!-- 2026-12-24：画布 + 指标停靠面板并排（横向弹性布局）。指标面板打开时只压缩画布宽度，
+           不叠在图表上方 —— 调参数时整张图始终完整可见、实时刷新。 -->
+      <div class="chart-body" id="chartBody">
       <div class="canvas-host" id="canvasHost" data-page-node-id="RXMqYH0DL2RpxS7sQytRRv">
         <canvas id="chart" data-page-node-id="NHy0jofXyNhaLAStGabECi"></canvas>
         <!-- ★ 2026-11-29（G171）：图例拆成两块 —— #legendText 才是 updateLegend() 每帧重写的
@@ -136,22 +140,19 @@
              文本再抖它也不动。芯片自身「不吃 innerHTML 重写」（updateLegend 只写 #legendText），
              所以不会每帧被冲掉。
              ★ 2026-12-24：EMA 均线指标已按用户要求加回来（计算 / 绘制 / 面板 / 均线快捷芯片
-               #emaQuick 一并恢复；MACD 副图仍保持删除，不再有副图分区与 MACD 组）。
-               图例里现在两颗芯片：EMA 均线总开关（#emaQuick）+ BOS / CHoCH 的 B/C 快捷开关（#bcQuick）。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-chip-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-chip-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-chip-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-chip lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-chip-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-chip-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-chip-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+               #emaQuick 一并恢复；MACD 副图已于 2026-12-24 永久删除，不再有副图分区与 MACD 组）。
+               图例里现在三颗芯片：EMA 均线总开关（#emaQuick）+ BOS / CHoCH 的 B/C 快捷开关（#bcQuick）+ ZigZag 结构的 ZIG 快捷开关（#zigQuick）。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-chip-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-chip-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-chip-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-chip lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-chip-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-chip-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-chip-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><div class="lg-chip lg-zig off" id="zigQuick" data-page-node-id="zigQuickG1840001"><button class="lg-chip-btn" id="btnZigQuick" type="button" title="ZigZag 结构：显示 / 隐藏（摆动根数、反转幅度与折线颜色在「指标」面板里调）" data-page-node-id="zigQBtnG1840001"><span class="lg-chip-ic" id="zigQuickIc" data-page-node-id="zigQIcG18400001"></span><span class="lg-chip-tx" id="zigQuickTx" data-page-node-id="zigQTxG18400001">ZIG</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
-        <!-- 副图分隔条：所有副图指标（RSI / MACD）均已删除，不存在任何副图 / 可拖窗格。 -->
+        <!-- 副图分隔条：所有副图指标（RSI / MACD）均已永久删除，不存在任何副图 / 可拖窗格。 -->
 
-        <!-- 右键菜单（空白=「限价/突破」两项下单；命中挂单线=仅「撤销此挂单」） -->
+        <!-- 右键菜单（仅命中画线时显示「锁定 / 解除锁定」；限价单 / 突破单及撤单入口 2026-12-25 已删除） -->
         <div class="ctx-menu" id="ctxMenu" hidden data-page-node-id="bU8z6Bea5F1ZtewX2alIJJ">
           <!-- 画线右键专属项（2026-11-01）：命中画线时菜单只显示这一项 ——
-               「锁定」/ 已锁定时为「解除锁定」；下单 / 撤单三项同时隐藏。 -->
+               「锁定」/ 已锁定时为「解除锁定」；空白处右键不弹菜单。 -->
           <button class="cm-item" id="cmLock" hidden data-page-node-id="cMlockItem00000001"></button>
-          <button class="cm-item sell" id="cmA" hidden data-page-node-id="XY0nTOZJMyjb9NLL4PHjI6"></button>
-          <button class="cm-item buy" id="cmB" hidden data-page-node-id="c0lvXGbUZGW7jb3W1iwCUC"></button>
-          <button class="cm-item danger" id="cmC" hidden data-page-node-id="vEwrcNbAdI7IzKafeR0Hmh"></button>
         </div>
         <!-- ============ 盈亏比记录浮层（2026-12-24 由私人面板恢复为公开功能；同日改为图表右上角极简浮层）============
              2026-12-24 改版：从模态弹窗改成**极简浮层**（.rmul-float），挂在 .canvas-host 里、绝对定位在
@@ -166,6 +167,135 @@
           <button class="btn primary" id="btnRMulOk" type="button">保存</button>
         </div>
 
+      </div>
+
+      <!-- ============ 指标设置面板（EMA 均线 + BOS / CHoCH）============
+           2026-12-24（按用户要求改版）：由「居中遮罩弹窗」改为**图表右侧停靠列**（.ind-dock）。
+           目的：调整指标参数（改数字 / 选颜色）时面板绝不遮挡、覆盖图表 ——
+           它和画布在 .chart-body 里并排，打开面板 = 画布挤窄并实时 resize，整张图完整可见，
+           每一下输入（oninput 即时推图）都能在图上看清效果。
+           结构：头（标题 + 隐藏指标 + 关闭）/ 可滚动的参数区 / 底（恢复默认 + 关闭）。
+           面板常驻在 #chartWrap 子树内 ⇒ 全屏（原生 / CSS）下也照常显示。
+           内容口径不变：所有项目改完立即生效 + 立刻写进 localStorage，下次打开自动恢复。 -->
+      <aside class="ind-dock" id="indModal" hidden aria-label="指标设置" data-page-node-id="indModal0000001">
+        <div class="ind-dock-head" data-page-node-id="indModalHead0001">
+          <b data-page-node-id="indModalTitle001">指标</b>
+          <!-- 顶部总开关（2026-11-19）：一键把图表上的指标全部藏起来，再点一下全部显示回来。
+               它只是渲染层的临时门帘，不改指标自身的开关 —— 藏起来不等于关掉，
+               所以「隐藏 → 显示」原样回来，配置一点不动。状态只存内存、不落盘，刷新即恢复显示。
+               隐藏时顶栏的「指标」按钮会同时变灰，提示当前处于隐藏态。 -->
+          <button class="ind-hide" id="btnIndHide" type="button" title="暂时把图表上的所有指标藏起来，再点一下即可显示回来" data-page-node-id="indHideBtn00001">隐藏指标</button>
+          <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
+        </div>
+        <div class="ind-dock-body" data-page-node-id="indModalMain0001">
+          <!-- ===== 指标分组（EMA 均线 + ZigZag 结构 + BOS / CHoCH；MACD 副图已永久删除）=====
+               三组：EMA 均线 + ZigZag 结构 + BOS / CHoCH。每组占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
+                 · 折叠箭头：默认收起，点开才露参数；收起态只留一行组头。
+                 · 组头开关：控制本组指标在图表上显示与否；「收起」是收纳、「开关」是门帘，互不影响。
+               颜色一律 22px 方形色块，两列并排。 -->
+          <!-- EMA 均线（2026-11-13 升级为多条）：每行一条，可独立设「周期」和「级别」。
+               第 1 行是固定控件（#chkEmaOn / #inpEmaLen / #selEmaMul / #colEma，恒存在、不可删），
+               第 2 条起由 js/app.js 的 buildEmaRow() 动态插入 #emaList。
+               2026-12-24：周期直接改数字框（#inpEmaLen，动态行同理），输入即生效并实时重算均线。
+               组头那颗 #chkEmaAll 是「全部均线」总开关（2026-11-27 新增）：拨掉 = 各条一起藏起来，
+               但「各自原来的勾选状态会被记住」，拨回来只恢复当时开着的那几条 —— 不是「全开」。
+               出厂默认不显示（EMA_DEFAULTS.show=false），面板里拨开即用。
+               「颜色」走原生取色控件（点开是方格调色板），值只有一个出处 it.color。 -->
+          <div class="ind-sec" id="indSecEma" data-page-node-id="indSecEma00001">
+            <div class="ind-sec-h" data-page-node-id="indSecEmaH0001">
+              <button class="ind-fold" id="btnFoldEma" type="button" aria-expanded="false" title="展开 / 收起均线参数" data-page-node-id="indFoldEma00001"></button>
+              <span class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</span>
+              <label class="sw" title="全部均线：显示 / 隐藏（各条原来的勾选状态会记住）" data-page-node-id="indEmaSw0000001"><input type="checkbox" id="chkEmaAll" data-page-node-id="indEmaAllChk001"><span class="sw-tr" data-page-node-id="indEmaSwTr00001"></span></label>
+            </div>
+            <div class="ind-sec-b" id="bodyEma" hidden data-page-node-id="indSecEmaB0001">
+              <div class="ema-row" id="emaRowFirst" data-page-node-id="emaRowFirst001">
+                <label class="chk ind-on ema-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"><span class="ema-on-txt" data-page-node-id="emaOnTxt00001">EMA 1</span></label>
+                <div class="ind-grid ind-ema" data-page-node-id="indEmaGrid0001">
+                  <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
+                  <input type="number" id="inpEmaLen" class="ind-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
+                  <label for="selEmaMul" data-page-node-id="indEmaLbMul001">级别</label>
+                  <select id="selEmaMul" class="ind-num ema-lv" data-page-node-id="indEmaSelMul01"></select>
+                  <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
+                  <input type="color" id="colEma" class="ind-col" data-page-node-id="indEmaCol00001">
+                </div>
+              </div>
+              <div class="ema-list" id="emaList" data-page-node-id="indEmaList00001"></div>
+              <button class="btn ema-add" id="btnEmaAdd" type="button" title="再加一条均线（最多 8 条）" data-page-node-id="indEmaAdd0001">+ 添加均线</button>
+            </div>
+          </div>
+
+          <!-- ZigZag 结构（2026-12-25 按用户要求加回；算法沿用 G183/G186 的 TradingView 官方库 ZigZag/9 口径）：
+               · 摆动根数（#inpZigDepth，Pivot legs，默认 10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根；
+               · 反转幅度 %（#inpZigDev，Price deviation for reversals，默认 5）—— 反向走出这么多百分比才算反转；
+               · 显示折线（#chkZigShow）/ 投影枢轴（#chkZigProj，未确认的候选点用虚线投影）；
+               · 折线颜色（#colZigLine，留空自动＝主题文字色）。存档键 kline_zigzag_v1，默认关着。
+               参数直接改数字框（输入即生效），图上不写任何文字；快捷开关 = 左上角 ZIG 芯片。 -->
+          <div class="ind-sec" id="indSecZig" data-page-node-id="indSecZig00001">
+            <div class="ind-sec-h" data-page-node-id="indSecZigH00001">
+              <button class="ind-fold" id="btnFoldZig" type="button" aria-expanded="false" title="展开 / 收起 ZigZag 参数" data-page-node-id="indFoldZig00001"></button>
+              <span class="ind-sec-t" data-page-node-id="indSecZigTit01">ZigZag 结构</span>
+              <label class="sw" title="ZigZag 结构：显示 / 隐藏" data-page-node-id="indZigSw0000001"><input type="checkbox" id="chkZigOn" data-page-node-id="indZigOnChk0001"><span class="sw-tr" data-page-node-id="indZigSwTr00001"></span></label>
+            </div>
+            <div class="ind-sec-b" id="bodyZig" hidden data-page-node-id="indSecZigB0001">
+              <div class="ind-grid ind-zig" data-page-node-id="indZigGrid0001">
+                <label for="inpZigDepth" title="Pivot legs：确认一个枢轴需要左右各多少根 K 线不越过它（填 10 = 左右各 5 根）" data-page-node-id="indZigLbDep001">摆动根数</label>
+                <input type="number" id="inpZigDepth" class="ind-num" min="2" max="200" step="2" data-page-node-id="indZigInDep001">
+                <label for="inpZigDev" title="Price deviation for reversals (%)：从上一个枢轴反向走出这么多百分比，反转才算成立" data-page-node-id="indZigLbDev001">反转幅度 %</label>
+                <input type="number" id="inpZigDev" class="ind-num" min="0.00001" max="100" step="0.5" data-page-node-id="indZigInDev001">
+              </div>
+              <div class="bos-row" data-page-node-id="indZigRow00001">
+                <label class="chk" for="chkZigShow" title="显示 / 隐藏 ZigZag 折线（关掉后只剩投影虚线）" data-page-node-id="indZigLbShow001"><input type="checkbox" id="chkZigShow" data-page-node-id="indZigShowChk01"><span data-page-node-id="indZigShowTx001">显示折线</span></label>
+                <label class="chk" for="chkZigProj" title="计算投影枢轴：最后一个枢轴之后尚未确认的候选点，用虚线临时投影过去" data-page-node-id="indZigLbProj001"><input type="checkbox" id="chkZigProj" data-page-node-id="indZigProjChk01"><span data-page-node-id="indZigProjTx001">投影枢轴</span></label>
+              </div>
+              <div class="ind-grid ind-zig-col" data-page-node-id="indZigGridCol1">
+                <label for="colZigLine" data-page-node-id="indZigColL0001Lb">折线</label>
+                <input type="color" id="colZigLine" class="ind-col" data-page-node-id="indZigColL0001">
+              </div>
+            </div>
+          </div>
+
+          <!-- BOS / CHoCH（G224，2026-12-22）：用户提供的 Pine v6「BOS & CHoCH」搬到主图（替换原 MSS 结构转变组）。
+               组头 = 折叠箭头 + 标题 + 总开关；正文可折（默认收起）。
+               判定口径（摆动点 / 收盘突破 / BOS·CHoCH 状态机）见 js/chart.js 的 _bosBuild。
+               出厂默认关闭（kline_bos_v1 无档时 on:false），组头开关拨开即显示。
+               G228（2026-12-23）：BOS 线固定画虚线、CHoCH 线仍画实线（无新增可调项）。
+               2026-12-24：摆动长度 / 线宽直接改数字框（#inpBosPiv / #inpBosW），输入即生效。
+               2026-12-24：新增「级别」下拉（#selBosMul）—— 可选当前周期或更高的周期档位，
+                 如 1 分钟图选 5 分 = 在五分钟 K 线上判定 BOS / CHoCH（结构线仍按 1 分钟坐标画出）。 -->
+          <div class="ind-sec" data-page-node-id="indSecBos00001">
+            <div class="ind-sec-h" data-page-node-id="indSecBosH0001">
+              <button class="ind-fold" id="btnFoldBos" type="button" aria-expanded="false" title="展开 / 收起 BOS / CHoCH 参数" data-page-node-id="indFoldBos00001"></button>
+              <span class="ind-sec-t" data-page-node-id="indSecBosTit01">BOS / CHoCH</span>
+              <label class="sw" title="BOS / CHoCH 结构线：显示 / 隐藏" data-page-node-id="indBosSw0000001"><input type="checkbox" id="chkBosOn" data-page-node-id="indBosOnChk0001"><span class="sw-tr" data-page-node-id="indBosSwTr00001"></span></label>
+            </div>
+            <div class="ind-sec-b" id="bodyBos" hidden data-page-node-id="indSecBosB00001">
+              <div class="ind-grid ind-bos-lv" data-page-node-id="indBosLvGrid0001">
+                <label for="selBosMul" data-page-node-id="indBosLbLv00001">级别</label>
+                <select id="selBosMul" class="ind-num bos-lv" title="在哪个周期的 K 线上判定 BOS / CHoCH；如 1 分图选 5 分 = 五分钟级别的结构" data-page-node-id="indBosSelMul0001"></select>
+              </div>
+              <div class="bos-row" data-page-node-id="indBosRow00001">
+                <label class="chk" data-page-node-id="indBosLblLb001"><input type="checkbox" id="chkBosLbl" data-page-node-id="indBosLblChk01">显示 BOS / CHoCH 标签</label>
+              </div>
+              <div class="ind-grid ind-bos" data-page-node-id="indBosGrid00001">
+                <label for="inpBosPiv" data-page-node-id="indBosLbPiv0001">摆动长度</label>
+                <input type="number" id="inpBosPiv" class="ind-num" min="1" max="50" step="1" data-page-node-id="indBosInPiv0001">
+                <label for="inpBosW" data-page-node-id="indBosLbW000001">线宽</label>
+                <input type="number" id="inpBosW" class="ind-num" min="1" max="10" step="1" data-page-node-id="indBosInW000001">
+                <label for="colBosBull" data-page-node-id="indBosLbCBull01">多头色</label>
+                <input type="color" id="colBosBull" class="ind-col" data-page-node-id="indBosColBull01">
+                <label for="colBosBear" data-page-node-id="indBosLbCBear01">空头色</label>
+                <input type="color" id="colBosBear" class="ind-col" data-page-node-id="indBosColBear01">
+              </div>
+            </div>
+          </div>
+
+        </div>
+        <div class="ind-dock-foot" data-page-node-id="indModalFoot0001">
+          <button class="btn" id="btnIndReset" data-page-node-id="indModalReset01">恢复默认</button>
+          <span class="spacer" data-page-node-id="indModalSpacer01"></span>
+          <button class="btn primary" id="btnIndOk" data-page-node-id="indModalOk00001">关闭</button>
+        </div>
+      </aside>
       </div>
     </section>
 
@@ -328,6 +458,33 @@
   </div>
 </div>
 
+<!-- ============ 随机起点 · 时间段设置弹窗（2026-12-25 用户要求）============
+     入口：右键「🎲 随机起点」。启用后随机起点只在所选时间段内抽 K 线（本地时间、含起止端点；
+     开始晚于结束视为跨午夜，如 22:00–02:00）；不启用则恢复全时段随机。存档键 kline_random_time_v1。 -->
+<div class="modal-overlay" id="randTimeModal" hidden data-page-node-id="randTimeModal0001">
+  <div class="modal modal-sm" data-page-node-id="randTimeBody00001">
+    <div class="modal-head" data-page-node-id="randTimeHead00001">
+      <b data-page-node-id="randTimeTitle0001">随机起点 · 时间段</b>
+      <button class="modal-x" id="btnRandTimeClose" title="关闭" data-page-node-id="randTimeClose0001">&#10005;</button>
+    </div>
+    <div class="modal-body" data-page-node-id="randTimeMain00001">
+      <div class="hint" style="margin:0 0 8px" data-page-node-id="randTimeHint00001">启用后，随机起点只在所选时间段内的 K 线中抽取（按本地时间，含起止两端；开始晚于结束视为跨午夜，如 22:00–02:00）。不启用则恢复全时段随机。</div>
+      <label class="chk randtime-chk" data-page-node-id="randTimeChkLab001"><input type="checkbox" id="chkRandTimeOn" data-page-node-id="randTimeChkOn0001"> 启用时间段限制</label>
+      <div class="randtime-row" data-page-node-id="randTimeRow00001">
+        <input type="time" id="inpRandFrom" value="08:00" aria-label="开始时间" data-page-node-id="randTimeFrom00001">
+        <span class="rt-dash" data-page-node-id="randTimeDash00001">至</span>
+        <input type="time" id="inpRandTo" value="15:00" aria-label="结束时间" data-page-node-id="randTimeTo0000001">
+      </div>
+    </div>
+    <div class="modal-foot" data-page-node-id="randTimeFoot00001">
+      <button class="btn" id="btnRandTimeClear" data-page-node-id="randTimeClear0001">清除限制</button>
+      <span class="spacer" data-page-node-id="randTimeSpacer001"></span>
+      <button class="btn" id="btnRandTimeCancel" data-page-node-id="randTimeCancel001">取消</button>
+      <button class="btn primary" id="btnRandTimeSave" data-page-node-id="randTimeSave00001">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============ 斐波那契比例设置弹窗 ============ -->
 <div class="modal-overlay" id="fibModal" hidden data-page-node-id="w52gE1e5GfsRxFO7brhQVZ">
   <div class="modal modal-sm" data-page-node-id="0zJPYwepabPAdatJHmpa6U">
@@ -336,7 +493,7 @@
       <button class="modal-x" id="btnFibClose" title="关闭" data-page-node-id="0N8LiFvVPHeI23qD8x1bzf">&#10005;</button>
     </div>
     <div class="modal-body" data-page-node-id="DGQcpPbCF2BAuJpuTKhgKM">
-      <div class="hint" style="margin:0 0 8px" data-page-node-id="H7YPqORAukwTXP0otMfc4E">编辑当前画线的比例，勾选「保存为默认」后新画线将使用这套比例。</div>
+      <div class="hint" style="margin:0 0 8px" data-page-node-id="H7YPqORAukwTXP0otMfc4E">编辑当前画线的比例与每根线的颜色（色块单独设色，↺ 恢复跟随整条画线颜色）；勾选「保存为默认」后新画线沿用这套设置。</div>
       <div id="fibLevelList" data-page-node-id="a8mOKrRVx9e7HHbwr7mqkP"></div>
       <button class="btn mini-btn" id="btnFibAdd" style="margin-top:8px" data-page-node-id="nOr3SDSkevMQieGzv4HStt">+ 添加比例</button>
       <div class="fib-presets" data-page-node-id="GLXKoDLyGrvUAfFNvVW52U">
@@ -356,95 +513,6 @@
 </div>
 
 
-
-<!-- ============ 指标设置弹窗（EMA 均线 + BOS / CHoCH） ============
-     2026-12-24：按用户要求加回 EMA 均线指标 ⇒ 面板两组：EMA 均线 + BOS / CHoCH；
-     MACD 副图组保持删除（节点 / 样式 / 脚本 / 存档键都不在）。
-     现在唯一入口＝顶栏右上角的「指标」按钮；面板里每一项都是「改完立即生效 + 立刻写进
-     localStorage」，下次打开自动恢复。 -->
-<div class="modal-overlay" id="indModal" hidden data-page-node-id="indModal0000001">
-  <div class="modal modal-sm" data-page-node-id="indModalBody0001">
-    <div class="modal-head" data-page-node-id="indModalHead0001">
-      <b data-page-node-id="indModalTitle001">指标</b>
-      <!-- 顶部总开关（2026-11-19）：一键把图表上的指标全部藏起来，再点一下全部显示回来。
-           它只是渲染层的临时门帘，不改指标自身的开关 —— 藏起来不等于关掉，
-           所以「隐藏 → 显示」原样回来，配置一点不动。状态只存内存、不落盘，刷新即恢复显示。
-           隐藏时顶栏的「指标」按钮会同时变灰，提示当前处于隐藏态。 -->
-      <button class="ind-hide" id="btnIndHide" type="button" title="暂时把图表上的所有指标藏起来，再点一下即可显示回来" data-page-node-id="indHideBtn00001">隐藏指标</button>
-      <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
-    </div>
-    <div class="modal-body" data-page-node-id="indModalMain0001">
-      <!-- ===== 指标分组（2026-12-24：EMA 均线按用户要求加回来；MACD 副图仍保持删除）=====
-           两组：EMA 均线 + BOS / CHoCH。每组占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
-             · 折叠箭头：默认收起，点开才露参数；收起态只留一行组头。
-             · 组头开关：控制本组指标在图表上显示与否；「收起」是收纳、「开关」是门帘，互不影响。
-           颜色一律 22px 方形色块，两列并排。 -->
-      <!-- EMA 均线（2026-11-13 升级为多条）：每行一条，可独立设「周期」和「级别」。
-           第 1 行是固定控件（#chkEmaOn / #inpEmaLen / #selEmaMul / #colEma，恒存在、不可删），
-           第 2 条起由 js/app.js 的 buildEmaRow() 动态插入 #emaList。
-           组头那颗 #chkEmaAll 是「全部均线」总开关（2026-11-27 新增）：拨掉 = 各条一起藏起来，
-           但「各自原来的勾选状态会被记住」，拨回来只恢复当时开着的那几条 —— 不是「全开」。
-           出厂默认不显示（EMA_DEFAULTS.show=false），面板里拨开即用。
-           「颜色」走原生取色控件（点开是方格调色板），值只有一个出处 it.color。 -->
-      <div class="ind-sec" id="indSecEma" data-page-node-id="indSecEma00001">
-        <div class="ind-sec-h" data-page-node-id="indSecEmaH0001">
-          <button class="ind-fold" id="btnFoldEma" type="button" aria-expanded="false" title="展开 / 收起均线参数" data-page-node-id="indFoldEma00001"></button>
-          <span class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</span>
-          <label class="sw" title="全部均线：显示 / 隐藏（各条原来的勾选状态会记住）" data-page-node-id="indEmaSw0000001"><input type="checkbox" id="chkEmaAll" data-page-node-id="indEmaAllChk001"><span class="sw-tr" data-page-node-id="indEmaSwTr00001"></span></label>
-        </div>
-        <div class="ind-sec-b" id="bodyEma" hidden data-page-node-id="indSecEmaB0001">
-          <div class="ema-row" id="emaRowFirst" data-page-node-id="emaRowFirst001">
-            <label class="chk ind-on ema-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"><span class="ema-on-txt" data-page-node-id="emaOnTxt00001">EMA 1</span></label>
-            <div class="ind-grid ind-ema" data-page-node-id="indEmaGrid0001">
-              <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
-              <input type="number" id="inpEmaLen" class="ind-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
-              <label for="selEmaMul" data-page-node-id="indEmaLbMul001">级别</label>
-              <select id="selEmaMul" class="ind-num ema-lv" data-page-node-id="indEmaSelMul01"></select>
-              <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
-              <input type="color" id="colEma" class="ind-col" data-page-node-id="indEmaCol00001">
-            </div>
-          </div>
-          <div class="ema-list" id="emaList" data-page-node-id="indEmaList00001"></div>
-          <button class="btn ema-add" id="btnEmaAdd" type="button" title="再加一条均线（最多 8 条）" data-page-node-id="indEmaAdd0001">+ 添加均线</button>
-        </div>
-      </div>
-
-      <!-- BOS / CHoCH（G224，2026-12-22）：用户提供的 Pine v6「BOS & CHoCH」搬到主图（替换原 MSS 结构转变组）。
-           组头 = 折叠箭头 + 标题 + 总开关；正文可折（默认收起）。
-           判定口径（摆动点 / 收盘突破 / BOS·CHoCH 状态机）见 js/chart.js 的 _bosBuild。
-           出厂默认关闭（kline_bos_v1 无档时 on:false），组头开关拨开即显示。
-           G228（2026-12-23）：BOS 线固定画虚线、CHoCH 线仍画实线（无新增可调项）。 -->
-      <div class="ind-sec" data-page-node-id="indSecBos00001">
-        <div class="ind-sec-h" data-page-node-id="indSecBosH0001">
-          <button class="ind-fold" id="btnFoldBos" type="button" aria-expanded="false" title="展开 / 收起 BOS / CHoCH 参数" data-page-node-id="indFoldBos00001"></button>
-          <span class="ind-sec-t" data-page-node-id="indSecBosTit01">BOS / CHoCH</span>
-          <label class="sw" title="BOS / CHoCH 结构线：显示 / 隐藏" data-page-node-id="indBosSw0000001"><input type="checkbox" id="chkBosOn" data-page-node-id="indBosOnChk0001"><span class="sw-tr" data-page-node-id="indBosSwTr00001"></span></label>
-        </div>
-        <div class="ind-sec-b" id="bodyBos" hidden data-page-node-id="indSecBosB00001">
-          <div class="bos-row" data-page-node-id="indBosRow00001">
-            <label class="chk" data-page-node-id="indBosLblLb001"><input type="checkbox" id="chkBosLbl" data-page-node-id="indBosLblChk01">显示 BOS / CHoCH 标签</label>
-          </div>
-          <div class="ind-grid ind-bos" data-page-node-id="indBosGrid00001">
-            <label for="inpBosPiv" data-page-node-id="indBosLbPiv0001">摆动长度</label>
-            <input type="number" id="inpBosPiv" class="ind-num" min="1" max="50" step="1" data-page-node-id="indBosInPiv0001">
-            <label for="inpBosW" data-page-node-id="indBosLbW000001">线宽</label>
-            <input type="number" id="inpBosW" class="ind-num" min="1" max="10" step="1" data-page-node-id="indBosInW000001">
-            <label for="colBosBull" data-page-node-id="indBosLbCBull01">多头色</label>
-            <input type="color" id="colBosBull" class="ind-col" data-page-node-id="indBosColBull01">
-            <label for="colBosBear" data-page-node-id="indBosLbCBear01">空头色</label>
-            <input type="color" id="colBosBear" class="ind-col" data-page-node-id="indBosColBear01">
-          </div>
-        </div>
-      </div>
-
-    <div class="modal-foot" data-page-node-id="indModalFoot0001">
-      <button class="btn" id="btnIndReset" data-page-node-id="indModalReset01">恢复默认</button>
-      <span class="spacer" data-page-node-id="indModalSpacer01"></span>
-      <button class="btn primary" id="btnIndOk" data-page-node-id="indModalOk00001">关闭</button>
-    </div>
-  </div>
-</div>
-</div>
 
 <!-- ===== 外观设置（2026-10-19）=====
      顶栏「外观」按钮 → 居中弹窗。四组可调：

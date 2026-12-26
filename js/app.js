@@ -76,8 +76,7 @@
   }
   var needsRender = true, uiDirty = true, structureDirty = true, historyDirty = true;
   var drag = null, toastTimer = null;
-  var hoverOverlay = null;   // 悬停中的挂单/持仓线（用于开仓线提示文案）
-  var ctxPrice = null;       // 右键菜单对应的价格
+  var hoverOverlay = null;   // 悬停中的持仓线（用于开仓线提示文案）
   var pending = null;        // 画线待确认状态 {type, pts:[{i,p}], cur:{i,p}}
   var drawArm = null;        // 当前按下的画线手势 {need, isText, prev, downAt} —— 点击提交 / 移出取消
   var lastMouse = null;      // 最近一次光标位置（供 mouseup 取落点，兼容不带坐标的场景）
@@ -229,9 +228,10 @@
      * 随机已改为恒用顶栏当前标的，这份清单既不会被读也不会再被写，清掉免得日后被人翻出来误解。 */
     try { localStorage.removeItem('kline_random_pick_v1'); } catch (e) { }
     /* 已删除指标的旧配置档一律清掉（只清配置，不涉及任何历史成交 / 画线）：
-     * RSI 副图（2026-11-19 下线）与 MACD 副图（kline_macd_v1，随指标删除、不再读写）。
+     * RSI 副图（2026-11-19 下线，kline_rsi_v1 不再读写）与
+     * MACD 副图（2026-12-24 用户要求永久删除、不再加回来，kline_macd_v1 一并清掉）。
      * ★ 2026-12-24：EMA 均线按用户要求加回来 ⇒ kline_ema_v1 重新启用（旧版单色键
-     *   kline_ema_color_v1 由 emaLoad() 负责迁移），两者都不再被 removeItem。 */
+     *   kline_ema_color_v1 由 emaLoad() 负责迁移），不再被 removeItem。 */
     try { localStorage.removeItem('kline_rsi_v1'); } catch (e) { }
     try { localStorage.removeItem('kline_macd_v1'); } catch (e) { }
     canvas = $('chart');
@@ -570,8 +570,8 @@
       setIndicatorsHidden: function (v) { return indHideApply(v); },
       /* 指标面板的折叠状态（自动化不必去猜 DOM 的 aria-expanded）：
        * 读写都走面板用的那两个函数，所以程序化操作与手点完全同一条路径。
-       * 2026-12-24：EMA 均线加回来后面板是 EMA 均线 + BOS / CHoCH 两组（MACD 仍删除）。 */
-      get indFoldState() { return { ema: indFold.ema, bos: indFold.bos }; },
+       * 面板三组：EMA 均线 + ZigZag 结构 + BOS / CHoCH（MACD 已永久删除）。 */
+      get indFoldState() { return { ema: indFold.ema, zig: indFold.zig, bos: indFold.bos }; },
       setIndFold: function (key, open) { return indFoldApply(key, open); },
       get emaAllVisible() { return emaAllOn; },
       setEmaAllVisible: function (v) { return emaAllApply(v); },
@@ -609,6 +609,33 @@
       },
       bcQuickToggle: function () { return bcQuickToggle(); },
       bcQuickSync: function () { return bcQuickSync(); },
+      /* ZigZag 结构（2026-12-25 按用户要求加回）：配置读写 + 重读存档 + 单键改色 / 改值；
+       * 与面板走同一条 zzPatch 通道（即时生效 / 落盘 / 回填一次不少）。 */
+      get zigzagConfig() {
+        return {
+          on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+          project: zzConf.project, show: zzConf.show,
+          col: zzColNorm(zzConf.col)
+        };
+      },
+      reloadZigzag: function () { return zzLoad(); },
+      setZigzag: function (p) { return zzPatch(p || {}); },
+      setZigzagColor: function (key, hex) {
+        var p = {}; p[key] = hex;
+        return zzPatch({ col: p });
+      },
+      /* ZigZag 快捷开关：左上角那颗 ZIG 芯片（与 EMA / B/C 同一套外壳与 API）。 */
+      get zigQuick() {
+        var box = $('zigQuick');
+        return {
+          text: ZIG_QUICK_TEXT,
+          on: !!zzConf.on,
+          cls: (box && box.className) ? String(box.className) : '',
+          icColor: ($('zigQuickIc') && $('zigQuickIc').style) ? String($('zigQuickIc').style.background || '') : ''
+        };
+      },
+      zigQuickToggle: function () { return zigQuickToggle(); },
+      zigQuickSync: function () { return zigQuickSync(); },
       get theme() { return themeRead(); },
       themeDefaults: THEME_DEFAULTS,
       resetTheme: function () {
@@ -633,6 +660,25 @@
       /* 2026-11-16：候选区间（{lo, hi}）单独露出来 —— 自动化要能确定性地核对
        * 「下限 = max(60, 第二个交易日开盘)」「右端 = n-2」，靠抽样统计只能碰运气。 */
       randomStartRange: function () { return randomStartRange(); },
+      /* 随机起点 · 时间段限制（2026-12-25）：配置读写 / 重读存档 / 当前候选下标（未启用时返回空数组） */
+      get randomTimeConfig() { return { on: !!randTimeCfg.on, from: randTimeCfg.from, to: randTimeCfg.to }; },
+      setRandomTime: function (p) {
+        p = p || {};
+        if ('on' in p) randTimeCfg.on = !!p.on;
+        if ('from' in p) randTimeCfg.from = rtNormHM(p.from, randTimeCfg.from);
+        if ('to' in p) randTimeCfg.to = rtNormHM(p.to, randTimeCfg.to);
+        randTimePersist();
+        syncRandTimeUI();
+        return { on: !!randTimeCfg.on, from: randTimeCfg.from, to: randTimeCfg.to };
+      },
+      reloadRandomTime: function () { randTimeLoad(); return { on: !!randTimeCfg.on, from: randTimeCfg.from, to: randTimeCfg.to }; },
+      randomTimeCandidates: function () {
+        var rg = randomStartRange();
+        if (!rg) return [];
+        var cs = randomTimeCandidates(rg);
+        return cs ? cs.slice() : [];
+      },
+      openRandomTimeModal: function () { return openRandTimeModal(); },
       sessionOpens: function () { return sessionOpenIndices(); },
       /* 止盈线（G192，2026-12-02）：双击删一条。自动化需要能直接读档位 / 直接触发删除，
        * 而真实双击还要先算 y 坐标 —— 两个入口都摊开：界面上走 canvas 的 dblclick，
@@ -921,8 +967,8 @@
      画线锚点按"基础K区间"平移（规范坐标 bi），原始数据保留可切回。
 
      交易状态保留（任意时刻自由切换，不再弹确认框）：
-       切换前对引擎做一次「完整状态快照」（含 orders/positions/fills/trades/equity/realized
-       及 currentIndex），切后原样 restore —— 不重放撮合、不重置盈亏、不丢任何挂单/持仓/历史成交。
+       切换前对引擎做一次「完整状态快照」（含 positions/fills/trades/equity/realized
+       及 currentIndex），切后原样 restore —— 不重放撮合、不重置盈亏、不丢任何持仓/历史成交。
        浮动盈亏由 setBar(state.data[idx], idx) 立即重算（沿用 currentBar 价格，不重新撮合）。 */
   function switchPeriod(mul) {
     if (!state.rawData.length) return;
@@ -960,7 +1006,7 @@
     chart.cw = prevCw;                     // 保住用户的横向缩放（setData 会重置为 9）
     chart.resetPriceZoom();
     chart.resize();
-    /* 2) 原样恢复引擎状态：所有挂单/持仓/历史成交/盈亏全部保留，不重放撮合 */
+    /* 2) 原样恢复引擎状态：所有持仓/历史成交/盈亏全部保留，不重放撮合 */
     engine.restore(engineSnap);
     /* 2.5) 把引擎内部的**显示索引**换算到新周期（2026-09-23，见 remapEngineIndices 注释）。
      *      少了这一步，切到 1 时后开/平仓箭头与开平仓连线会按旧的 5 分索引去定位，
@@ -989,9 +1035,9 @@
     /* 画线挂起态保留；复盘标记（replayTrade）按新周期重算而非原样留旧索引，见 remapReplayTrade */
     markStructure(); requestRender();
     updateDataInfo();
-    var posCnt = engine.positions.length, ordCnt = engine.pendingOrders().length, trdCnt = engine.trades.length;
+    var posCnt = engine.positions.length, trdCnt = engine.trades.length;
     var hint = DataUtil.periodText(chart.interval) + ' · 保持当前位置';
-    if (posCnt || ordCnt || trdCnt) hint += ' · 已保留 ' + posCnt + ' 仓位/' + ordCnt + ' 挂单/' + trdCnt + ' 历史成交';
+    if (posCnt || trdCnt) hint += ' · 已保留 ' + posCnt + ' 仓位/' + trdCnt + ' 历史成交';
     toast(hint, 'ok');
   }
 
@@ -1056,29 +1102,14 @@
    * 新规则分两级，顺序不能反：
    *   ① 先找**收盘价与成交价相等**的最后一根 —— 对市价单这是充要条件，精确锁死真值；
    *   ② 再退回「第一根区间包含成交价」；仍没有就取最近的一根（原有兜底，行为不变）。
-   * 只有「点位成交」（限价 / Stop / 止损 / 止盈 —— 成交价是一个档位价而不是收盘价）
+   * 只有「点位成交」（止损 / 止盈 —— 成交价是一个档位价而不是收盘价）
    * 才跳过第 ① 步，直接按「第一次触及该点位」定位，见 priceIsLevel()。 */
   function sameClose(a, b) {
     if (a == null || b == null) return false;
     return Math.abs(a - b) <= Math.abs(b) * 1e-9 + 1e-8;
   }
   function priceIsLevel(reason) {
-    return !!(reason && /止损|止盈|限价|Stop/.test(String(reason)));
-  }
-  /* 【G154 · 2026-11-25】**开仓**这一头的定位规则，不再借用平仓 reason。
-   * 旧实现把 rec.reason（= 平仓原因，如「止损」）直接喂给开仓的 pickBarInRange：
-   *   soft=true ⇒ 开仓走「首次触及（取第一根区间包含成交价的K）」。于是
-   *   **一笔市价开仓、止损出局的交易，开仓点会被系统性拽向桶首** —— 用户报的
-   *   「9:45 入场，定位到 9:43」正是这一类：偏早、只差几根，且只在跨周期看图时才显形。
-   * 正确判据是**开仓方式**（记录里的 orderKind，见 archiveTrade）：
-   *   · market（B/S 键市价单）：成交价 = 当时那根显示 K 的**收盘价**
-   *     ⇒ 落桶尾那一根（收盘价精确匹配），与引擎的成交语义一致；
-   *   · 其它（突破单 / 限价单）：成交价是一个**档位价** ⇒ 首次触及即成交。
-   * 老记录没有 orderKind（G77 之前的）按市价处理：绝大多数开仓都是市价，且这样至少
-   *   不会因为「止损」两个字把开仓点往前拽。 */
-  function entryIsLevel(rec) {
-    var k = rec && rec.orderKind ? String(rec.orderKind) : 'market';
-    return k !== 'market';
+    return !!(reason && /止损|止盈/.test(String(reason)));
   }
   function pickBarInRange(i0, i1, price, soft, fallback) {
     if (price == null || !isFinite(price)) return fallback;
@@ -1125,10 +1156,6 @@
       return nd;
     }
     var i;
-    for (i = 0; i < engine.orders.length; i++) {
-      engine.orders[i].createdIdx = conv(engine.orders[i].createdIdx, null, null, null);
-      engine.orders[i].filledIdx = conv(engine.orders[i].filledIdx, null, null, null);
-    }
     for (i = 0; i < engine.positions.length; i++)
       engine.positions[i].entryIdx = conv(engine.positions[i].entryIdx, engine.positions[i].entry, engine.positions[i].entryBs, engine.positions[i].entryBe);
     for (i = 0; i < engine.fills.length; i++)
@@ -1762,7 +1789,9 @@
    *   ★ 别把「全屏入口」也塞进下面这份换挂清单 —— 它必须**常驻在 #chartWrap 里**，
    *   搬来搬去反而会在某些时序下失踪。 */
   var FS_OVERLAY_IDS = [
-    'fibModal', 'indModal', 'themeModal',
+    /* 2026-12-24：'indModal' 已从本清单移除 —— 指标面板改为 .ind-dock，常驻在 #chartWrap 子树里，
+     * 原生全屏时天然随 fullscreen 元素渲染，不再是 body 顶层的浮层。 */
+    'fibModal', 'themeModal', 'randTimeModal',
     'favModal', 'favDelModal', 'favRmModal', 'histWipeModal',
     /* G188（2026-12-01）：qtyModal 是 G187 新加的第 10 个 .modal-overlay，
      * 当时漏在这份清单外 —— 全屏下右键止盈线 / Ctrl+C 面板明明 hidden=false，
@@ -1926,11 +1955,18 @@
    * 定位靠 随机起点 / 起始日期 / 点历史记录；
    * 回到起点 → __KLINE_APP__.reset()（调试 / 自动化入口；界面入口按用户要求取消）。 */
   function bindReplay() {
+    randTimeLoad();                            // 随机起点的时间段限制（kline_random_time_v1；无档 = 关闭）
+    bindRandTimeModal();
     var br = $('btnRandom');
     if (br) {
       /* ★ 显式包一层：直接把 randomStart 挂上去的话，点击事件对象会被当成 opts 传进去 */
       br.onclick = function () { randomStart(); };
-      br.title = '在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始';
+      /* 右键随机起点 → 打开「随机时间段」设置框（2026-12-25 用户要求）；
+       * 右键不该触发随机跳转（click 只在左键 / 中键触发，这里 preventDefault 掉系统菜单即可） */
+      br.addEventListener('contextmenu', function (e) {
+        e.preventDefault();
+        openRandTimeModal();
+      });
       /* G192：首帧渲染前先把可用态摆好（持仓中置灰的思路与 #btnRewind 一致） */
       syncRandomBtn(true);
     }
@@ -1943,6 +1979,61 @@
       syncRewindBtn(true);                 // 首帧渲染前先把按钮态摆好（title / disabled）
     }
     bindCalendar();
+  }
+
+  /* ============ 随机起点 · 时间段设置弹窗（2026-12-25 用户要求）============
+   * 入口：右键「🎲 随机起点」→ #randTimeModal（居中弹窗，与斐波那契 / 外观弹窗同一套 .modal 外壳）。
+   *   · #chkRandTimeOn 启用时间段；#inpRandFrom / #inpRandTo 两个原生 time 输入框；
+   *   · 取消 / ✕ / 点遮罩 = 不改动任何配置；保存才落盘（kline_random_time_v1）并立刻刷新按钮标题与小标签；
+   *   · 「清除限制」一键关闭并保存（恢复全时段随机，输入框里上次的时间保留）；
+   *   · 与其它弹窗同口径：Esc 先关它；全屏时靠 syncOverlaysForFullscreen 临时换挂进 #chartWrap。 */
+  function syncRandTimeInputs() {
+    var on = !!($('chkRandTimeOn') && $('chkRandTimeOn').checked);
+    var a = $('inpRandFrom'), b = $('inpRandTo');
+    if (a) a.disabled = !on;
+    if (b) b.disabled = !on;
+  }
+  function openRandTimeModal() {
+    var m = $('randTimeModal');
+    if (!m) return;
+    syncOverlaysForFullscreen();               // 全屏下弹窗得先挂进 #chartWrap 才渲染得出来
+    if ($('chkRandTimeOn')) $('chkRandTimeOn').checked = !!randTimeCfg.on;
+    if ($('inpRandFrom')) $('inpRandFrom').value = randTimeCfg.from;
+    if ($('inpRandTo')) $('inpRandTo').value = randTimeCfg.to;
+    syncRandTimeInputs();
+    m.hidden = false;
+  }
+  function closeRandTimeModal() {
+    var m = $('randTimeModal');
+    if (m) m.hidden = true;
+  }
+  function bindRandTimeModal() {
+    var m = $('randTimeModal');
+    if (!m) return;
+    if ($('btnRandTimeClose')) $('btnRandTimeClose').onclick = closeRandTimeModal;
+    if ($('btnRandTimeCancel')) $('btnRandTimeCancel').onclick = closeRandTimeModal;
+    m.addEventListener('mousedown', function (e) { if (e.target === this) closeRandTimeModal(); });
+    if ($('chkRandTimeOn')) $('chkRandTimeOn').onchange = syncRandTimeInputs;
+    if ($('btnRandTimeClear')) $('btnRandTimeClear').onclick = function () {
+      randTimeCfg.on = false;
+      randTimePersist();
+      syncRandTimeUI();
+      closeRandTimeModal();
+      toast('已清除时间段限制，恢复全时段随机', 'ok');
+    };
+    if ($('btnRandTimeSave')) $('btnRandTimeSave').onclick = function () {
+      var on = !!($('chkRandTimeOn') && $('chkRandTimeOn').checked);
+      var from = rtNormHM($('inpRandFrom') ? $('inpRandFrom').value : randTimeCfg.from, null);
+      var to = rtNormHM($('inpRandTo') ? $('inpRandTo').value : randTimeCfg.to, null);
+      if (on && (!from || !to)) { toast('请填写有效的时间（HH:MM）', 'err'); return; }
+      randTimeCfg.on = on;
+      if (from) randTimeCfg.from = from;
+      if (to) randTimeCfg.to = to;
+      randTimePersist();
+      syncRandTimeUI();
+      closeRandTimeModal();
+      toast(on ? ('随机时间段已启用：' + randTimeCfg.from + '–' + randTimeCfg.to) : '随机时间段已关闭（全时段随机）', 'ok');
+    };
   }
 
   /* ---------------- 起始日期控件的事件绑定（2026-09-24 四次调整） ----------------
@@ -2185,6 +2276,70 @@
    *   · 高周期（1时/1天…）下落点仍是「包含那根基础K 的高级K 收盘」—— 由 setStart →
    *     arriveBase 统一处理，与逐根步进到该处完全等价，不是随机起点的额外规则。
    *   · 分日信息缺失的裸数据（无 d 标记）退回 [lo, hi] 纯随机，与旧版兜底一致。 */
+  /* ============ 随机起点 · 时间段限制（2026-12-25 用户要求）============
+   * 需求：「随机起点时增加选定时间范围的功能，可以右键随机起点，然后选择随机时间段，例如 8:00 到 15:00」。
+   * 口径：
+   *   · 右键「🎲 随机起点」弹出设置框：启用开关 + 开始 / 结束时间（HH:MM，本地时间，
+   *     按每根基础K 的时间戳取「当日分钟数」判断）；
+   *   · 启用后，候选区间 [lo, hi] 里再筛一层：只保留时段落在 [from, to] 内的 K 线，候选中**等概率**抽；
+   *     起止含端点；from > to 视为跨午夜（如 22:00 → 02:00 = 22:00~23:59 与 00:00~02:00）；
+   *   · 关闭时与从前完全一致（整个区间均匀抽，不读任何时间）；
+   *   · 存档 kline_random_time_v1，刷新后保留；启用但当前数据没有落在该时段的 K 线 → 提示且不跳转、不清画线；
+   *   · 不改随机起点的其余口径（只在当前标的、有效交易时段、落点为基础K、过去全部可看）。 */
+  var RAND_TIME_KEY = 'kline_random_time_v1';
+  var RAND_TIME_DEF = { on: false, from: '08:00', to: '15:00' };
+  var randTimeCfg = { on: false, from: '08:00', to: '15:00' };
+  function rtNormHM(v, fb) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(v == null ? '' : v).trim());
+    if (!m) return fb;
+    var h = +m[1], mi = +m[2];
+    if (h > 23 || mi > 59) return fb;
+    return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+  }
+  function rtHMToMin(s) {
+    var m = /^(\d{2}):(\d{2})$/.exec(s);
+    return m ? (+m[1]) * 60 + (+m[2]) : 0;
+  }
+  function randTimeLoad() {
+    try {
+      var raw = localStorage.getItem(RAND_TIME_KEY);
+      if (raw) {
+        var o = JSON.parse(raw) || {};
+        randTimeCfg.on = !!o.on;
+        randTimeCfg.from = rtNormHM(o.from, RAND_TIME_DEF.from);
+        randTimeCfg.to = rtNormHM(o.to, RAND_TIME_DEF.to);
+      }
+    } catch (e) { }
+    syncRandTimeUI();
+  }
+  function randTimePersist() {
+    try { localStorage.setItem(RAND_TIME_KEY, JSON.stringify({ on: !!randTimeCfg.on, from: randTimeCfg.from, to: randTimeCfg.to })); } catch (e) { }
+  }
+  function randTimeMatchBar(bar) {
+    if (!bar) return false;
+    var d = new Date(bar.t), m = d.getHours() * 60 + d.getMinutes();
+    var a = rtHMToMin(randTimeCfg.from), b = rtHMToMin(randTimeCfg.to);
+    if (a <= b) return m >= a && m <= b;
+    return m >= a || m <= b;                 // 跨午夜
+  }
+  /* 启用时间段时返回候选中落在该时段内的下标数组（可能为空）；未启用返回 null（走原来的整段均匀抽）。
+   * 结果按「数据引用 + 区间 + 起止时间」缓存：候选可达数十万根，每次点击重新筛一遍会明显卡手。 */
+  var randTimeCache = { ref: null, lo: -1, hi: -1, ck: '', list: null };
+  function randomTimeCandidates(rg) {
+    if (!randTimeCfg.on) return null;
+    var a = state.data, ck = randTimeCfg.from + '|' + randTimeCfg.to;
+    if (randTimeCache.ref === a && randTimeCache.lo === rg.lo && randTimeCache.hi === rg.hi &&
+        randTimeCache.ck === ck && randTimeCache.list) return randTimeCache.list;
+    var out = [];
+    for (var i = rg.lo; i <= rg.hi; i++) if (randTimeMatchBar(a[i])) out.push(i);
+    randTimeCache = { ref: a, lo: rg.lo, hi: rg.hi, ck: ck, list: out };
+    return out;
+  }
+  /* 按钮上的小标签 + 提示同步（无 DOM 时静默跳过，兼容桩环境） */
+  function syncRandTimeUI() {
+    syncRandomBtn(true);
+  }
+
   /* 交易日切换处的下标集合（= 每个交易日的开盘那根）。
    * 2026-11-16 起随机落点不再从这里挑，只用来找「第二个交易日的第一根」（见 randomStartRange）；
    * 对外句柄 app.sessionOpens() 保留，测试与探针仍在用它核对分日是否成立。 */
@@ -2212,6 +2367,11 @@
   function randomStartIndex() {
     var rg = randomStartRange();
     if (!rg) return 0;
+    var cs = randomTimeCandidates(rg);
+    if (cs) {
+      if (!cs.length) return -1;             // 启用了时间段但区间里一根都不在时段内
+      return cs[Math.floor(Math.random() * cs.length)];
+    }
     return rg.lo + Math.floor(Math.random() * (rg.hi - rg.lo + 1));
   }
   function randomStart(opts) {
@@ -2223,6 +2383,10 @@
     if (hasOpenPosition()) { toast('持仓中不能随机起点，请先平仓', 'err'); return; }
     if (n < 10) { toast('数据不足', 'err'); return; }
     var idx = randomStartIndex();
+    if (idx < 0) {
+      toast('所选时间段（' + randTimeCfg.from + '–' + randTimeCfg.to + '）内没有可用的 K 线，请右键随机起点修改', 'err');
+      return;
+    }
     pending = null; drawArm = null;
     drawings.clear();
     replayTrade = null;          // 开启新起点复盘时清除旧交易标记
@@ -2359,7 +2523,7 @@
    *
    * 三条硬口径：
    *   ① **只在无持仓时可用**：有持仓时按钮置灰、title 写明原因，点也进不来 —— 回退要 reset
-   *      引擎（持仓 / 挂单 / 本段成交全部清空），持仓在手还倒退起点等于凭空抹掉一笔还没结束
+   *      引擎（持仓 / 本段成交全部清空），持仓在手还倒退起点等于凭空抹掉一笔还没结束
    *      的交易。与 G140（没设止损不许播）、G146（持仓不许连播）是同一条脉络上的第三道闸。
    *   ② **只能往更早处退**：可选范围 = [0, 当前回放点 − 1]。落在当前点或更右边一律拒绝 ——
    *      那是「前进」不是「回退」，而且等于把未来行情提前喂给用户。
@@ -2478,7 +2642,7 @@
   function syncRewindBtn(force) {
     var b = $('btnRewind');
     if (!b) return;
-    /* 兜底：真在模式里却被开了仓（挂单成交这类路径理论上进不来，闸要守两道） */
+    /* 兜底：真在模式里却被开了仓（闸要守两道） */
     if (rewindOn && hasOpenPosition()) { rewindOn = false; if (chart) chart.rewindIdx = null; rewindCursor(false); }
     var pos = hasOpenPosition();
     var okNow = !pos && state.data.length > 1 && state.idx > 0;
@@ -2499,7 +2663,7 @@
   /* ============ 随机起点的可用态（G192，2026-12-02）============
    * 用户要求：「当用户有持仓时，禁用『随机起点』触发，避免误触；无持仓时保持原逻辑可用」。
    * 为什么必须有这条闸：随机起点 → setStart → resetReplay → resetEngineKeepFee
-   *   **会把引擎整个重建**（持仓 / 挂单 / 浮动盈亏一起没了），而且**不会归档**那笔交易 ——
+   *   **会把引擎整个重建**（持仓 / 浮动盈亏一起没了），而且**不会归档**那笔交易 ——
    *   持仓还在的时候误触一下，等于把正在做的单子连根拔掉、还查不到记录。
    * 闸门做法与 #btnRewind（G161）完全一致，两处不要各写一套：
    *   ① disabled + .disabled 类 + 说明性 title —— 真按钮点不动；
@@ -2516,14 +2680,24 @@
     if (!b) return;
     var why = randomStartBlockReason();
     var okNow = !why;
-    var sig = (okNow ? '1' : '0') + (why || '');
+    var rtOn = !!randTimeCfg.on;
+    var sig = (okNow ? '1' : '0') + (why || '') + '|' + (rtOn ? randTimeCfg.from + '-' + randTimeCfg.to : '');
     if (!force && sig === randomBtnLast) return;
     randomBtnLast = sig;
     if (b.classList) b.classList.toggle('disabled', !okNow);
+    if (b.classList) b.classList.toggle('rt-on', rtOn);
     b.disabled = !okNow;
+    var base = '在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始'
+      + (rtOn ? '（限定时间段 ' + randTimeCfg.from + '–' + randTimeCfg.to + '）' : '')
+      + '；右键可设置随机时间段';
     b.title = okNow
-      ? '在当前标的（顶栏所选）的交易时段内随机挑一个位置重新开始'
-      : (why === 'position' ? '随机起点：持仓中不可用（请先平仓）' : '随机起点：数据不足');
+      ? base
+      : (why === 'position' ? '随机起点：持仓中不可用（请先平仓）；右键可设置随机时间段' : '随机起点：数据不足；右键可设置随机时间段');
+    var tag = $('randTimeTag');
+    if (tag) {
+      tag.hidden = !rtOn;
+      tag.textContent = rtOn ? randTimeCfg.from + '–' + randTimeCfg.to : '';
+    }
   }
 
   /* ============ 播放前的止损守卫（G140，2026-11-22）============
@@ -2531,7 +2705,6 @@
    * 判定口径：**任一未平仓的持仓组**只要没有有效止损（sl 为空或 ≤ 0）就拦住推进。
    *   组级 sl 由 engine.positionGroups() 汇总 —— 同一 groupId 的成员共用一条止损
    *   （modifyPosition 是合并组口径，逐笔 positions 上的值也一致），所以查组就够。
-   *   挂单不算「已开仓」，不参与判定。
    * 拦截点选在 step()：它是**唯一**的「往前推进一根」入口（播放键「=」走它）；
    *   日期跳转 / 复盘跳转 / 对外 seek 句柄都不经过这里，因此不会连坐。
    *   ★ 只拦正向（n > 0）：往回退不拦 —— 否则连回头看一眼之前的行情都不行。
@@ -2804,7 +2977,7 @@
     state.data[k] = pristine;
     state.capIdx = -1; state.capPristine = null;
     engine.setBar(pristine, k);
-    engine.onNewBar(pristine, k);                     // 周期完整闭合：撮合挂单 / 止盈止损
+    engine.onNewBar(pristine, k);                     // 周期完整闭合：止盈止损
     if (shouldSave(k)) saveSnapshot(k);
   }
 
@@ -2899,6 +3072,7 @@
     /* 斐波预览使用已保存的默认比例，确认后与预览一致 */
     if (pending.type === 'fib' || pending.type === 'fibext') {
       it.levels = drawings.getDefaultLevels(pending.type);
+      it.levelColors = drawings.getDefaultLevelColors(pending.type);
     }
     /* 路径预览（G200，2026-12-13）：顶点 = 已落下的全部顶点 + 光标位置（橡皮筋的收尾一段）。
      * 只要凑够两点就先画出来 —— 于是「点第一个点、移动鼠标」那一刻就能看见正在拉的那一段，
@@ -3374,17 +3548,11 @@
     });
     canvas.addEventListener('contextmenu', function (e) {
       e.preventDefault();
-      /* 回退待选态（G161）：右键 = 放弃这次回退，回到普通光标（与 Esc 同一条出口）。
-       * 位置必须在「画线待画 → 取消画线」和「弹下单菜单」之前：抢在弹出
-       * 「限价 xx / 突破 xx」之前收掉，想取消的人才不会顺手点成挂单。 */
+      /* 回退待选态（G161）：右键 = 放弃这次回退，回到普通光标（与 Esc 同一条出口）。 */
       if (rewindOn) { rewindExit(); return; }
-      /* 画线「待画」状态下，右键 = 放弃当前画线、回到普通光标（G152，2026-11-24）
-       * 需求（用户原话）：「当用户选择某种画线工具并进入待画状态后，点击右键应取消当前画线
-       *   待画状态并恢复到普通光标/选择状态，而不是执行设置挂单逻辑。」
+      /* 画线「待画」状态下，右键 = 放弃当前画线、回到普通光标（G152，2026-11-24）。
        * 判据只看 state.tool：既含「刚点工具、还没落第一个点」，也含「落了一个点、没画完」。
-       * ★ 拦截点必须在 openCtxMenu 之前：否则会先弹出「限价 xx / 突破 xx」，
-       *   想放弃画线的人很容易顺手点成挂单。
-       * ★ select 状态下这段完全不进 —— 空白处右键照旧弹挂单菜单、命中画线照旧弹锁定菜单，
+       * ★ select 状态下这段完全不进 —— 命中画线弹锁定菜单、命中止盈线弹数量面板，
        *   已有画线一条都不动（cancelDrawTool 只清 pending / drawArm，不碰 drawings.items）。 */
       if (state.tool !== 'select') {
         /* ★ 路径是唯一例外（G200，2026-12-13）：右键 = **结束最后一笔**，不是取消。
@@ -3397,21 +3565,19 @@
         cancelDrawTool(); return;
       }
       var p = mousePos(e);
-      // 命中挂单线 → 菜单仅「撤销此挂单」；命中空白图表 → 菜单仅「限价/突破」下单（均不显示价格）
       var hit = overlayHitTest(p.x, p.y);
       /* 命中止盈线（G187，2026-12-01）→ 直接弹「平仓数量」面板，改的是**这一条**线的减仓量。
-       * 排在挂单 / 画线之前：止盈线是持仓上的浮层，右键它的人的预期就是「改它」，
-       * 不该再套一层「限价做多」的菜单。 */
+       * 排在画线之前：止盈线是持仓上的浮层，右键它的人的预期就是「改它」。 */
       if (hit && hit.kind === 'position' && hit.part === 'tp') {
         closeCtxMenu();
         openTpQtyModal(hit.gid, hit.tier == null ? 0 : hit.tier);
         return;
       }
-      var orderId = (hit && hit.kind === 'order') ? hit.id : null;
-      /* 命中画线 → 菜单变成「锁定 / 解除锁定」一项（2026-11-01）。
-       * 挂单线仍排在最前：它只有 6px 的命中带，被画线抢走的话「撤销此挂单」就没法用了。 */
-      var dh = (orderId == null) ? drawings.hitTest(chart, p.x, p.y, 'L') : null;
-      openCtxMenu(p.x, p.y, chart.priceAt(p.y), orderId, dh ? dh.id : null);
+      /* 右键菜单只剩「锁定 / 解除锁定」一项（限价单 / 突破单及撤单入口 2026-12-25 已删除）：
+       * 命中画线才弹菜单，空白处右键不弹任何东西。 */
+      var dh = drawings.hitTest(chart, p.x, p.y, 'L');
+      if (!dh) { closeCtxMenu(); return; }
+      openCtxMenu(p.x, p.y, dh.id);
     });
     // 图表内文字输入框：回车仅换行（textarea 默认行为，不拦截）；Esc 取消；点击输入框外（失焦）提交确认
     var textInput = $('drawTextInput');
@@ -3428,76 +3594,35 @@
     }
   }
 
-  /* ================= 右键菜单（空白=两项下单 / 挂单线=仅撤销 / 画线=锁定或解锁，均不显示价格） ================= */
-  function openCtxMenu(x, y, price, orderId, drawId) {
+  /* ================= 右键菜单（仅画线命中时显示「锁定 / 解除锁定」） ================= */
+  function openCtxMenu(x, y, drawId) {
     var menu = $('ctxMenu');
-    var a = $('cmA'), b = $('cmB'), c = $('cmC'), lk = $('cmLock');
-    ctxPrice = price;
+    var lk = $('cmLock');
     var dHit = (drawId == null) ? null : drawings.getById(drawId);
-    if (dHit) {
-      /* 右键画线（2026-11-01）：先把这条选中 —— 「交互状态下右键才出锁定项」，
-       * 顺手选中可省掉「必须先左键点一下」的步骤；菜单只留锁定一项。 */
-      drawings.selectedId = dHit.id;
-      requestRender();
-      if (a) a.hidden = true;
-      if (b) b.hidden = true;
-      if (c) { c.hidden = true; c.dataset.a = ''; }
-      if (lk) {
-        lk.hidden = false;
-        lk.textContent = dHit.locked ? '解除锁定' : '锁定';
-        lk.title = dHit.locked ? '解除后恢复拖动 / 缩放 / 双击编辑' : '锁定后不可拖动、不可删除，右键可解除';
-        lk.dataset.a = (dHit.locked ? 'unlock-' : 'lock-') + dHit.id;
-        lk.className = 'cm-item' + (dHit.locked ? ' lock-on' : '');
-      }
-      placeCtxMenu(menu, x, y);
-      return;
-    }
-    if (!state.data.length || price == null || !isFinite(price)) return;
-    if (lk) { lk.hidden = true; lk.dataset.a = ''; }
-    if (orderId != null) {
-      // 命中挂单线：只显示「撤销此挂单」，隐藏两个下单入口
-      if (a) a.hidden = true;
-      if (b) b.hidden = true;
-      if (c) {
-        c.hidden = false;
-        c.textContent = '撤销此挂单 #' + orderId;
-        c.dataset.a = 'cancel-' + orderId;
-        c.className = 'cm-item danger';
-      }
-    } else {
-      // 空白图表：只显示「限价 xx / 突破 xx」两个下单项（精简，不含价格尾注）
-      var mkt = engine.price();
-      if (a) {
-        a.hidden = false;
-        if (mkt != null && price > mkt) {
-          a.textContent = '限价做空'; a.dataset.a = 'limit-sell'; a.className = 'cm-item sell';
-        } else {
-          a.textContent = '限价做多'; a.dataset.a = 'limit-buy'; a.className = 'cm-item buy';
-        }
-      }
-      if (b) {
-        b.hidden = false;
-        if (mkt != null && price > mkt) {
-          b.textContent = '突破做多'; b.dataset.a = 'stop-buy'; b.className = 'cm-item buy';
-        } else {
-          b.textContent = '突破做空'; b.dataset.a = 'stop-sell'; b.className = 'cm-item sell';
-        }
-      }
-      if (c) { c.hidden = true; c.dataset.a = ''; }
+    if (!dHit) { closeCtxMenu(); return; }
+    /* 右键画线（2026-11-01）：先把这条选中 —— 「交互状态下右键才出锁定项」，
+     * 顺手选中可省掉「必须先左键点一下」的步骤；菜单只留锁定一项。 */
+    drawings.selectedId = dHit.id;
+    requestRender();
+    if (lk) {
+      lk.hidden = false;
+      lk.textContent = dHit.locked ? '解除锁定' : '锁定';
+      lk.title = dHit.locked ? '解除后恢复拖动 / 缩放 / 双击编辑' : '锁定后不可拖动、不可删除，右键可解除';
+      lk.dataset.a = (dHit.locked ? 'unlock-' : 'lock-') + dHit.id;
+      lk.className = 'cm-item' + (dHit.locked ? ' lock-on' : '');
     }
     placeCtxMenu(menu, x, y);
   }
-  /* 菜单定位（贴光标右下，越界回夹到容器内）—— 三个分支共用，避免各抄一遍 */
+  /* 菜单定位（贴光标右下，越界回夹到容器内） */
   function placeCtxMenu(menu, x, y) {
     menu.hidden = false;
-    var mw = menu.offsetWidth || 180, mh = menu.offsetHeight || 60;
+    var mw = menu.offsetWidth || 120, mh = menu.offsetHeight || 30;
     var hw = host.clientWidth || 800, hh = host.clientHeight || 500;
     menu.style.left = Math.max(0, Math.min(x + 2, hw - mw - 4)) + 'px';
     menu.style.top = Math.max(0, Math.min(y + 2, hh - mh - 4)) + 'px';
   }
   function closeCtxMenu() {
     var m = $('ctxMenu'); if (m) m.hidden = true;
-    var c = $('cmC'); if (c) c.hidden = true;   // 复位撤销入口，避免残留显示
     var lk = $('cmLock'); if (lk) { lk.hidden = true; lk.dataset.a = ''; }
   }
 
@@ -3533,69 +3658,25 @@
       requestRender();
       toast(dit.locked ? '已锁定：不可拖动、不可删除，右键可解除'
                        : '已解除锁定：可以正常拖动与编辑');
-      return;
     }
-    // 撤销单笔挂单：cancel-<id>
-    if (parts[0] === 'cancel') {
-      var id = Number(parts.slice(1).join('-'));
-      if (!isFinite(id)) return;
-      var ok = engine.cancelOrder(id);
-      if (ok) { afterMutation(); toast('已撤销挂单 #' + id, 'ok'); }
-      else toast('挂单 #' + id + ' 已不可撤销', 'err');
-      return;
-    }
-    if (ctxPrice == null) return;
-    if (parts.length !== 2) return;
-    submitCtxOrder(parts[0], parts[1]);
   }
 
-  /* 单型判定（右键带价位时）：买入价高于现价 = 向上突破（stop）、低于现价 = 回踩限价
-   * （limit）；卖出反之。这是 G130 起的老口径，删面板时一字未改。 */
-  function orderTypeFor(side, price) {
-    var cur = engine.price();
-    if (cur == null || !(price > 0)) return 'stop';
-    if (side === 'buy') return price > cur ? 'stop' : 'limit';
-    return price < cur ? 'stop' : 'limit';
-  }
-
-  /* 唯一的真正下单口（右键与 B/S 共用）。
-   * 预检顺序＝先判「能不能下单」，再派生单型 —— 别让用户按了键才被告知已被拦。 */
-  function placeOrder(side, price) {
+  /* 唯一的真正下单口（仅市价单；限价单 / 突破单 2026-12-25 已整段删除）。
+   * 预检顺序＝先判「能不能下单」，再提交 —— 别让用户按了键才被告知已被拦。 */
+  function placeOrder(side) {
     /* ★ 加仓禁令（G194）：有持仓时先拦，文案与引擎闸一字不差 */
     var ab = addonBlockReason();
     if (ab === 'nodata') { toast('暂无行情数据', 'err'); return false; }
     if (ab === 'position') { toast('已有持仓，禁止加仓（请先平仓）', 'err'); return false; }
-    var hasPrice = price != null && price > 0;
-    if (hasPrice && !engine.canPlaceOrder()) {
-      toast('同时只允许挂一张委托单，请先撤销或等它成交', 'err'); return false;
-    }
-    if (!hasPrice && !engine.canOpenHere()) {
+    if (!engine.canOpenHere()) {
       toast('本根K线已交易过，每根K线只允许执行一次交易', 'err'); return false;
     }
-    var p = hasPrice ? price : null;
-    var type = p == null ? 'market' : orderTypeFor(side, p);
-    var spec = { type: type, side: side, qty: 1,
-      orderKind: type === 'market' ? 'market' : 'breakout' };
-    if (type !== 'market') spec.price = p;
-    var r = engine.submit(spec);
+    var r = engine.submit({ side: side, qty: 1 });
     if (!r.ok) { toast(r.msg, 'err'); return false; }
     afterMutation();
     var buy = side === 'buy';
-    if (type === 'market') {
-      toast('市价' + (buy ? '买入' : '卖出') + ' 1手 #' + r.id + ' @' + fmt(engine.price()), 'ok');
-    } else {
-      toast((type === 'limit' ? '限价' : 'Stop') + (buy ? '买入' : '卖出') +
-        '挂单 #' + r.id + ' @' + fmt(p), 'ok');
-    }
+    toast('市价' + (buy ? '买入' : '卖出') + ' 1手 #' + r.id + ' @' + fmt(engine.price()), 'ok');
     return true;
-  }
-
-  function submitCtxOrder(type, side) {
-    /* ★ G194：开仓条件面板删除后，右键下单**直接提交**（不再经过任何弹窗）。
-     * 价位沿用右键点中的那一档 —— 单型由 placeOrder 按「价位 vs 现价」派生，
-     * 与删面板前 gateConfirm 里的口径一模一样。`type` 参数保留只为不动调用方。 */
-    if (ctxPrice == null || !state.data.length) return;
-    placeOrder(side, ctxPrice);
   }
 
   function onDown(e) {
@@ -3609,7 +3690,7 @@
     lastMouse = { x: p.x, y: p.y };
 
     /* 回退待选态（G161）：这一下左键就是「选定这根」，其余一切操作都不参与 ——
-     * 不选画线、不拖挂单线、不平移、不缩放纵轴。放在最前面是必须的：
+     * 不选画线、不平移、不缩放纵轴。放在最前面是必须的：
      * 竖线压在哪根 K 线上往往正好也压着某条均线/画线，若让下面的命中分支先跑，
      * 用户在"挑起点"时会把画线拖走。 */
     if (rewindOn) {
@@ -3656,7 +3737,7 @@
       return;
     }
 
-    // 拖拽挂单 / 止损止盈线 / 开仓线（拖开仓线到目标位 = 设置止盈或止损）
+    // 拖拽止损止盈线 / 开仓线（拖开仓线到目标位 = 设置止盈或止损）
     var oh = overlayHitTest(p.x, p.y);
     if (oh) { drawings.removeMeasure(); drag = { mode: 'overlay', hit: oh, startY: p.y, moved: false, price: null }; return; }
 
@@ -3799,7 +3880,7 @@
       return;
     }
 
-    // 弱磁吸：画图工具激活 或 正在拖动图形/挂单线（二次编辑）时，
+    // 弱磁吸：画图工具激活 或 正在拖动图形/持仓线（二次编辑）时，
     // 光标价格轻微吸附到该 K 线 开/收/低/高 价（阈值内，不强制对齐）
     state.snap = null;
     /* 二次交互 = 已经画好的图形再拖一次。**白名单必须与 onDown 里真正派生的
@@ -3832,7 +3913,7 @@
 
     if (!drag) {
       if (inside && state.tool === 'select') {
-        // 价格轴 / 挂单持仓线 / 画线 的光标反馈
+        // 价格轴 / 持仓线 / 画线 的光标反馈
         var onAxis = chart.hitAxisY(p.x);
         var oh = onAxis ? null : overlayHitTest(p.x, p.y);
         hoverOverlay = oh;
@@ -4173,12 +4254,11 @@
         }
       }
     } else if (drag.mode === 'overlay') {
-      // 磁吸：拖动挂单 / 止盈止损 / 均价线时同样吸附到最近 OHLC
+      // 磁吸：拖动止盈止损 / 均价线时同样吸附到最近 OHLC
       // 持仓三条线按**合并组**操作（2026-10-04）：改 SL / TP 作用于组内全部订单
       var price = state.snap ? state.snap.p : chart.priceAt(p.y);
       if (price > 0) {
-        if (drag.hit.kind === 'order') engine.modifyOrder(drag.hit.id, { price: price });
-        else if (drag.hit.part === 'sl') engine.modifyPosition(drag.hit.id, { sl: price });
+        if (drag.hit.part === 'sl') engine.modifyPosition(drag.hit.id, { sl: price });
         /* G187：拖的是**第几条**止盈线就改第几条 —— 不能走 modifyPosition，
          * 那条路写的是第一档，拖第 2/3 条时会把第一条挪走（图上看着没动、实际改错档）。 */
         else if (drag.hit.part === 'tp') engine.setTierPrice(drag.hit.gid, drag.hit.tier == null ? 0 : drag.hit.tier, price);
@@ -4322,7 +4402,7 @@
   /* ---- 双击止盈线：只删被点中的那一条（G192，2026-12-02）----
    * 用户需求：「拖拽设置止盈线后，双击某条止盈线时仅取消并移除该条止盈线，不影响其他止盈线」。
    * 口径：
-   *   · 只认止盈线（part='tp'）。入场线 / 止损线 / 挂单线的双击行为一概不变 ——
+   *   · 只认止盈线（part='tp'）。入场线 / 止损线的双击行为一概不变 ——
    *     入场线双击仍落到画线层（文字编辑 / 斐波那契面板），止损本来就没有双击动作；
    *   · 删的是**被点中的那一条**：定位用命中带回的 tier 序号，与右键设数量同源。
    *     ★ 绝不能走 modifyPosition({ tp: 0 }) —— 那条路写的是「第一档」，
@@ -4361,7 +4441,7 @@
     return removeTpLine(hit.gid, hit.tier == null ? 0 : hit.tier);
   }
 
-  /* ---- 挂单 / 持仓线命中 ----
+  /* ---- 持仓线命中 ----
    * 持仓部分按**合并组**判定（2026-10-04）：同方向多笔持仓只画一条均价线，
    * 命中也只认组级的均价 / 止损 / 各条止盈线，返回 gid 供整组操作。
    * ★ G187（2026-12-01）：止盈从一条变成 N 条 —— 命中最先撞上的那一条，
@@ -4371,10 +4451,6 @@
     var pl = chart.plot;
     if (x < pl.x || x > pl.x + pl.w) return null;
     var tol = 5, i;
-    var pend = engine.pendingOrders();
-    for (i = 0; i < pend.length; i++) {
-      if (Math.abs(chart.y(pend[i].price) - y) <= tol) return { kind: 'order', id: pend[i].id, part: 'price' };
-    }
     var gs = engine.positionGroups();
     for (i = 0; i < gs.length; i++) {
       var g = gs[i];
@@ -4398,13 +4474,13 @@
     return null;
   }
 
-  /* ---- 绘制挂单 / 持仓覆盖层 ---- */
+  /* ---- 绘制持仓覆盖层 ---- */
   function drawOverlays(ctx, c) {
     if (!engine || !state.data.length) return;
     var pl = c.plot, pp = c.pricePane;
     ctx.save();
     ctx.beginPath();
-    /* 裁剪到价格区（挂单 / 持仓线按价格算 y，不越出价格区绘制） */
+    /* 裁剪到价格区（持仓线按价格算 y，不越出价格区绘制） */
     ctx.rect(pp.x, pp.y, pp.w, pp.h);
     ctx.clip();
     ctx.font = '10px ' + FONT;
@@ -4487,16 +4563,6 @@
         ctx.closePath();
         ctx.fill();
       }
-    });
-
-    // 挂单
-    engine.pendingOrders().forEach(function (o) {
-      var hot = drag && drag.mode === 'overlay' && drag.hit.kind === 'order' && drag.hit.id === o.id;
-      var tn = o.type === 'limit' ? '限价' : 'Stop';
-      var label = (o.side === 'buy' ? '多 ' : '空 ') + tn + ' ' + trimNum(o.qty) + ' @' + fmt(o.price);
-      if (o.sl > 0) label += ' SL' + fmt(o.sl);
-      if (o.tp > 0) label += ' TP' + fmt(o.tp);
-      line(o.price, '#f0a020', true, label, hot);
     });
 
     // 历史成交标记（开仓箭头 / 平仓叉号 / 开平仓连线，默认常开）
@@ -5113,9 +5179,9 @@
   function replayMarkerFor(rec) {
     if (!rec) return null;
     var soft = priceIsLevel(rec.reason);
-    /* G154：开仓与出场各用各的判据 —— 开仓看 orderKind（市价 / 档位价），
-     * 出场才是看 reason（止损止盈 = 档位价、手动平仓 = 当根收盘）。 */
-    var softEntry = entryIsLevel(rec);
+    /* 开仓与出场各用各的判据：限价单 / 突破单已删除，开仓恒为市价单（成交价 = 当根收盘价），
+     * 开仓定位一律走收盘价精确匹配；出场才看 reason（止损止盈 = 档位价、手动平仓 = 当根收盘）。 */
+    var softEntry = false;
     var recMul = periodMulOfText(rec.period);
     /* ① 优先：记录里带了周期无关锚点（2026-11-02 起归档的记录）—— 精确、无歧义。
      *    G116：但锚点必须先通过坐标系校验（anchorValid）—— 换过数据源之后，
@@ -5243,7 +5309,6 @@
       bars: t.bars,
       /* 2026-11-04 精简版：开仓条件面板整体剥离，新归档不再写交易类型 / 进场理由 /
        * 止盈止损设置 / 信号K 这些字段；老记录里的值读不出来就不再展示（备注区只剩复盘框）。 */
-      orderKind: typeof t.orderKind === 'string' ? t.orderKind : '',
       /* 止损 / 止盈（G77 复盘面板自动显示用）：平仓瞬间的档位，null = 当时没设 */
       sl: t.sl != null ? t.sl : null,
       tp: t.tp != null ? t.tp : null,
@@ -7140,10 +7205,9 @@
    * rvSummary 一并下线；记录里旧的 review 字段仅留档，不再读取、不再展示。 */
 
   /* 快捷开单：市价买入/卖出，数量固定 1 手（B 键买入、S 键卖出）。
-   * G194 起与右键下单走同一个 placeOrder：加仓禁令与「每根 K 线只允许开仓一次」
-   * 都收在那里，这一层不再自己判。 */
+   * G194 起把加仓禁令与「每根 K 线只允许开仓一次」都收在 placeOrder，这一层不再自己判。 */
   function quickOrder(side) {
-    placeOrder(side, null);
+    placeOrder(side);
   }
   /* 快捷全部平仓（C 键）—— 合并组口径（2026-10-04）：一次平掉所有组，
      返回值是**被平掉的持仓笔数**（组内成员总数），不是组数。 */
@@ -7476,70 +7540,129 @@
     fibext: [0.618, 1, 1.618, 2, 2.618],
     abcd: [1]
   };
+  function fibBaseColor() {
+    return normHex(fibEditing && fibEditing.color, '#f0a020');
+  }
   function openFibModal(it) {
     syncOverlaysForFullscreen();   // 全屏下弹窗得先挂进 #chartWrap 才渲染得出来
     fibEditing = it;
     $('chkFibDefault').checked = false;
-    renderFibLevels(it.levels && it.levels.length ? it.levels.slice() : drawings.getDefaultLevels(it.type).slice());
+    var levels = (it.levels && it.levels.length) ? it.levels.slice() : drawings.getDefaultLevels(it.type).slice();
+    var cols = (it.levelColors && it.levelColors.length) ? it.levelColors.slice() : [];
+    renderFibLevels(levels, cols);
     $('fibModal').hidden = false;
   }
   function closeFibModal() {
     $('fibModal').hidden = true;
     fibEditing = null;
   }
-  function renderFibLevels(arr) {
+  /* 渲染比例行（2026-12-25 起每行多两件：该线颜色块 + 恢复跟随 ↺）：
+   *   · levelColors 与 levels 等长；'' 表示跟随整条画线颜色（色块显示基础色、↺ 置灰禁用）；
+   *   · data-auto="1" 标记「未单独设色」—— 读回时才继续存成 ''（否则一保存就把基础色写死了）。 */
+  function renderFibLevels(levels, cols) {
+    var base = fibBaseColor();
     var html = '';
-    for (var i = 0; i < arr.length; i++) {
-      html += '<div class="fib-row">' +
-        '<input type="number" step="any" class="fib-input" value="' + esc(arr[i]) + '" placeholder="0.618">' +
-        '<button class="fib-del" title="删除" data-idx="' + i + '">&#10005;</button>' +
+    for (var i = 0; i < levels.length; i++) {
+      var c = normHex(cols && cols[i], '');
+      var eff = c || base;
+      html += '<div class="fib-row"' + (c ? '' : ' data-auto="1"') + '>' +
+        '<input type="number" step="any" class="fib-input" value="' + esc(levels[i]) + '" placeholder="0.618">' +
+        '<input type="color" class="fib-color" value="' + esc(eff) + '" title="该比例线的颜色（单独设置只影响这一根线）" aria-label="该比例线颜色">' +
+        '<button class="fib-reset" type="button" title="恢复跟随整条画线颜色" aria-label="恢复跟随整条画线颜色"' + (c ? '' : ' disabled') + '>&#8634;</button>' +
+        '<button class="fib-del" type="button" title="删除" data-idx="' + i + '">&#10005;</button>' +
         '</div>';
     }
     $('fibLevelList').innerHTML = html;
-  }
-  function readFibLevels() {
-    var rows = $('fibLevelList').querySelectorAll('.fib-input');
-    var arr = [];
-    for (var i = 0; i < rows.length; i++) {
-      var n = parseFloat(rows[i].value);
-      if (isFinite(n)) arr.push(n);
+    /* 动态行里的色块也要接上方格调色板（Palette.init 启动时只扫一次；点色块开色卡，不弹系统取色器） */
+    if (window.Palette && typeof window.Palette.attach === 'function') {
+      var cs = $('fibLevelList').querySelectorAll('.fib-color');
+      for (var k = 0; k < cs.length; k++) window.Palette.attach(cs[k]);
     }
-    arr.sort(function (a, b) { return a - b; });
-    return arr;
+  }
+  /* 读回现有行：按 DOM 顺序返回 [{ v: 比例数值, c: '' | '#rrggbb' }]（排序在重渲染 / 保存时统一做，
+   * 这样删除按钮的 data-idx 才与数组下标一一对应）。 */
+  function readFibRows() {
+    var rows = $('fibLevelList').querySelectorAll('.fib-row');
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var inp = rows[i].querySelector('.fib-input');
+      var n = inp ? parseFloat(inp.value) : NaN;
+      if (!isFinite(n)) continue;
+      var auto = rows[i].getAttribute('data-auto') === '1';
+      var colEl = rows[i].querySelector('.fib-color');
+      var c = auto ? '' : normHex(colEl && colEl.value, '');
+      out.push({ v: n, c: c });
+    }
+    return out;
+  }
+  function sortFibRows(rows) {
+    rows.sort(function (a, b) { return a.v - b.v; });
+    return rows;
+  }
+  function rerenderFibFromRows(rows) {
+    sortFibRows(rows);
+    var lv = [], cs = [];
+    for (var i = 0; i < rows.length; i++) { lv.push(rows[i].v); cs.push(rows[i].c); }
+    renderFibLevels(lv, cs);
   }
   function bindFibModal() {
     $('btnFibClose').onclick = closeFibModal;
     $('btnFibCancel').onclick = closeFibModal;
     $('fibModal').addEventListener('mousedown', function (e) { if (e.target === this) closeFibModal(); });
     $('btnFibAdd').onclick = function () {
-      var arr = readFibLevels();
-      arr.push(0.5);
-      renderFibLevels(arr);
-      var inputs = $('fibLevelList').querySelectorAll('input');
+      var rows = readFibRows();
+      rows.push({ v: 0.5, c: '' });
+      rerenderFibFromRows(rows);
+      var inputs = $('fibLevelList').querySelectorAll('.fib-input');
       if (inputs.length) inputs[inputs.length - 1].focus();
     };
     $('fibLevelList').addEventListener('click', function (e) {
       var b = e.target.closest('.fib-del');
-      if (!b) return;
-      var arr = readFibLevels();
-      var idx = +b.dataset.idx;
-      if (idx >= 0 && idx < arr.length) arr.splice(idx, 1);
-      renderFibLevels(arr);
+      if (b) {
+        var rows = readFibRows();                     // 按 DOM 顺序读，data-idx 就是这里的下标
+        var idx = +b.dataset.idx;
+        if (idx >= 0 && idx < rows.length) rows.splice(idx, 1);
+        rerenderFibFromRows(rows);
+        return;
+      }
+      var rs = e.target.closest('.fib-reset');
+      if (rs) {
+        var row = rs.closest('.fib-row');
+        if (!row) return;
+        row.setAttribute('data-auto', '1');
+        rs.disabled = true;
+        var ci = row.querySelector('.fib-color');
+        if (ci) ci.value = fibBaseColor();
+      }
+    });
+    /* 手动改颜色即视为「这根线单独设色」：去掉 data-auto、放开 ↺（保存时写进 levelColors） */
+    $('fibLevelList').addEventListener('input', function (e) {
+      var t = e.target;
+      if (!t || !t.classList || !t.classList.contains('fib-color')) return;
+      var row = t.closest('.fib-row');
+      if (!row) return;
+      row.removeAttribute('data-auto');
+      var rs = row.querySelector('.fib-reset');
+      if (rs) rs.disabled = false;
     });
     var presets = $('fibModal').querySelectorAll('[data-preset]');
     for (var pi = 0; pi < presets.length; pi++) {
       presets[pi].onclick = function () {
         var p = FIB_PRESETS[this.dataset.preset];
-        if (p) renderFibLevels(p.slice());
+        if (p) renderFibLevels(p.slice(), []);        // 预设重置比例，颜色一并回到跟随
       };
     }
     $('btnFibSave').onclick = function () {
       if (!fibEditing) return;
-      var arr = readFibLevels();
-      if (arr.length < 1) { toast('至少需要 1 个有效比例', 'err'); return; }
+      var rows = sortFibRows(readFibRows());
+      if (rows.length < 1) { toast('至少需要 1 个有效比例', 'err'); return; }
+      var arr = [], cols = [];
+      for (var i = 0; i < rows.length; i++) { arr.push(rows[i].v); cols.push(rows[i].c); }
       fibEditing.levels = arr;
+      fibEditing.levelColors = cols;
       if ($('chkFibDefault').checked) {
         drawings.setDefaultLevels(fibEditing.type, arr);
+        drawings.setDefaultLevelColors(fibEditing.type, cols);
       }
       requestRender();
       closeFibModal();
@@ -7549,9 +7672,152 @@
 
   /* 【2026-10-10 移除】bindKeyModal() / closeKeyModal() —— 「快捷键」设置弹窗已整体删除。 */
 
-  /* ================= 指标面板（EMA 均线 + BOS / CHoCH；2026-12-24：MACD 副图删除、EMA 均线恢复）=================
-   * 入口只有一个：顶栏右上角的「指标」按钮 → 居中弹窗 #indModal。
-   * 两组：EMA 均线 + BOS / CHoCH 结构突破（RSI / MACD 副图保持删除，不占任何分组）。
+  /* ================= ZigZag 结构指标（2026-12-01 G183；同日 G186 按官方库重写）=================
+   * 沿革：G183 移植的是「Market Structure Break & Order Block」（EmreKb）里的 zigzag + MSB；
+   *   2026-12-01 用户贴出 TradingView **官方**脚本（ZigZag/9 + 官方库）并定口：
+   *   「修改为这个指标逻辑，不再设置突破结构」⇒ 算法换成官方 Zig Zag，
+   *   MSB / 结构突破相关的状态机、fib 复核、破坏横线、两色槽**全部撤掉**。
+   *
+   * 参数与官方输入一一对应（名字保持英文语义，中文面板里配中文标签）：
+   *   depth   = Pivot legs（10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根
+   *   dev     = Price deviation for reversals %（5）—— 反向走出这么多百分比才算反转
+   *   project = Calculate projected pivots（true）—— 未确认的候选点用虚线投影过去
+   *   show    = 显示折线本身（true）—— 关掉就只剩投影虚线
+   *
+   * ★ 官方另外那些 display=none 的输入（价格标签 / 累计成交量 / 涨跌幅）**一律不做**：
+   *   2026-12-01 G184 用户明确「移除该指标中的全部文字内容或文字标注」。
+   * ★ 只有一个色槽 zig（折线），空串＝自动跟当前文字色。
+   * 存档键仍是 kline_zigzag_v1：老档里的 len / fib / msb / bull / bear 全当陌生键丢掉，
+   *   depth / dev 缺省补官方默认（10 / 5）—— 升级后不会因为读不到参数就画不出来。
+   * ★ 默认**关**：加的是能力不是占地 —— 关着时主图与从前逐像素一致。 */
+  var ZZ_KEY = 'kline_zigzag_v1';
+  var ZZ_DEFAULTS = { on: false, depth: 10, dev: 5, project: true, show: true };
+  /* depth：官方 minval=2，上限与本应用其它指标同档取 200 */
+  var ZZ_DEPTH_MIN = 2, ZZ_DEPTH_MAX = 200;
+  /* dev：官方 input.float(5.0, "Price deviation for reversals (%)", 0.00001, 100.0, 0.5) */
+  var ZZ_DEV_MIN = 0.00001, ZZ_DEV_MAX = 100;
+  var ZZ_COL_DEFAULTS = { zig: '' };
+  var ZZ_COL_KEYS = ['zig'];
+  var ZZ_COL_INPUTS = { zig: 'colZigLine' };
+  /* zig 例外：空串是**合法值**（＝自动），坏值回落默认 */
+  var ZZ_COL_AUTO = { zig: 1 };
+  function zzColNorm(c) {
+    var out = {}, src = (c && typeof c === 'object') ? c : {};
+    for (var i = 0; i < ZZ_COL_KEYS.length; i++) {
+      var k = ZZ_COL_KEYS[i], def = ZZ_COL_DEFAULTS[k], v = src[k];
+      if (ZZ_COL_AUTO[k]) out[k] = (typeof v === 'string') ? (normHex(v, '') || '') : def;
+      else out[k] = normHex(v, def);
+    }
+    return out;
+  }
+  var zzConf = {
+    on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
+    project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
+    col: { zig: '' }
+  };
+  function zzInt(v, def, min, max) {
+    var n = Math.round(Number(v));
+    if (!isFinite(n)) return def;
+    return clampNum(n, min, max);
+  }
+  /* dev 保留到 5 位小数（官方下限就是 0.00001，收得太狠会让下限失效） */
+  function zzDev(v, def) {
+    var n = Number(v);
+    if (!isFinite(n)) return def;
+    return Math.round(clampNum(n, ZZ_DEV_MIN, ZZ_DEV_MAX) * 100000) / 100000;
+  }
+  function zzApply() {
+    if (!chart || !chart.setZigZag) return zzConf;
+    chart.setZigZag({
+      on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+      project: zzConf.project, show: zzConf.show,
+      col: zzConf.col                     // 传副本语义：chart 侧自己拷进 zz.col，不共享引用
+    });
+    requestRender();
+    return zzConf;
+  }
+  function zzPersist() {
+    try {
+      localStorage.setItem(ZZ_KEY, JSON.stringify({
+        on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+        project: zzConf.project, show: zzConf.show, col: zzConf.col
+      }));
+    } catch (e) { }
+  }
+  function zzLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(ZZ_KEY); } catch (e) { }
+    var o = null;
+    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
+    if (!o || typeof o !== 'object') o = {};
+    zzConf = {
+      on: (typeof o.on === 'boolean') ? o.on : ZZ_DEFAULTS.on,
+      /* G186：老档（G183~G185）里没有 depth / dev —— 它们是另一套语义（len 是窗口、fib 是复核），
+       *   不硬映射，直接补官方默认 10 / 5。 */
+      depth: zzInt(o.depth, ZZ_DEFAULTS.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX),
+      dev: zzDev(o.dev, ZZ_DEFAULTS.dev),
+      project: (typeof o.project === 'boolean') ? o.project : ZZ_DEFAULTS.project,
+      show: (typeof o.show === 'boolean') ? o.show : ZZ_DEFAULTS.show,
+      col: zzColNorm(o.col)
+    };
+    zzApply();
+    return zzConf;
+  }
+  /* 改一项：即时生效 + 立刻落盘 + 控件回填（与 emaPatch / bosPatch 同一套手感） */
+  function zzPatch(patch) {
+    if (!patch) return zzConf;
+    if (patch.on != null) zzConf.on = !!patch.on;
+    if (patch.show != null) zzConf.show = !!patch.show;
+    if (patch.project != null) zzConf.project = !!patch.project;
+    if (patch.depth != null) zzConf.depth = zzInt(patch.depth, zzConf.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX);
+    if (patch.dev != null) zzConf.dev = zzDev(patch.dev, zzConf.dev);
+    if (patch.col && typeof patch.col === 'object') {
+      /* 只合并**传进来的那几个键**，其余原样（改一个色不能把别的重置） */
+      var merged = {};
+      for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
+        var ck = ZZ_COL_KEYS[ci];
+        merged[ck] = (patch.col[ck] !== undefined) ? patch.col[ck] : zzConf.col[ck];
+      }
+      zzConf.col = zzColNorm(merged);
+    }
+    zzApply();
+    zzPersist();
+    syncZZUI();
+    return zzConf;
+  }
+  function syncZZUI() {
+    if ($('chkZigOn')) $('chkZigOn').checked = !!zzConf.on;
+    if ($('chkZigShow')) $('chkZigShow').checked = !!zzConf.show;
+    if ($('chkZigProj')) $('chkZigProj').checked = !!zzConf.project;
+    if ($('inpZigDepth')) $('inpZigDepth').value = String(zzConf.depth);
+    if ($('inpZigDev')) $('inpZigDev').value = String(zzConf.dev);
+    for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
+      var ck = ZZ_COL_KEYS[ci], el = $(ZZ_COL_INPUTS[ck]);
+      if (!el) continue;
+      /* zig 是「自动」时色槽显示**此刻真正画出来的那个色**，免得空着让人以为没上色 */
+      if (ck === 'zig') el.value = (chart && chart.zzLineColor) ? chart.zzLineColor()
+        : (zzConf.col.zig || '#d1d4dc');
+      else el.value = zzConf.col[ck];
+    }
+    zigQuickSync();                        // G184：左上角那颗 ZIG 芯片跟着亮 / 暗
+    return zzConf;
+  }
+  function zzResetAll() {
+    zzConf = {
+      on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
+      project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
+      col: zzColNorm(ZZ_COL_DEFAULTS)
+    };
+    zzApply();
+    zzPersist();
+    syncZZUI();
+    return zzConf;
+  }
+
+  /* ================= 指标面板（EMA 均线 + ZigZag 结构 + BOS / CHoCH；MACD 已永久删除）=================
+   * 入口只有一个：顶栏右上角的「指标」按钮（全屏时是工具栏那颗 #btnIndicatorFs）
+   * → 图表右侧停靠面板 #indModal（.ind-dock，2026-12-24 起不再遮挡画布）。
+   * 三组：EMA 均线 + ZigZag 结构 + BOS / CHoCH 结构突破（RSI / MACD 均已删除，不占任何分组）。
    *   · EMA 均线每一项都即时生效并立刻写进 'kline_ema_v1'，下次打开自动恢复；
    *   · BOS / CHoCH 每一项都即时生效并立刻写进 'kline_bos_v1'。
    * 读取时只认白名单字段、非法值一律回落默认，坏档不会把图表弄坏。
@@ -7673,17 +7939,16 @@
 
   /* ---------------- 分组折叠 + 均线总开关（2026-11-27，G162）----------------
    * 面板改版的三件事，都只影响「面板怎么摆」，不碰任何指标的计算与存档：
-   *  ① **折叠**：EMA / BOS 两组组头各有一颗 V 形箭头，点它收起 / 展开参数区
-   *     （MACD 组已随指标删除）。
+   *  ① **折叠**：EMA / ZigZag / BOS 三组组头各有一颗 V 形箭头，点它收起 / 展开参数区。
    *     ★ 默认**全部收起** —— 打开面板先看到「EMA 均线 / BOS / CHoCH [开关]」两行，
-   *     而不是二十多个控件。收起只是**收纳**：值全在内存与存档里，收起时照样生效。
+   *     而不是一屏控件。收起只是**收纳**：值全在内存与存档里，收起时照样生效。
    *  ② **开关**：组头右侧那颗拨动开关控制本组指标在图上显不显示。
    *     「收起」是收纳、「开关」是门帘，两者互不干扰 —— 收着也能拨。
    *  ③ **均线总开关**（#chkEmaAll）：拨掉＝各条一起藏起来，但**每条自己的勾选状态被记住**；
    *     拨回来只恢复当时开着的那几条 —— 不是「全开」。
    * ★ 折叠状态只存内存（不落盘、不新增存档键）：刷新页面回到「全部收起」这个默认态，
    *   既符合「默认收起」，也不会因为上次展开过就在下次顶着一屏控件。 */
-  var indFold = { ema: false, bos: false };   // false = 收起（默认态；MACD 组已删除）
+  var indFold = { ema: false, zig: false, bos: false };   // false = 收起（默认态；三组都默认收起）
   /* ★ 2026-11-30（G178 第二轮）：初值由 true 改成 false —— 出厂就是「一条均线都没显示」，
    *   面板组头那颗总闸、左上角 EMA 芯片、图上的线三处状态一致，不再出现
    *   「开关亮着但图上什么都没有」这种看着像没生效的样子。
@@ -7693,6 +7958,7 @@
   /* 一组折叠的 DOM 句柄表（key → [按钮 id, 正文 id]） */
   var IND_FOLD_IDS = {
     ema: ['btnFoldEma', 'bodyEma'],
+    zig: ['btnFoldZig', 'bodyZig'],
     bos: ['btnFoldBos', 'bodyBos']
   };
   function indFoldApply(key, open) {
@@ -7712,6 +7978,7 @@
   /* 打开面板时把各组摆回各自记住的折叠态（本会话第一次 = 全收起） */
   function syncIndFoldUI() {
     indFoldApply('ema', indFold.ema);
+    indFoldApply('zig', indFold.zig);
     indFoldApply('bos', indFold.bos);
   }
   /* 均线总开关：只改「推给图表时那条线 on 不 on」，模型里的 on 一个不动 */
@@ -7814,7 +8081,11 @@
     piv: 5,                           // 摆动点左右长度（1~50，Pine 的 length）
     lbl: true,                        // 显示 BOS / CHoCH 文字标签（Pine 的 showLabels）
     colBull: '#f77c80', colBear: '#42bda8',
-    w: 1                              // 线宽（1~10；Pine 固定 width = 1）
+    w: 1,                             // 线宽（1~10；Pine 固定 width = 1）
+    /* 2026-12-24：级别（0 = 跟随当前周期；正数 = 固定按该级别（绝对毫秒）的 K 线判定）——
+     * 与均线的「级别」同一口径：如 1 分钟图选 5 分（300000）= 在五分钟 K 线上判 BOS / CHoCH，
+     * 结构线换算到 1 分钟坐标画出。 */
+    ms: 0
   };
   var bosCfg = null;                  // 当前生效配置（bosLoad 之前为 null ⇒ bosRead 回落默认）
   function bosIntOf(v, a, b, d) { return isFinite(v) ? clampNum(Math.round(Number(v)), a, b) : d; }
@@ -7826,7 +8097,8 @@
       lbl: (typeof o.lbl === 'boolean') ? o.lbl : BOS_DEFAULTS.lbl,
       colBull: normHex(o.colBull, BOS_DEFAULTS.colBull),
       colBear: normHex(o.colBear, BOS_DEFAULTS.colBear),
-      w: bosIntOf(o.w, 1, 10, BOS_DEFAULTS.w)
+      w: bosIntOf(o.w, 1, 10, BOS_DEFAULTS.w),
+      ms: (isFinite(o.ms) && o.ms > 0) ? Math.round(Number(o.ms)) : 0
     };
   }
   function bosRead() {
@@ -7838,10 +8110,50 @@
   function bosPersist() {
     try { localStorage.setItem(BOS_KEY, JSON.stringify(bosRead())); } catch (e) { }
   }
-  /* 推给图表：配置 + 数据源（当前周期的闭合 K 线 state.fullData）+ 已确认边界 */
+  /* ---------------- BOS / CHoCH 跨级别（2026-12-24）----------------
+   * 用户原话：「能不能实现在一分钟图表上显示五分钟级别的choch」。
+   * 与均线的「级别」同一套口径：
+   *   · ms = 0（当前周期）或换算后的倍数恰好等于当前图表周期 ⇒ 不跨级（原路径逐字不变）；
+   *   · ms > 0 且目标级别 ≠ 当前周期 ⇒ 把基础K自然聚合到目标级别（与均线共用同一份聚合缓存），
+   *     用同一份 Pine 口径（chart._bosBuild）在目标级别 K 线上判定 BOS / CHoCH，
+   *     再由 chart 把每条事件换算成当前图表显示K坐标画出来。
+   * 缓存：聚合 K 线在 emaCacheBars（换数据整层作废）；目标级别的 starts/ends 在 bosCacheSeq。 */
+  var bosCacheSeq = {};          // 'm倍数' → { mul, ms, bars, starts, ends }
+  var bosCacheRaw = null;        // 缓存绑定的原始数据（换了就整层作废）
+  function bosCacheReset() { bosCacheSeq = {}; bosCacheRaw = null; }
+  function bosSeqFor(m) {
+    emaCacheEnsure();            // 聚合 K 线缓存先按 rawData 校验
+    if (bosCacheRaw !== state.rawData) { bosCacheSeq = {}; bosCacheRaw = state.rawData; }
+    var key = 'm' + m;
+    if (bosCacheSeq[key]) return bosCacheSeq[key];
+    var bars = emaTargetBars(m);
+    var n = bars.length, starts = new Array(n), ends = new Array(n);
+    for (var i = 0; i < n; i++) {
+      starts[i] = (bars[i]._s != null) ? bars[i]._s : i;            // 第 i 根目标K覆盖的第一根基K
+      ends[i] = ((bars[i]._e != null) ? bars[i]._e : i + 1) - 1;     // 覆盖的最后一根基K（含）
+    }
+    var out = { mul: m, ms: m * (state.baseKInterval || 0), bars: bars, starts: starts, ends: ends };
+    bosCacheSeq[key] = out;
+    return out;
+  }
+  /* 配置里的级别 → 给 chart 的跨级别数据；null = 按当前周期（走原来的同级路径） */
+  function bosLevelFor(c) {
+    if (!c || !c.ms) return null;
+    var base = state.baseKInterval || 0;
+    if (!base) return null;
+    var m = Math.round(c.ms / base);
+    if (!(m > 0) || m === state.periodMul) return null;
+    if (!state.rawData || !state.rawData.length) return null;
+    return bosSeqFor(m);
+  }
+  /* 推给图表：配置 + 数据源（当前周期的闭合 K 线 state.fullData）+ 已确认边界 +（可选）跨级别数据 */
   function bosPushToChart() {
     if (!chart || !chart.setBOS) return;
-    chart.setBOS(bosRead());
+    var c = bosRead();
+    chart.setBOS({
+      on: c.on, piv: c.piv, lbl: c.lbl, colBull: c.colBull, colBear: c.colBear, w: c.w,
+      level: bosLevelFor(c)             // null = 当前周期；对象 = 跨级别（目标级别的聚合K线 + 基础区间）
+    });
     chart.bosBars = (state && state.fullData && state.fullData.length) ? state.fullData : chart.data;
     chart.bosLimit = (state && state.capIdx >= 0 && state.capIdx === state.idx) ? state.idx - 1 : Infinity;
   }
@@ -7874,6 +8186,36 @@
     requestRender();
     return bosRead();
   }
+  /* 级别下拉的选项：当前周期 + 不低于当前图表周期的各档（与均线同一张档位表）。
+   * 低于当前周期的级别在显示K上会塌成同一根（零宽线），不提供；
+   * 存档里已有的旧值由 fillBosLevel 补一个 option 保留显示，不让控件与内存分叉。 */
+  function bosLevelOpts() {
+    var cur = (state.baseKInterval || 0) * Math.max(1, state.periodMul || 1);
+    var opts = [{ ms: 0, label: '当前周期' }];
+    var all = emaLevelOpts();
+    for (var i = 1; i < all.length; i++) {
+      if (cur > 0 && all[i].ms < cur) continue;
+      opts.push(all[i]);
+    }
+    return opts;
+  }
+  function fillBosLevel(sel, ms) {
+    if (!sel) return;
+    var opts = bosLevelOpts();
+    var html = '', has = false;
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i].ms === ms) has = true;
+      html += '<option value="' + opts[i].ms + '">' + opts[i].label + '</option>';
+    }
+    sel.innerHTML = html;
+    if (!has && ms > 0) {
+      var extra = window.document.createElement('option');
+      extra.value = String(ms);
+      extra.textContent = DataUtil.periodText(ms);
+      sel.appendChild(extra);
+    }
+    sel.value = String(ms || 0);
+  }
   /* 控件回填（打开面板 / 改完 / 恢复默认 / 读档后都走这里）；返回总开关是否打开 */
   function syncBosUI() {
     if (!bosCfg) { bcQuickSync(); return 0; }
@@ -7881,6 +8223,7 @@
     if ($('chkBosLbl')) $('chkBosLbl').checked = !!bosCfg.lbl;
     if ($('inpBosPiv')) $('inpBosPiv').value = String(bosCfg.piv);
     if ($('inpBosW')) $('inpBosW').value = String(bosCfg.w);
+    if ($('selBosMul')) fillBosLevel($('selBosMul'), bosCfg.ms || 0);
     if ($('colBosBull')) $('colBosBull').value = bosCfg.colBull;
     if ($('colBosBear')) $('colBosBear').value = bosCfg.colBear;
     bcQuickSync();                        // G229：左上角 B/C 芯片亮暗跟着总开关走
@@ -7917,8 +8260,49 @@
     };
     return !!(bosCfg && bosCfg.on);
   }
-  /* 换数据 / 切周期后：把新的闭合 K 线交给图表（chart.setData 之后调用） */
-  function bosRefresh() { bosPushToChart(); }
+  /* ---------------- ZigZag 快捷开关：左上角那颗 ZIG 芯片（G184，2026-12-01）----------------
+   * 用户原话：「为该指标在图表左上角添加快捷开关，开关文字只显示 ZIG，不要显示指标全称或额外说明」。
+   * ⇒ 与 EMA 芯片（G171b）**同一套外壳、同一套手感**，区别只有三处：
+   *   ① 文案恒为 'ZIG'（不报条数、不写「ZigZag 结构」全称、不加任何说明文字）；
+   *   ② 图标取 ZigZag 折线**当前实际生效色**（留空自动时就是主题文字色，与图上那条线同色）；
+   *   ③ 它只管 zzConf.on 一个布尔（与面板组头那颗开关是同一个值、同一条 zzPatch 通道）。
+   * ★ 不新增模型字段、不新增存档键：状态仍然只有 zzConf.on 一份，落盘仍走 kline_zigzag_v1。
+   * ★ 「隐藏指标」门帘（chart.hideIndicators）不归它管：那颗是整组临时盖住，芯片反映的是 on。 */
+  var ZIG_QUICK_TEXT = 'ZIG';
+  function zigQuickSync() {
+    var on = !!zzConf.on;
+    var box = $('zigQuick');
+    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
+    var tx = $('zigQuickTx');
+    if (tx && tx.textContent !== ZIG_QUICK_TEXT) tx.textContent = ZIG_QUICK_TEXT;
+    var ic = $('zigQuickIc');
+    if (ic && ic.style) {
+      /* 开着时取图上那条折线的实际色（chart 侧兜底过主题色）；关掉清掉内联色退回暗灰 */
+      var col = (on && chart && chart.zzLineColor) ? chart.zzLineColor() : '';
+      ic.style.background = col || '';
+    }
+    return on;
+  }
+  function zigQuickToggle() {
+    zzPatch({ on: !zzConf.on });        // 即时生效 + 落盘 + 面板回填 + 芯片同步，一次走完
+    return !!zzConf.on;
+  }
+  var zigQuickBound = false;
+  function bindZigQuick() {
+    zigQuickSync();                     // 首屏先把芯片与模型对齐
+    if (zigQuickBound) return !!zzConf.on;
+    zigQuickBound = true;
+    var btn = $('btnZigQuick');
+    if (btn) btn.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      zigQuickToggle();
+    };
+    return !!zzConf.on;
+  }
+
+  /* 换数据 / 切周期后：把新的闭合 K 线交给图表（chart.setData 之后调用）；
+   * 顺手回填控件 —— 「级别」下拉的候选档位随当前周期变化。 */
+  function bosRefresh() { bosPushToChart(); syncBosUI(); }
 
   function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function emaClampLen(v) { return clampNum(Math.round(v), EMA_LEN_MIN, EMA_LEN_MAX); }
@@ -7971,6 +8355,7 @@
   }
   function emaCacheReset() {
     emaCacheBars = {}; emaCacheSeq = {}; emaCacheRaw = state.rawData;
+    bosCacheReset();                 // BOS 跨级别用的目标级别K缓存跟着作废（聚合K线缓存与均线共用一份）
   }
   function emaCacheEnsure() {
     if (emaCacheRaw !== state.rawData) emaCacheReset();
@@ -8297,29 +8682,98 @@
   function bindIndicatorModal() {
     emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
     bindEmaQuick();                             // 左上角 EMA 快捷开关接上（含首屏回填）
+    zzLoad();                                   // ZigZag 结构的配置（无档 = 出厂默认：关闭）
+    bindZigQuick();                             // 左上角 ZIG 快捷开关接上（含首屏回填）
     bosLoad();                                  // BOS / CHoCH 的配置（无档 = 出厂默认：关闭）
     bindBcQuick();                              // 左上角 B/C 快捷开关接上（含首屏回填）
     var pop = $('indModal');
+    /* 2026-12-24：指标面板改为图表右侧停靠列（.ind-dock）—— 开 / 关面板会改变 .canvas-host 的
+     * 可用宽度，所以这里主动做一次布局同步：resize 真变了就立即重绘一帧（不留白），
+     * 没变（重复开 / 关等）则退回常规 requestRender。 */
+    var syncDockLayout = function () {
+      var sz = chart.resize();
+      if (sz) { chart.render(); needsRender = false; }
+      else requestRender();
+    };
     var openPop = function () {
       syncEmaUI();                              // EMA 控件与内存里的配置对齐
+      syncZZUI();                               // ZigZag 控件与内存里的配置对齐
       syncBosUI();                              // BOS / CHoCH 控件与内存里的配置对齐
       syncIndHideUI();                          // 「隐藏 / 显示指标」按钮的文案与高亮
       syncIndFoldUI();                          // 分组折叠态（默认收起）
+      var wasHidden = !pop || pop.hidden;
       if (pop) pop.hidden = false;
+      if (wasHidden) syncDockLayout();
     };
-    var closePop = function () { if (pop) pop.hidden = true; };
+    var closePop = function () {
+      if (!pop || pop.hidden) return;
+      pop.hidden = true;
+      syncDockLayout();
+    };
 
     if ($('btnIndicator')) $('btnIndicator').onclick = openPop;
     /* G147：全屏后顶栏不渲染，靠工具栏那颗 #btnIndicatorFs 打开同一个面板 */
     if ($('btnIndicatorFs')) $('btnIndicatorFs').onclick = openPop;
     if ($('btnIndClose')) $('btnIndClose').onclick = closePop;
     if ($('btnIndOk')) $('btnIndOk').onclick = closePop;
-    /* 点遮罩空白处也关（和收藏夹那几个弹窗同一套手感） */
-    if (pop) pop.addEventListener('mousedown', function (e) { if (e.target === pop) closePop(); });
+    /* 2026-12-24：面板已改为图表右侧停靠列（无遮罩、不盖画布），不再需要「点遮罩空白处关闭」。 */
 
-    /* ---- 折叠箭头：只翻 aria-expanded / .on 与正文的 hidden，配置一概不动 ---- */
+    /* ---- 折叠箭头：只翻 aria-expanded / .on 与正文的 hidden，配置一概不动（默认收起，三组）---- */
     if ($('btnFoldEma')) { $('btnFoldEma').onclick = function () { indFoldToggle('ema'); }; }
+    if ($('btnFoldZig')) { $('btnFoldZig').onclick = function () { indFoldToggle('zig'); }; }
     if ($('btnFoldBos')) { $('btnFoldBos').onclick = function () { indFoldToggle('bos'); }; }
+
+    /* ---- ZigZag 结构（G183 起；G186 换成官方库逻辑）----
+     * 与均线 / BOS 同一套手感：输入过程中就生效（所见即所得），空框 / 半成品先不写，
+     * 失焦时用钳制值回填 —— 输入框里永远不会留下 0 / NaN / 超界的值。
+     * ★ G186：fib 与「显示结构线」两颗控件随 MSB 一起撤掉，换成 depth / dev 与「计算投影枢轴」。 */
+    if ($('chkZigOn')) {
+      $('chkZigOn').addEventListener('change', function () { zzPatch({ on: !!this.checked }); });
+    }
+    if ($('chkZigShow')) {
+      $('chkZigShow').addEventListener('change', function () { zzPatch({ show: !!this.checked }); });
+    }
+    if ($('chkZigProj')) {
+      $('chkZigProj').addEventListener('change', function () { zzPatch({ project: !!this.checked }); });
+    }
+    if ($('inpZigDepth')) {
+      $('inpZigDepth').addEventListener('input', function () {
+        var n = parseFloat(this.value);
+        if (!isFinite(n)) return;
+        zzPatch({ depth: n });
+      });
+      $('inpZigDepth').addEventListener('change', function () { syncZZUI(); });
+    }
+    if ($('inpZigDev')) {
+      $('inpZigDev').addEventListener('input', function () {
+        var n = parseFloat(this.value);
+        if (!isFinite(n)) return;
+        /* ★ 半成品先不写模型：官方下限是 0.00001，用户想打 0.5 时第一个字符是「0」，
+         *   若立刻 zzPatch 就会被夹到 0.00001 并回填到框里 —— 后面的「.5」再也接不上，
+         *   最终得到 0.00002 这种鬼值（真机探针就是这么抓到的）。失焦时再由 change 夹取回填。 */
+        if (n < ZZ_DEV_MIN) return;
+        zzPatch({ dev: n });
+      });
+      /* 失焦 / 回车时才夹取：这时输入已经结束，负数、超界的值都该被纠正并回填。
+       * （输入过程中的半成品不夹 —— 见上面那条注释。） */
+      $('inpZigDev').addEventListener('change', function () {
+        var n = parseFloat(this.value);
+        if (isFinite(n)) zzPatch({ dev: n });
+        syncZZUI();
+      });
+    }
+    for (var zc = 0; zc < ZZ_COL_KEYS.length; zc++) {
+      (function (key, id) {
+        var el = $(id);
+        if (!el) return;
+        el.addEventListener('input', function () {
+          var v = normHex(this.value, null);
+          if (!v) return;                          // 取色器偶尔给出空值：先不动模型
+          var p = {}; p[key] = v;
+          zzPatch({ col: p });
+        });
+      })(ZZ_COL_KEYS[zc], ZZ_COL_INPUTS[ZZ_COL_KEYS[zc]]);
+    }
 
     /* ---- EMA 控件（第 1 行静态控件；第 2 条起的动态行在 buildEmaRow 里绑定）---- */
     if ($('chkEmaOn')) {
@@ -8381,6 +8835,13 @@
     };
     bindBosNum('inpBosPiv', 'piv');
     bindBosNum('inpBosW', 'w');
+    /* 级别：当前周期 / 固定某一周期（如 1 分图选 5 分 = 五分钟级别的 BOS / CHoCH） */
+    if ($('selBosMul')) {
+      $('selBosMul').addEventListener('change', function () {
+        var ms = parseFloat(this.value);
+        bosPatch({ ms: (isFinite(ms) && ms > 0) ? ms : 0 });
+      });
+    }
     if ($('colBosBull')) {
       $('colBosBull').addEventListener('input', function () {
         var v = normHex(this.value, null);
@@ -8405,6 +8866,7 @@
       $('btnIndReset').onclick = function () {
         emaResetAll();                // 均线回到「一条、默认周期、当前级别、默认色」，总闸回关
         emaAllApply(EMA_DEFAULTS.show);   // 出厂默认是「不显示」，恢复默认就该是关的
+        zzResetAll();                 // ZigZag 回到出厂（关闭 + 默认 10 / 5% / 投影 / 显示折线 / 自动色）
         bosResetAll();                // BOS / CHoCH 回到出厂（关闭 + 默认参数 / 颜色），随后把图推回关闭态
         indHideApply(false);          // 「恢复默认」= 全部露出来，不能还原成一片空白
         syncEmaUI();
@@ -8568,7 +9030,9 @@
    * 注：按键编号只认 4（侧前 / 前进）。侧后键（button === 3，后退）保持系统原样，
    *     不做拦截 —— 否则会把用户的浏览器返回手势一起废掉。 */
   var SIDE_KEY_BTN = 4;
-  var SIDE_BLOCK_MODALS = ['indModal', 'palPop', 'themeModal', 'histWipeModal', 'favModal', 'favDelModal', 'favRmModal', 'fibModal'];
+  /* 2026-12-24：'indModal' 已从本清单移除 —— 指标面板是图表右侧停靠列（非模态、无遮罩），
+   * 开着时鼠标仍可正常操作 / 测量图表，侧键（测量工具）不再被它挡住。 */
+  var SIDE_BLOCK_MODALS = ['palPop', 'themeModal', 'histWipeModal', 'favModal', 'favDelModal', 'favRmModal', 'fibModal', 'randTimeModal'];
   /* 调色板由 js/palette.js 提供；这里只做一层薄封装，缺了模块就安静降级（不影响其它功能） */
   function paletteOn() { return !!(window.Palette && window.Palette.isOpen && window.Palette.isOpen()); }
   function paletteClose() { if (window.Palette && window.Palette.close) return window.Palette.close(); return false; }
@@ -8645,6 +9109,12 @@
       var favRM = $('favRmModal');
       if (favRM && !favRM.hidden) {
         if (e.key === 'Escape') closeFavRmConfirm();
+        return;
+      }
+      // 随机起点「时间段」弹窗（2026-12-25）：同样只响应 Esc（= 关闭，不改配置），屏蔽其它快捷键
+      var randTM = $('randTimeModal');
+      if (randTM && !randTM.hidden) {
+        if (e.key === 'Escape') closeRandTimeModal();
         return;
       }
       /* 焦点是不是停在可输入控件里 —— 面板分支与下面那道通用闸共用同一份判据 */

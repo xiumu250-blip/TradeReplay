@@ -12,6 +12,25 @@
   var FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif';
   var FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
   var FIBEXT_LEVELS = [0.618, 1, 1.618, 2, 2.618];
+  /* 斐波那契每根水平线的独立颜色（2026-12-25 用户要求：「允许对斐波那契回调的每根线单独设置颜色」）。
+   * 存在画线自己的 d.levelColors 上，与 d.levels 等长、按下标一一对应：
+   *   ''        = 跟随整条画线的颜色 d.color（旧数据 / 新画线默认都是这个）
+   *   '#rrggbb' = 该根线的独立颜色
+   * 不改 d.levels 的元素类型（命中 / 框选 / 拖动 / 预览都按数字读它），
+   * 旧数据零迁移、旧画线外观逐像素不变。 */
+  var FIB_HEX6 = /^#[0-9a-fA-F]{6}$/;
+  function normLevelColors(levels, colors) {
+    var out = [], n = (levels && levels.length) ? levels.length : 0;
+    for (var i = 0; i < n; i++) {
+      var v = (colors && typeof colors[i] === 'string') ? colors[i].trim() : '';
+      out.push(FIB_HEX6.test(v) ? v.toLowerCase() : '');
+    }
+    return out;
+  }
+  function levelColorAt(d, i) {
+    var c = (d && d.levelColors && typeof d.levelColors[i] === 'string') ? d.levelColors[i] : '';
+    return FIB_HEX6.test(c) ? c : (d.color || DEFAULT_COLOR);
+  }
   var CFG_KEY = 'kline_replay_toolcfg_v1';
   var DEFAULT_COLOR = '#f0a020';
   /* 画线粗细（G139，2026-11-22 定稿）：**固定 1px，不设任何调整入口**。
@@ -225,6 +244,20 @@
       this.toolCfg[type] = c;
       this._saveCfg();
     },
+    /* 每根线的默认颜色（与默认比例等长；'' = 跟随整条画线颜色） */
+    getDefaultLevelColors: function (type) {
+      var c = this.toolCfg[type];
+      var levels = this.getDefaultLevels(type);
+      return normLevelColors(levels, (c && c.levelColors) ? c.levelColors : null);
+    },
+    setDefaultLevelColors: function (type, colors) {
+      var c = this.toolCfg[type] || {};
+      var levels = (c.levels && c.levels.length) ? c.levels : this.getDefaultLevels(type);
+      c.levelColors = normLevelColors(levels, colors);
+      this.toolCfg[type] = c;
+      this._saveCfg();
+    },
+    normLevelColors: normLevelColors,
     setToolColor: function (color) {
       this.color = color;
       var c = this.toolCfg[this.tool] || {};
@@ -246,8 +279,13 @@
       item.color = item.color || this.color;
       item.dash = (item.dash == null) ? this.dash : !!item.dash;
       item.locked = !!item.locked;     // 锁定标记（2026-11-01）：新建的画线默认不锁
-      if ((item.type === 'fib' || item.type === 'fibext') && (!item.levels || !item.levels.length)) {
-        item.levels = this.getDefaultLevels(item.type);
+      if (item.type === 'fib' || item.type === 'fibext') {
+        if (!item.levels || !item.levels.length) {
+          item.levels = this.getDefaultLevels(item.type);
+          item.levelColors = this.getDefaultLevelColors(item.type);
+        } else {
+          item.levelColors = normLevelColors(item.levels, item.levelColors);
+        }
       }
       this.items.push(item);
       this.selectedId = item.id;
@@ -961,7 +999,7 @@
         var lv = levels[i];
         var price = p1 + (p2 - p1) * lv;
         var y = chart.y(price);
-        ctx.strokeStyle = d.color;
+        ctx.strokeStyle = levelColorAt(d, i);   // 每根线可独立设色；未单独设色则跟随 d.color
         ctx.lineWidth = (lv === 0.5 ? 1.4 : 0.9) * LINE_W;
         ctx.setLineDash(d.dash && (lv === 0 || lv === 1) ? [6, 4] : (lv === 0 || lv === 1) ? [] : [4, 3]);
         ctx.beginPath();
@@ -1010,7 +1048,7 @@
         var lv = levels[i];
         var price = C.p + diff * lv;
         var y = chart.y(price);
-        ctx.strokeStyle = d.color;
+        ctx.strokeStyle = levelColorAt(d, i);   // 每根线可独立设色；未单独设色则跟随 d.color
         ctx.lineWidth = (lv === 1 ? 1.4 : 0.9) * LINE_W;
         ctx.setLineDash(d.dash ? [6, 4] : (lv === 1 ? [] : [4, 3]));
         ctx.beginPath();

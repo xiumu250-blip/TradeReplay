@@ -48,6 +48,9 @@
   var BOS_MAX = 500;
   /* G228（2026-12-23）：BOS 结构线固定画虚线（[6,4] px，不随线宽缩放）；CHoCH 仍画实线。 */
   var BOS_DASH = [6, 4];
+  /* ZigZag 单次回看的硬上限（原 G183）：Pine 官方脚本声明 max_bars_back=4900 ——
+   * 走势一路单边时「上一次确认以来」可能横跨十几万根，不设上限的话每翻一次都要倒扫很久。 */
+  var ZZ_BARS_BACK = 4900;
 
   /* 中性色两套：底色深 → 亮色网格；底色浅 → 深色网格（保证任何底色下刻度都读得出来） */
   var NEUTRAL_DARK = {
@@ -156,7 +159,7 @@
      *   初始化窗口期）同样不画均线；要显示由调用方显式给 on:true。 */
     this.emas = [{ on: false, len: 20, mul: 0, color: '#ffd700', vals: null, starts: null }];
     /* 临时隐藏全部指标（2026-11-19，面板顶部「隐藏指标」按钮）。
-     * 它是**渲染层**的一道门，不是配置：各指标的开关与原参数一律不动，
+     * 它是**渲染层**的一道门，不是配置：各条均线的 on / len / color 一律不动，
      * 所以「隐藏 → 再点一下」能原样回来，用户不必重新勾一遍。
      * 状态只活在内存里（app 侧 indHidden），刷新页面即恢复显示。 */
     this.hideIndicators = false;
@@ -168,18 +171,32 @@
      * 配置由 app 侧 BOS 归一层推过来（setBOS）；这里只存、算、画。
      *   on 总开关 / piv 摆动左右长度 / lbl 标签显隐（Pine showLabels）/
      *   colBull·colBear 两色 / w 线宽；G228 起线型固定（BOS 虚线 / CHoCH 实线，无可调项）。
-     *   判定口径见 _bosBuild 注释。
+     *   ★ 2026-12-24：新增「级别」level —— 跨级别判定（如在 1 分钟图上看 5 分钟级别的 CHoCH）：
+     *     app 把目标级别（如 5 分）的自然聚合 K 线连同每根覆盖的基础K区间 { starts, ends } 推来，
+     *     这里在目标级别 K 线上跑同一份 _bosBuild，再把每条事件换算成当前图表显示K坐标画出来。
+     *     level = null ⇒ 按当前周期（原路径逐字不变）。判定口径见 _bosBuild 注释。
      * bosBars = app 写入的「当前周期闭合 K 线」（state.fullData），null 时退回 this.data；
      * bosLimit = 已确认的最后一根（回放前沿那个未走完的桶要扣掉，app 写 idx-1；否则 Infinity）。 */
     this.bos = {
       on: false, piv: 5, lbl: true,
-      colBull: '#f77c80', colBear: '#42bda8', w: 1
+      colBull: '#f77c80', colBear: '#42bda8', w: 1,
+      level: null                  // 跨级别：{ mul, ms, bars, starts, ends }；null = 按当前周期
     };
-    this._bosCache = null;         // { rows, n, sig, evs }：摆动长度 / 数据变了才重算
+    this._bosCache = null;         // { rows, n, sig, evs, ... }：摆动长度 / 数据 / 级别变了才重算
     this.bosBars = null;
     this.bosLimit = Infinity;
     this.ema = [];                 // 第一条（当前级别）的序列，_computeEMA 维护（旧测试读它）
     this._emaCache = {};           // 当前级别序列缓存：len → 数组
+    /* ---- ZigZag 结构指标（2026-12-25 按用户要求加回；算法沿用 G183/G186 的官方库口径）----
+     * 参数：depth（Pivot legs，默认 10）/ dev（反转幅度 %，默认 5）/
+     *   project（投影枢轴，默认 true）/ show（显示折线，默认 true）/ col.zig（折线色，''=自动）。
+     * 全量算、按 maxIndex 截断渲染（回放不偷看未来）；图上不写任何文字。
+     * 默认关；关着时主图与从前逐像素一致。 */
+    this.zz = {
+      on: false, depth: 10, dev: 5, project: true, show: true,
+      col: { zig: '' }
+    };
+    this._zzCache = null;
     /* 已播放的基K根数（由 app 在每次前沿封顶时写入）：跨级别查表时用它把「本根显示K线的
      * 采样位置」钳在过去 —— 否则未走完的那根会取到未来目标K线的 EMA，等于偷看行情。
      * Infinity = 不钳制（图表独立使用 / 「全部」范围模式）。 */
@@ -319,6 +336,7 @@
       this.priceFrozen = null;   // 数据换了，旧的冻结区间作废（自由态下会按新数据重新冻一次）
       this._emaCache = {};       // 换了数据，所有按周期缓存的均线序列全部作废
       this._bosCache = null;     // G224：BOS / CHoCH 结构事件缓存跟着作废（按数据引用 + 参数签名重算）
+      this._zzCache = null;      // ZigZag 枢轴序列同样作废（按数据引用 + 参数签名重算）
       this._computeEMA(this.emaLen);
       this.clampOffset();     // 新数据也可能是「只截取了一段」的来源，统一过一遍范围约束
     },
@@ -356,142 +374,6 @@
       return true;
     },
 
-    /* ---------------- 指标：EMA 均线 ----------------
-     * 单条 EMA 的正统口径：前 p−1 根没有值（null），首值用前 p 根的简单平均做种子，
-     * 其后按标准 EMA 递推（与 TradingView 的 ta.ema 一致）。 */
-    _emaArr: function (period) {
-      var p = Math.max(2, Math.round(period || 20));
-      var n = this.data.length, ema = new Array(n);
-      if (!n) return ema;
-      var mult = 2 / (p + 1);
-      var sum = 0;
-      for (var i = 0; i < n; i++) {
-        if (i < p - 1) { ema[i] = null; sum += this.data[i].c; }
-        else if (i === p - 1) { sum += this.data[i].c; ema[i] = sum / p; }
-        else { ema[i] = (this.data[i].c - ema[i - 1]) * mult + ema[i - 1]; }
-      }
-      return ema;
-    },
-    _computeEMA: function (period) {
-      var p = Math.max(2, Math.round(period || 20));
-      var arr = this._emaArr(p);
-      this.ema = arr;
-      this._emaCache[p] = arr;
-      return arr;
-    },
-    /* 当前级别的序列（按 len 缓存）：图表独立使用 / 第一条没有 vals 时走这里 */
-    _emaSeries: function (len) {
-      var p = Math.max(2, Math.round(len || 20));
-      var c = this._emaCache[p];
-      if (!c) { c = this._emaArr(p); this._emaCache[p] = c; }
-      return c;
-    },
-    /* 第 j 根**显示K线**上，某条均线的取值。
-     * 跨级别（item.vals + item.starts 存在）时：先算本根显示K线的采样基K下标
-     *   bi = min(该桶最后一根基K, baseLimit) − 1，再二分找 bi 落在哪个目标桶 k。
-     * 取值口径 = **平滑插值**（G114）：桶 k 收完了，就在
-     *   (ends[k−1], vals[k−1]) 与 (ends[k], vals[k]) 之间按 bi 线性过渡 ——
-     *   同一桶内的几根低级别K因此不再取同一个数（不是台阶），而是连成斜坡。
-     *   没收完（回放前沿还在它里面）就退回 k−1，且 t 会被钳到 1 → 前沿保持最后一格的平段。
-     * 两个端点都是「已经收完」的桶，所以仍然只用 baseLimit 以内的收盘，不偷看未来。
-     * 没给 vals 时退回「当前级别序列」（老用法 / 图表独立实例）。 */
-    /* 跨级别取值（G225 从 _emaValAt 抽出；均线与 MACD 共用同一套采样口径）：
-     * 第 j 根显示K线上，取目标级别序列 vals[starts/ends] 的值。
-     *   bi = min(该桶最后一根基K, baseLimit) − 1 → 二分找 bi 落在哪个目标桶 k；
-     *   桶 k 未收完（ends[k] >= cap）退回 k−1；在 (ends[k−1], vals[k−1]) 与 (ends[k], vals[k])
-     *   之间按 bi 线性过渡（G114 平滑口径，全是已收完的桶，不偷看未来）。
-     * 调用方保证 vals / starts / ends 是数组；返回 null 表示这一段没有值。 */
-    _lvValAt: function (vals, starts, ends, bar, j) {
-      if (!bar || !vals || !starts || !ends) return null;
-      /* cap = 已播放的基K根数；Infinity 表示整段数据都算「已发生」（日界为 all） */
-      var cap = (this.baseLimit == null || !isFinite(this.baseLimit)) ? Infinity : this.baseLimit;
-      var end = (bar._e != null) ? bar._e : (j + 1);
-      var lim = Math.min(end, cap);
-      var bi = Math.floor(lim) - 1;
-      if (bi < 0) return null;
-      if (!(starts.length && vals.length >= starts.length)) return null;
-      var lo = 0, hi = starts.length - 1, k = -1;
-      while (lo <= hi) {
-        var mid = (lo + hi) >> 1;
-        if (starts[mid] <= bi) { k = mid; lo = mid + 1; } else hi = mid - 1;
-      }
-      if (k < 0) return null;
-      /* ★ 平滑口径（G114）：两端只能用「已经收完」的目标K。
-       *   ends[k] >= cap 说明第 k 根目标K还在走，它的收盘价根本没发生 —— 退回 k−1。
-       *   接着在 ends[k−1] → ends[k] 之间按 bi 线性过渡：同一桶内的几根低级别K
-       *   连成一条斜坡（不再是没有过渡的台阶）。
-       *   回放前沿那一桶尚未收完，bi 超出 ends[k−1] 后 t 被钳到 1，最右一格保持平段；
-       *   等它收完，那一段才回填成斜坡 —— 全程只看 cap 以内的收盘。
-       *   历史（2026-11-13 修）：更早是「按截至本根的收盘递推补一步」(c − prev) × α + prev，
-       *   每根低级别K都把上一根高级别均线往现价拉 9.5%，抖成锯齿 + 前沿尖刺。 */
-      if (ends.length > k && ends[k] >= cap) {
-        k -= 1;
-        if (k < 0) return null;
-      }
-      var e0 = (k > 0) ? ends[k - 1] : null;
-      var e1 = (ends.length > k) ? ends[k] : null;
-      var a = (k > 0) ? vals[k - 1] : null;
-      var b = vals[k];
-      if (e0 != null && e1 != null && e1 > e0 && a != null && b != null &&
-          isFinite(a) && isFinite(b)) {
-        var t = (bi - e0) / (e1 - e0);
-        if (t <= 0) return a;
-        if (t >= 1) return b;
-        return a + (b - a) * t;
-      }
-      return b;
-    },
-    _emaValAt: function (item, j) {
-      if (!item) return null;
-      var bar = this.data[j];
-      if (!bar) return null;
-      if (item.starts && item.starts.length && item.vals && item.vals.length >= item.starts.length) {
-        return this._lvValAt(item.vals, item.starts, item.ends, bar, j);
-      }
-      if (item.mul) return null;              // 跨级别但没有预算好的序列 → 宁可不画
-      return this._emaSeries(item.len)[j];
-    },
-
-
-
-    /* EMA 参数 / 颜色（顶栏「指标」面板调用）：改周期会重算曲线，改颜色只影响渲染。
-     * 面板那套口径 —— 非法值一律忽略，不抛错、不写脏数据。
-     * ★ 2026-11-13 起**只作用于第一条**（旧 API 兼容）；多条走 setEMAs。 */
-    setEMA: function (opt) {
-      if (!opt) return;
-      var e = this.emas && this.emas[0];
-      if (!e) return;
-      if (opt.show != null) e.on = !!opt.show;
-      if (opt.len != null && isFinite(opt.len)) {
-        var L = clamp(Math.round(opt.len), 2, 200);
-        if (L !== e.len) { e.len = L; this._computeEMA(L); }
-      }
-      if (typeof opt.color === 'string' && opt.color) e.color = opt.color;
-      if (opt.mul != null && isFinite(opt.mul)) e.mul = Math.max(0, Math.round(opt.mul));
-    },
-    /* 整体替换多条均线（app 侧算好 vals / starts 后调用）。
-     * 只认白名单字段、非法值回落默认 —— 坏存档不会把主图弄花。 */
-    setEMAs: function (list) {
-      if (!list || !list.length) return;
-      var out = [];
-      for (var i = 0; i < list.length; i++) {
-        var o = list[i] || {};
-        out.push({
-          on: (o.on != null) ? !!o.on : false,     // G178：缺 on 时按「不显示」处理
-          len: isFinite(o.len) ? clamp(Math.round(o.len), 2, 200) : 20,
-          mul: isFinite(o.mul) ? Math.max(0, Math.round(o.mul)) : 0,
-          color: (typeof o.color === 'string' && o.color) ? o.color : '#ffd700',
-          vals: (o.vals && o.vals.length) ? o.vals : null,
-          starts: (o.starts && o.starts.length) ? o.starts : null,
-          ends: (o.ends && o.ends.length) ? o.ends : null
-        });
-      }
-      this.emas = out;
-      this._emaCache = {};
-      this._computeEMA(out[0].len);          // 第一条的序列（旧断言语义：chart.ema）
-    },
-
-
     /* ---------------- 布局 ---------------- */
     get plot() {
       var p = this.pad;
@@ -501,8 +383,7 @@
         h: Math.max(20, this.h - p.t - p.b)
       };
     },
-    /* 主图价格区（原 MACD 副图分区已随指标删除；主图始终占满绘图区，
-     * 保留此 getter 供画线 / 持仓等调用方使用）。 */
+    /* 主图占满整块绘图区（2026-12-24：MACD 副图已按用户要求永久删除，不再有主 / 副分区）。 */
     get pricePane() {
       var pl = this.plot;
       return { x: pl.x, y: pl.y, w: pl.w, h: Math.max(20, pl.h) };
@@ -725,6 +606,141 @@
       this.scrollToIndex(this.maxIndex, 0.12);
     },
 
+    /* ---------------- 指标：EMA 均线 ----------------
+     * 单条 EMA 的正统口径：前 p−1 根没有值（null），首值用前 p 根的简单平均做种子，
+     * 其后按标准 EMA 递推（与 TradingView 的 ta.ema 一致）。 */
+    _emaArr: function (period) {
+      var p = Math.max(2, Math.round(period || 20));
+      var n = this.data.length, ema = new Array(n);
+      if (!n) return ema;
+      var mult = 2 / (p + 1);
+      var sum = 0;
+      for (var i = 0; i < n; i++) {
+        if (i < p - 1) { ema[i] = null; sum += this.data[i].c; }
+        else if (i === p - 1) { sum += this.data[i].c; ema[i] = sum / p; }
+        else { ema[i] = (this.data[i].c - ema[i - 1]) * mult + ema[i - 1]; }
+      }
+      return ema;
+    },
+    _computeEMA: function (period) {
+      var p = Math.max(2, Math.round(period || 20));
+      var arr = this._emaArr(p);
+      this.ema = arr;
+      this._emaCache[p] = arr;
+      return arr;
+    },
+    /* 当前级别的序列（按 len 缓存）：图表独立使用 / 第一条没有 vals 时走这里 */
+    _emaSeries: function (len) {
+      var p = Math.max(2, Math.round(len || 20));
+      var c = this._emaCache[p];
+      if (!c) { c = this._emaArr(p); this._emaCache[p] = c; }
+      return c;
+    },
+    /* 第 j 根**显示K线**上，某条均线的取值。
+     * 跨级别（item.vals + item.starts 存在）时：先算本根显示K线的采样基K下标
+     *   bi = min(该桶最后一根基K, baseLimit) − 1，再二分找 bi 落在哪个目标桶 k。
+     * 取值口径 = **平滑插值**（G114）：桶 k 收完了，就在
+     *   (ends[k−1], vals[k−1]) 与 (ends[k], vals[k]) 之间按 bi 线性过渡 ——
+     *   同一桶内的几根低级别K因此不再取同一个数（不是台阶），而是连成斜坡。
+     *   没收完（回放前沿还在它里面）就退回 k−1，且 t 会被钳到 1 → 前沿保持最后一格的平段。
+     * 两个端点都是「已经收完」的桶，所以仍然只用 baseLimit 以内的收盘，不偷看未来。
+     * 没给 vals 时退回「当前级别序列」（老用法 / 图表独立实例）。 */
+    /* 跨级别取值（G225 从 _emaValAt 抽出，均线跨级别取样用）：
+     * 第 j 根显示K线上，取目标级别序列 vals[starts/ends] 的值。
+     *   bi = min(该桶最后一根基K, baseLimit) − 1 → 二分找 bi 落在哪个目标桶 k；
+     *   桶 k 未收完（ends[k] >= cap）退回 k−1；在 (ends[k−1], vals[k−1]) 与 (ends[k], vals[k])
+     *   之间按 bi 线性过渡（G114 平滑口径，全是已收完的桶，不偷看未来）。
+     * 调用方保证 vals / starts / ends 是数组；返回 null 表示这一段没有值。 */
+    _lvValAt: function (vals, starts, ends, bar, j) {
+      if (!bar || !vals || !starts || !ends) return null;
+      /* cap = 已播放的基K根数；Infinity 表示整段数据都算「已发生」（日界为 all） */
+      var cap = (this.baseLimit == null || !isFinite(this.baseLimit)) ? Infinity : this.baseLimit;
+      var end = (bar._e != null) ? bar._e : (j + 1);
+      var lim = Math.min(end, cap);
+      var bi = Math.floor(lim) - 1;
+      if (bi < 0) return null;
+      if (!(starts.length && vals.length >= starts.length)) return null;
+      var lo = 0, hi = starts.length - 1, k = -1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (starts[mid] <= bi) { k = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      if (k < 0) return null;
+      /* ★ 平滑口径（G114）：两端只能用「已经收完」的目标K。
+       *   ends[k] >= cap 说明第 k 根目标K还在走，它的收盘价根本没发生 —— 退回 k−1。
+       *   接着在 ends[k−1] → ends[k] 之间按 bi 线性过渡：同一桶内的几根低级别K
+       *   连成一条斜坡（不再是没有过渡的台阶）。
+       *   回放前沿那一桶尚未收完，bi 超出 ends[k−1] 后 t 被钳到 1，最右一格保持平段；
+       *   等它收完，那一段才回填成斜坡 —— 全程只看 cap 以内的收盘。
+       *   历史（2026-11-13 修）：更早是「按截至本根的收盘递推补一步」(c − prev) × α + prev，
+       *   每根低级别K都把上一根高级别均线往现价拉 9.5%，抖成锯齿 + 前沿尖刺。 */
+      if (ends.length > k && ends[k] >= cap) {
+        k -= 1;
+        if (k < 0) return null;
+      }
+      var e0 = (k > 0) ? ends[k - 1] : null;
+      var e1 = (ends.length > k) ? ends[k] : null;
+      var a = (k > 0) ? vals[k - 1] : null;
+      var b = vals[k];
+      if (e0 != null && e1 != null && e1 > e0 && a != null && b != null &&
+          isFinite(a) && isFinite(b)) {
+        var t = (bi - e0) / (e1 - e0);
+        if (t <= 0) return a;
+        if (t >= 1) return b;
+        return a + (b - a) * t;
+      }
+      return b;
+    },
+    _emaValAt: function (item, j) {
+      if (!item) return null;
+      var bar = this.data[j];
+      if (!bar) return null;
+      if (item.starts && item.starts.length && item.vals && item.vals.length >= item.starts.length) {
+        return this._lvValAt(item.vals, item.starts, item.ends, bar, j);
+      }
+      if (item.mul) return null;              // 跨级别但没有预算好的序列 → 宁可不画
+      return this._emaSeries(item.len)[j];
+    },
+
+
+
+    /* EMA 参数 / 颜色（顶栏「指标」面板调用）：改周期会重算曲线，改颜色只影响渲染。
+     * 面板那套口径 —— 非法值一律忽略，不抛错、不写脏数据。
+     * ★ 2026-11-13 起**只作用于第一条**（旧 API 兼容）；多条走 setEMAs。 */
+    setEMA: function (opt) {
+      if (!opt) return;
+      var e = this.emas && this.emas[0];
+      if (!e) return;
+      if (opt.show != null) e.on = !!opt.show;
+      if (opt.len != null && isFinite(opt.len)) {
+        var L = clamp(Math.round(opt.len), 2, 200);
+        if (L !== e.len) { e.len = L; this._computeEMA(L); }
+      }
+      if (typeof opt.color === 'string' && opt.color) e.color = opt.color;
+      if (opt.mul != null && isFinite(opt.mul)) e.mul = Math.max(0, Math.round(opt.mul));
+    },
+    /* 整体替换多条均线（app 侧算好 vals / starts 后调用）。
+     * 只认白名单字段、非法值回落默认 —— 坏存档不会把主图弄花。 */
+    setEMAs: function (list) {
+      if (!list || !list.length) return;
+      var out = [];
+      for (var i = 0; i < list.length; i++) {
+        var o = list[i] || {};
+        out.push({
+          on: (o.on != null) ? !!o.on : false,     // G178：缺 on 时按「不显示」处理
+          len: isFinite(o.len) ? clamp(Math.round(o.len), 2, 200) : 20,
+          mul: isFinite(o.mul) ? Math.max(0, Math.round(o.mul)) : 0,
+          color: (typeof o.color === 'string' && o.color) ? o.color : '#ffd700',
+          vals: (o.vals && o.vals.length) ? o.vals : null,
+          starts: (o.starts && o.starts.length) ? o.starts : null,
+          ends: (o.ends && o.ends.length) ? o.ends : null
+        });
+      }
+      this.emas = out;
+      this._emaCache = {};
+      this._computeEMA(out[0].len);          // 第一条的序列（旧断言语义：chart.ema）
+    },
+
     /* ---------------- BOS / CHoCH 结构突破（2026-12-22，G224） ----------------
      * 移植自用户提供的 Pine v6 指标「BOS & CHoCH」：
      *   · 摆动点 = ta.pivothigh(high, p, p) / ta.pivotlow(low, p, p)：中心柱严格高于（低于）
@@ -762,21 +778,72 @@
       if (typeof opt.colBull === 'string' && opt.colBull) c.colBull = opt.colBull;
       if (typeof opt.colBear === 'string' && opt.colBear) c.colBear = opt.colBear;
       if (opt.w != null && isFinite(opt.w)) c.w = clamp(Math.round(opt.w), 1, 10);
+      /* 跨级别数据（app 侧算好推来）：字段不全一律当「不跨级」处理；null 显式传 = 退回当前周期 */
+      if (opt.level !== undefined) {
+        var lv = opt.level;
+        c.level = (lv && typeof lv === 'object' && lv.bars && lv.starts && lv.ends &&
+          lv.bars.length && lv.starts.length === lv.bars.length && lv.ends.length === lv.bars.length) ? lv : null;
+      }
       if (this._bosSigOf(c) !== sig0) this._bosCache = null;
     },
     _bosSigOf: function (c) {
-      return [c.piv].join('|');
+      var lv = c && c.level;
+      return [c.piv, lv ? ('lv' + (lv.ms || 0)) : 'cur'].join('|');
+    },
+    /* 基础K下标 → 当前显示K下标（二分：第一根 _e > b 的显示K）。
+     * 跨级别 BOS 把「目标级别的摆动点 / 突破根」换算到当前图表 K 线坐标时用；
+     * 显示K没带 _s/_e（图表独立使用的老用法）⇒ 退化为同下标钳制。 */
+    _dispIdxOfBase: function (b) {
+      var d = this.data || [], n = d.length;
+      if (!n) return 0;
+      if (d[0]._s == null || d[0]._e == null) return clamp(Math.round(b) || 0, 0, n - 1);
+      if (b < d[0]._s) return 0;
+      var lo = 0, hi = n - 1, ans = n - 1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (d[mid]._e > b) { ans = mid; hi = mid - 1; } else lo = mid + 1;
+      }
+      return ans;
     },
     _bosEvents: function () {
       var c = this.bos;
       if (!c || !c.on) return [];
-      var rows = this.bosBars || this.data || [];
+      var lv = c.level || null;
+      var rows = lv ? lv.bars : (this.bosBars || this.data || []);
       var n = rows.length;
       var sig = this._bosSigOf(c);
       var ca = this._bosCache;
-      if (ca && ca.rows === rows && ca.n === n && ca.sig === sig) return ca.evs;
-      var evs = this._bosBuild(rows, c);
-      this._bosCache = { rows: rows, n: n, sig: sig, evs: evs };
+      var dataRef = this.data;
+      if (ca && ca.rows === rows && ca.n === n && ca.sig === sig && ca.dataRef === dataRef &&
+          ca.barsRef === (lv ? lv.bars : null) && ca.startsRef === (lv ? lv.starts : null) &&
+          ca.endsRef === (lv ? lv.ends : null)) return ca.evs;
+      var evs;
+      if (lv) {
+        /* 跨级别：先在目标级别 K 线上跑同一份 Pine 口径，再把每条事件的
+         *   t0 = 摆动点目标K  → 当前显示K（该目标K覆盖的第一根基K所在那根）
+         *   t1 = 突破目标K    → 当前显示K（该目标K覆盖的最后一根基K所在那根 = 突破K收盘那根）
+         * 原目标级别下标留在 lv0 / lv1（绘制时用 lv1 查目标K有没有收完 —— 见 _bosDraw）。
+         * 映射单调不减 ⇒ t1 仍按升序，_bosDraw 里的二分照样成立。 */
+        var m0 = new Array(n), m1 = new Array(n);
+        for (var i = 0; i < n; i++) {
+          m0[i] = this._dispIdxOfBase(lv.starts[i]);
+          m1[i] = this._dispIdxOfBase(lv.ends[i]);
+        }
+        var raw = this._bosBuild(rows, c);
+        evs = new Array(raw.length);
+        for (var j = 0; j < raw.length; j++) {
+          var e = raw[j];
+          var d0 = m0[e.t0], d1 = m1[e.t1];
+          if (d1 < d0) d1 = d0;
+          evs[j] = { t0: d0, t1: d1, p: e.p, dir: e.dir, kind: e.kind, lv0: e.t0, lv1: e.t1 };
+        }
+      } else {
+        evs = this._bosBuild(rows, c);
+      }
+      this._bosCache = {
+        rows: rows, n: n, sig: sig, evs: evs, dataRef: dataRef,
+        barsRef: lv ? lv.bars : null, startsRef: lv ? lv.starts : null, endsRef: lv ? lv.ends : null
+      };
       return evs;
     },
     _bosBuild: function (rows, c) {
@@ -1042,6 +1109,226 @@
     },
 
 
+    /* ================= ZigZag 结构（2026-12-01 G183；同日 G186 换官方库逻辑）================= */
+    /* 开关与参数（app 面板调用）—— 与 setEMA / setBOS 同一套口径：
+     * 非法值一律忽略、不抛错、不写脏数据；改任何一项都让序列缓存失效。 */
+    setZigZag: function (opt) {
+      if (!this.zz) {
+        this.zz = { on: false, depth: 10, dev: 5, project: true, show: true, col: { zig: '' } };
+      }
+      var z = this.zz;
+      if (!opt || typeof opt !== 'object') return z;
+      if (opt.on != null) z.on = !!opt.on;
+      /* show 只管「折线本身」：关掉后投影虚线照画（官方 Show Zigzag 同义） */
+      if (opt.show != null) z.show = !!opt.show;
+      if (opt.project != null) z.project = !!opt.project;
+      /* depth（Pivot legs）：官方 minval=2；上限 200 与本应用其它指标同一档。
+       *   改大只是枢轴更少、线更粗，不会把算法喂爆。 */
+      if (opt.depth != null && isFinite(opt.depth)) z.depth = clamp(Math.round(opt.depth), 2, 200);
+      /* dev（Price deviation for reversals %）：官方 minval=0.00001、maxval=100 */
+      if (opt.dev != null && isFinite(opt.dev)) z.dev = clamp(Number(opt.dev), 0.00001, 100);
+      if (opt.col && typeof opt.col === 'object') {
+        if (!z.col) z.col = { zig: '' };
+        var raw = opt.col.zig;
+        if (typeof raw === 'string') {
+          if (raw === '') z.col.zig = '';                     // 空串＝自动，合法值
+          else { var hex = normHex(raw); if (hex) z.col.zig = hex; }
+        }
+      }
+      this._zzCache = null;
+      return z;
+    },
+    /* 折线实际生效色：留空＝跟当前中性色的文字色（深底亮灰 / 浅底深灰，永远读得出） */
+    zzLineColor: function () {
+      var c = (this.zz && this.zz.col) || {};
+      return normHex(c.zig) || C.text;
+    },
+    /* ---- 官方 Zig Zag 主体 --------------------------------------------------------
+     * 两步：
+     *   ① 找枢轴：第 i 根是枢轴高 ⟺ 它 >= 左边 legs 根的最高价、且 > 右边 legs 根的最高价
+     *      （低点同理取反）。左右各扫一遍单调队列，O(n)。
+     *      「>= 左、> 右」这条不对等是刻意的：平台期（几根同价顶）取**最右**那根，
+     *      免得同一段行情连出两个等高枢轴。
+     *   ② 走状态机：同向更极端就把段端点挪过来（官方 line.set_xy2 的语义）；
+     *      反向必须走出 dev% 才确认新枢轴 —— 这就是 Zig Zag 与「连所有极值」的分水岭。
+     * ---------------------------------------------------------------------------- */
+    _zzBuild: function (depth, dev) {
+      var d = this.data, n = d.length;
+      var pivots = [];
+      if (n < 2) return { pivots: pivots };
+      var legs = Math.max(1, Math.floor(depth / 2));
+      var cap = Math.min(legs, n - 1);
+      var leftMaxH = new Float64Array(n), leftMinL = new Float64Array(n);
+      var rightMaxH = new Float64Array(n), rightMinL = new Float64Array(n);
+      var q = new Int32Array(n), head = 0, tail = 0, i;
+      /* 正向：左边 cap 根的最高 / 最低（不含本根） */
+      for (i = 0; i < n; i++) {
+        while (head < tail && q[head] < i - cap) head++;
+        leftMaxH[i] = head < tail ? d[q[head]].h : -Infinity;
+        while (tail > head && d[q[tail - 1]].h <= d[i].h) tail--;
+        q[tail++] = i;
+      }
+      head = 0; tail = 0;
+      for (i = 0; i < n; i++) {
+        while (head < tail && q[head] < i - cap) head++;
+        leftMinL[i] = head < tail ? d[q[head]].l : Infinity;
+        while (tail > head && d[q[tail - 1]].l >= d[i].l) tail--;
+        q[tail++] = i;
+      }
+      /* 反向：右边 cap 根的最高 / 最低 */
+      head = 0; tail = 0;
+      for (i = n - 1; i >= 0; i--) {
+        while (head < tail && q[head] > i + cap) head++;
+        rightMaxH[i] = head < tail ? d[q[head]].h : -Infinity;
+        while (tail > head && d[q[tail - 1]].h <= d[i].h) tail--;
+        q[tail++] = i;
+      }
+      head = 0; tail = 0;
+      for (i = n - 1; i >= 0; i--) {
+        while (head < tail && q[head] > i + cap) head++;
+        rightMinL[i] = head < tail ? d[q[head]].l : Infinity;
+        while (tail > head && d[q[tail - 1]].l >= d[i].l) tail--;
+        q[tail++] = i;
+      }
+      /* 状态机 */
+      var dir = 0, ext = null;
+      var step = function (k, p, isHigh) {
+        if (!ext) {
+          ext = { i: k, p: p, hi: isHigh };
+          pivots.push(ext);
+          dir = isHigh ? 1 : -1;
+          return;
+        }
+        if (isHigh === ext.hi) {
+          /* 同向：更极端 ⇒ 把这一段端点挪过来（替换末尾枢轴，不新增） */
+          if (isHigh ? p > ext.p : p < ext.p) {
+            ext = { i: k, p: p, hi: isHigh };
+            pivots[pivots.length - 1] = ext;
+          }
+          return;
+        }
+        /* 反向：走出 dev% 才算反转成立，走不够就只当盘整，忽略这个枢轴 */
+        var base = Math.abs(ext.p) || 1;
+        var chg = isHigh ? (p - ext.p) / base * 100 : (ext.p - p) / base * 100;
+        if (chg + 1e-12 < dev) return;
+        ext = { i: k, p: p, hi: isHigh };
+        pivots.push(ext);
+        dir = isHigh ? 1 : -1;
+      };
+      for (i = 0; i < n; i++) {
+        var up = d[i].h >= leftMaxH[i] && d[i].h > rightMaxH[i];
+        var dn = d[i].l <= leftMinL[i] && d[i].l < rightMinL[i];
+        if (!up && !dn) continue;
+        /* 同一根两头都够（极窄的内包线）时按当前方向取舍：上行认高、下行认低 */
+        if (up && dn) { if (dir < 0) up = false; else dn = false; }
+        if (up) step(i, d[i].h, true);
+        if (dn) step(i, d[i].l, false);
+      }
+      return { pivots: pivots };
+    },
+    /* 序列缓存（与均线缓存同一套判据）：depth / dev / 数据引用 / 根数任一变化才重算。
+     * ★ project 不进 key —— 它只影响渲染时的投影虚线，不改变已确认的枢轴。 */
+    _zzSeq: function () {
+      var z = this.zz || {};
+      var depth = clamp(Math.round(z.depth || 10), 2, 200);
+      var dev = Number(z.dev);
+      if (!isFinite(dev)) dev = 5;
+      dev = clamp(dev, 0.00001, 100);
+      var key = depth + '|' + dev;
+      var n = this.data.length;
+      var c = this._zzCache;
+      if (c && c.key === key && c.raw === this.data && c.n === n) return c;
+      var out = this._zzBuild(depth, dev);
+      this._zzCache = { key: key, raw: this.data, n: n, pivots: out.pivots };
+      return this._zzCache;
+    },
+    /* 投影枢轴（官方 v9 的 projectionPivots）：最后一个已确认枢轴之后，
+     * 找一个「左侧已是窗口极值、右侧还没确认」的候选点，且已走出 dev%，返回它。
+     * ★ 按 limit（= maxIndex 截断后的可见右端）现算 —— 它本来就该跟着最后一根走，
+     *   不进缓存，也不偷看未来。 */
+    _zzProject: function (seq, limit) {
+      var z = this.zz || {};
+      if (!z.project) return null;
+      var pv = seq.pivots;
+      if (!pv.length) return null;
+      var d = this.data, n = d.length;
+      /* ★ 序列是**全量**算的（含 limit 之后的枢轴）⇒ 必须挑「最后一个不晚于 limit 的枢轴」，
+       *   直接拿 pv[length-1] 会在回放中拿到未来那一个，投影永远不出现（这条当初就踩过）。 */
+      var last = null, li;
+      for (li = pv.length - 1; li >= 0; li--) { if (pv[li].i <= limit) { last = pv[li]; break; } }
+      if (!last) return null;
+      var end = Math.min(limit, n - 1);
+      var start = Math.max(last.i + 1, end - ZZ_BARS_BACK + 1);
+      if (end < start) return null;
+      var findHigh = !last.hi;                     // 最后枢轴是低点 ⇒ 现在找未确认的高点
+      var legs = Math.max(1, Math.floor((z.depth || 10) / 2));
+      var k = -1, best = findHigh ? -Infinity : Infinity, i;
+      for (i = start; i <= end; i++) {
+        if (findHigh) { if (d[i].h > best) { best = d[i].h; k = i; } }
+        else { if (d[i].l < best) { best = d[i].l; k = i; } }
+      }
+      if (k < 0) return null;
+      /* 候选点左侧不能有更极端的 —— 否则它只是半山腰一根普通 K 线，不是枢轴 */
+      for (i = Math.max(0, k - legs); i < k; i++) {
+        if (findHigh ? d[i].h > best : d[i].l < best) return null;
+      }
+      var base = Math.abs(last.p) || 1;
+      var chg = findHigh ? (best - last.p) / base * 100 : (last.p - best) / base * 100;
+      var dev = Number(z.dev);
+      if (!isFinite(dev)) dev = 5;
+      if (chg + 1e-12 < dev) return null;          // 还没走出反转幅度 ⇒ 不投影（官方同理）
+      return { i1: last.i, p1: last.p, i2: k, p2: best, hi: findHigh };
+    },
+    /* 渲染：已确认折线（实线）+ 投影枢轴（虚线），全部落在价格区裁剪内、只用 maxIndex 以内的行情。
+     * 放在 _emaLine 之后：指标层叠在 K 线之上、又在画线层之下。
+     * ★ 图上零文字（G184 用户口径）—— 别再往这里加 fillText。 */
+    _zzDraw: function (pp) {
+      if (!this.zz || !this.zz.on) return;
+      if (this.hideIndicators) return;          // 「隐藏指标」门帘与均线 / BOS 同一个开关
+      var seq = this._zzSeq();
+      var ctx = this.ctx;
+      var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
+      if (i1 < 0) return;
+      var i0 = this.firstVisibleIndex();
+      var pv = seq.pivots;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pp.x, pp.y, pp.w, pp.h);
+      ctx.clip();
+      ctx.strokeStyle = this.zzLineColor();
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+      /* ---- 1. 已确认的 ZigZag 折线 ---- */
+      if (this.zz.show && pv.length > 1) {
+        var loB = 0, hiB = pv.length - 1, st = pv.length;
+        while (loB <= hiB) {
+          var mid = (loB + hiB) >> 1;
+          if (pv[mid].i >= i0 - 1) { st = mid; hiB = mid - 1; } else loB = mid + 1;
+        }
+        ctx.beginPath();
+        var started = false, cnt = 0;
+        for (var q = Math.max(0, st - 1); q < pv.length; q++) {
+          var pt = pv[q];
+          if (pt.i > i1) break;
+          var X = this.x(pt.i), Y = this.y(pt.p);
+          if (!started) { ctx.moveTo(X, Y); started = true; } else ctx.lineTo(X, Y);
+          cnt++;
+        }
+        if (cnt > 1) ctx.stroke();
+      }
+      /* ---- 2. 投影枢轴（虚线）：官方 v9 的 projectionPivots ---- */
+      var pj = this._zzProject(seq, i1);
+      if (pj && pj.i1 <= i1 && pj.i2 >= i0 - 1) {
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(this.x(pj.i1), this.y(pj.p1));
+        ctx.lineTo(this.x(pj.i2), this.y(pj.p2));
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    },
+
     /* ---------------- BOS / CHoCH 渲染（G224） ----------------
      * 每条事件一条**水平线**：x 从摆动点本体那根到突破那根，y = 该摆动点价位；
      * 与 Pine 的 line.new(swingHighIndex, swingHighPrice, bar_index, swingHighPrice) 同一画法
@@ -1053,6 +1340,11 @@
      * ★ G227（2026-12-23）：「最后 BOS_MAX 条」的右端基准从 lim 改成 i1（视野右沿，已按 lim
      *   钳过）—— 否则「显示全部」档 + 日期跳转（maxIndex = 数据末尾）时尾 500 条全在数据尾部，
      *   视野里一条结构线都取不到。详见函数内注释。
+     * ★ 2026-12-24：跨级别（如在 1 分图上看 5 分级别）时 evs 的 t0/t1 已由 _bosEvents 换算成
+     *   当前显示K下标（另带 lv0 / lv1 = 目标级别下标）。额外一道确认：目标级别那根突破K
+     *   必须已经收完（其覆盖的最后一根基K < baseLimit，即已播放）才画 —— 与 Pine 的
+     *   barstate.isconfirmed 同一口径；目标级别低于当前周期、事件塌成同一根显示K时，
+     *   线段至少给一根K宽，免得退化成零宽看不见。
      * 「隐藏指标」门帘一拉，BOS / CHoCH 跟着均线一起藏（它属于指标）。 */
     _bosDraw: function (pp) {
       if (this.hideIndicators) return 0;
@@ -1083,6 +1375,9 @@
       if (from < 0) from = 0;
       var ctx = this.ctx;
       var lw = clamp(Math.round(c.w || 1), 1, 10);
+      var lv = c.level || null;
+      var cap = this.baseLimit;
+      var capOn = (cap != null && isFinite(cap));
       var drawn = 0, lastStroke = '';
       ctx.save();
       ctx.beginPath();
@@ -1096,9 +1391,12 @@
       for (var i = from; i <= last; i++) {
         var ev = evs[i];
         if (ev.t1 > lim) continue;                // 兜底（二分已保证不越界）
+        /* 跨级别：目标级别那根突破K还没收完（它的最后一根基K尚未播放）⇒ 不画，不偷看未来 */
+        if (lv && ev.lv1 != null && capOn && !(lv.ends[ev.lv1] < cap)) continue;
         if (ev.t1 < i0 || ev.t0 > i1 + 1) continue;       // 不在视野里
         var x0 = this.x(ev.t0), x1 = this.x(ev.t1), yy = this.y(ev.p);
         if (!isFinite(x0) || !isFinite(x1) || !isFinite(yy)) continue;
+        if (ev.lv1 != null && ev.t1 === ev.t0) x1 = x0 + this.cw;   // 塌成同一根：至少画一根K宽
         var col = (ev.dir === 1) ? c.colBull : c.colBear;
         ctx.strokeStyle = col;
         ctx.setLineDash(ev.kind === 'bos' ? BOS_DASH : []);   // G228：BOS 虚线 / CHoCH 实线
@@ -1149,17 +1447,18 @@
 
       var pl = this.plot, pp = this.pricePane;
 
-      /* 交易日分割线（日期标在整块绘图区底部） */
+      /* 交易日分割线：竖线画在主图上，日期标在整块绘图区底部 */
       this._daySeparators(pl, pp);
       this._timeGrid(pl);
       this._priceGrid(pp);
-      /* 左侧留白：顶到可看边界时，边界左侧一律不画行情内容（K 线 / 持仓浮盈 / 画线），
+      /* 左侧留白：顶到可看边界时，边界左侧一律不画行情内容（K 线 / EMA / 持仓浮盈 / 画线），
        * 只保留坐标刻度，视觉上是一段干净的空白（不贴左缘）。 */
       var cut = this.leftCutX();
       if (cut > 0) { ctx.save(); ctx.beginPath(); ctx.rect(cut, 0, this.w - cut, this.h); ctx.clip(); }
       this._candles(pp);
       this._emaLine(pp);
-      this._bosDraw(pp);               // G224：BOS / CHoCH 结构线（画线与持仓之下）
+      this._zzDraw(pp);                // ZigZag 结构折线（叠在 K 线与均线之上、BOS / 画线之下）
+      this._bosDraw(pp);               // G224：BOS / CHoCH 结构线（压在均线之上、画线与持仓之下）
       if (this.overlaysRender) this.overlaysRender(ctx, this);
       if (this.drawingsRender) this.drawingsRender(ctx, this);
       if (cut > 0) ctx.restore();
@@ -1363,8 +1662,7 @@
       var i = clamp(Math.round(this.rewindIdx), 0, this.data.length - 1);
       var ctx = this.ctx;
       var x = Math.round(this.x(i)) + 0.5;      // +0.5 压在设备像素中心，1px 才不会发虚
-      var mp = this.pricePane;
-      var y0 = pl.y, y1 = mp.y + mp.h;
+      var y0 = pl.y, y1 = pl.y + pl.h;
       ctx.save();
       ctx.beginPath();
       ctx.rect(pl.x, 0, pl.w, this.h);
@@ -1400,7 +1698,7 @@
       ctx.beginPath(); ctx.moveTo(x, pl.y); ctx.lineTo(x, pl.y + pl.h); ctx.stroke();
       ctx.restore();
 
-      /* 数值标签：按主图价格轴报该处的价格读数 */
+      /* 数值标签：右轴按鼠标所在 y 换算成价格读数 */
       var lp = this.priceAt(m.y).toFixed(this.priceDigits);
       ctx.fillStyle = C.labelBg;
       var w = ctx.measureText(lp).width + 10;
