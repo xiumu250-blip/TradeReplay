@@ -564,6 +564,22 @@
       emaAdd: function () { return emaAdd(); },
       emaRemove: function (i) { return emaRemove(i); },
       emaReset: function () { return emaResetAll(); },
+      /* K 线快捷开关（2026-12-28）：左上角「K线」芯片，隐藏 K 线只显示指标。
+       * 与 indicatorsHidden 相互独立；落盘 kline_candles_v1，默认显示。 */
+      get candlesVisible() { return !!candlesOn; },
+      setCandlesVisible: function (v) { return candlesApply(v); },
+      reloadCandles: function () { return candlesLoad(); },
+      get klineQuick() {
+        var box = $('klineQuick');
+        return {
+          text: KLINE_QUICK_TEXT,
+          on: !!candlesOn,
+          cls: (box && box.className) ? String(box.className) : '',
+          icColor: ($('klineQuickIc') && $('klineQuickIc').style) ? String($('klineQuickIc').style.background || '') : ''
+        };
+      },
+      klineQuickToggle: function () { return klineQuickToggle(); },
+      klineQuickSync: function () { return klineQuickSync(); },
       /* 指标总开关（G125，2026-11-19）：面板顶部「隐藏 / 显示指标」那一键。
        * 只读状态 + 切换入口，与按钮走同一个 indHideApply，自动化不必模拟点击。
        * 它只翻渲染层门帘，不改各指标自己的开关；不落盘，刷新即恢复显示。 */
@@ -606,7 +622,7 @@
         var p = {}; p[key] = hex;
         return zzPatch({ col: p });
       },
-      /* ZigZag 快捷开关：左上角那颗 ZIG 芯片（与 EMA / B/C 同一套外壳与 API）。 */
+      /* ZigZag 快捷开关：左上角那颗 ZIG 芯片（与 EMA / K线 同一套外壳与 API）。 */
       get zigQuick() {
         var box = $('zigQuick');
         return {
@@ -621,7 +637,7 @@
       get theme() { return themeRead(); },
       themeDefaults: THEME_DEFAULTS,
       resetTheme: function () {
-        chart.resetColors(); setMotto(MOTTO_DEFAULT); themePersist(); requestRender();
+        chart.resetColors(); klineQuickSync(); setMotto(MOTTO_DEFAULT); themePersist(); requestRender();
         return themeRead();
       },
       get motto() { return mottoText; },
@@ -4818,7 +4834,7 @@
       : (chart.mouse ? chart.barAt(chart.mouse.x) : -1);
     if (idx < 0) idx = state.idx;
     var b = state.data[idx];
-    /* 图例里有三块 —— #legendText（本函数每帧重写的文本）与它左边的 EMA / ZIG 快捷开关芯片。
+    /* 图例里有四块 —— #legendText（本函数每帧重写的文本）与它左边的 K线 / EMA / ZIG 快捷开关芯片。
      * 只写文本容器，避免把芯片一起冲掉；旧结构 / 精简桩没有这个容器时退回 legend 本身。 */
     var lgBox = $('legendText') || $('legend');
     if (!b) { if (lastLegendHtml !== '') { lgBox.innerHTML = ''; lastLegendHtml = ''; } return; }
@@ -7798,6 +7814,64 @@
     return zzConf;
   }
 
+  /* ---------------- K线 快捷开关（2026-12-28）----------------
+   * 左上角第一颗「K线」芯片：一键隐藏 / 显示 K 线本体，用来只留指标看图。
+   * ★ 只翻渲染层 chart.showCandles（连带最新价标签），价格坐标 / 均线 / ZigZag /
+   *   画线 / 持仓 / 十字光标 / 回放一概不动 —— 与「隐藏指标」门帘完全独立。
+   * ★ 状态落盘 kline_candles_v1（默认显示），与 EMA / ZIG 芯片同一套手感，刷新后保持。 */
+  var CANDLES_KEY = 'kline_candles_v1';
+  var candlesOn = true;
+  var KLINE_QUICK_TEXT = 'K线';
+  function candlesLoad() {
+    var on = true;
+    try {
+      var raw = localStorage.getItem(CANDLES_KEY);
+      if (raw != null) {
+        var v = JSON.parse(raw);
+        if (typeof v === 'boolean') on = v;
+        else if (v && typeof v.on === 'boolean') on = v.on;
+      }
+    } catch (e) { }
+    candlesOn = on;
+    if (chart) chart.showCandles = candlesOn;
+    klineQuickSync();
+    return candlesOn;
+  }
+  function candlesApply(v) {
+    candlesOn = !!v;
+    if (chart) chart.showCandles = candlesOn;
+    klineQuickSync();
+    try { localStorage.setItem(CANDLES_KEY, JSON.stringify(candlesOn)); } catch (e) { }
+    requestRender();
+    return candlesOn;
+  }
+  function klineQuickSync() {
+    var on = !!candlesOn;
+    var box = $('klineQuick');
+    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
+    var tx = $('klineQuickTx');
+    if (tx && tx.textContent !== KLINE_QUICK_TEXT) tx.textContent = KLINE_QUICK_TEXT;
+    var ic = $('klineQuickIc');
+    if (ic && ic.style) {
+      /* 实体图标取当前 K 线上涨色（跟随「外观」配色），关掉清掉内联色退回暗灰 */
+      ic.style.background = (on && chart && chart.colors) ? chart.colors.up : '';
+    }
+    return on;
+  }
+  function klineQuickToggle() { return candlesApply(!candlesOn); }
+  var klineQuickBound = false;
+  function bindKlineQuick() {
+    candlesLoad();
+    if (klineQuickBound) return candlesOn;
+    klineQuickBound = true;
+    var btn = $('btnKlineQuick');
+    if (btn) btn.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      klineQuickToggle();
+    };
+    return candlesOn;
+  }
+
   /* ================= 指标面板（EMA 均线 + ZigZag 结构；其余指标已永久删除）=================
    * 入口只有一个：顶栏右上角的「指标」按钮（全屏时是工具栏那颗 #btnIndicatorFs）
    * → 图表右侧停靠面板 #indModal（.ind-dock，2026-12-24 起不再遮挡画布）。
@@ -8149,6 +8223,7 @@
     /* 每次把配置推给图表都顺手补一次门帘状态：万一 chart 实例被重建，
      * 「隐藏指标」不会因为丢了个字段就自己弹回来。 */
     chart.hideIndicators = indHidden;
+    chart.showCandles = candlesOn;
     /* 交叉点亮点（G223 起恒开）：chart 实例重建后也不会丢这个字段 */
     chart.showEmaCross = true;
   }
@@ -8466,6 +8541,7 @@
   }
 
   function bindIndicatorModal() {
+    bindKlineQuick();                           // 左上角 K线 快捷开关（含存档恢复与首屏回填）
     emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
     bindEmaQuick();                             // 左上角 EMA 快捷开关接上（含首屏回填）
     zzLoad();                                   // ZigZag 结构的配置（无档 = 出厂默认：关闭）
@@ -8613,6 +8689,7 @@
         emaAllApply(EMA_DEFAULTS.show);   // 出厂默认是「不显示」，恢复默认就该是关的
         zzResetAll();                 // ZigZag 回到出厂（关闭 + 默认 10 / 3 倍 ATR / 投影 / 显示折线 / 自动色）
         indHideApply(false);          // 「恢复默认」= 全部露出来，不能还原成一片空白
+        candlesApply(true);           // K 线一并放回（默认显示）
         syncEmaUI();
         toast('指标已恢复默认');
       };
@@ -8692,7 +8769,7 @@
       if (!v) continue;
       cols[s] = v; hasCol = true;
     }
-    if (hasCol) chart.setColors(cols);
+    if (hasCol) { chart.setColors(cols); klineQuickSync(); }
     if (patch.motto != null) setMotto(patch.motto);
     themePersist();
     requestRender();

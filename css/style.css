@@ -245,17 +245,23 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    的亮色加粗；这里只补一句不换行 —— 否则窗口一窄就断成「高 3598.83」/「低 3550.21」两行。 */
 .legend .lg-hl{white-space:nowrap;}
 
-/* ---- 图例里的快捷开关芯片（EMA / ZIG）----
+/* ---- 图例里的快捷开关芯片（K线 / EMA / ZIG）----
    ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
      所以这里必须把 .lg-chip 重新打开 auto —— 否则芯片根本点不到。
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
 .legend .lg-chip{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
+/* 三颗芯片紧挨（负 margin 把 9px 的 flex gap 收到 4px），文本与芯片之间仍留正常 9px。 */
+.legend .lg-ema{margin-left:-5px;}
+.legend .lg-zig{margin-left:-5px;}
+/* K线 芯片（#klineQuick，2026-12-28）：图标是一根带影线的小蜡烛 ——
+   实体色由 JS 按当前 K 线上涨色写内联 background（关掉清掉退回暗灰），影线用 currentColor。 */
+.lg-kline .lg-chip-ic{position:relative;width:4px;height:10px;background:currentColor;}
+.lg-kline .lg-chip-ic::after{content:'';position:absolute;left:50%;top:-3px;width:1px;height:16px;background:currentColor;transform:translateX(-50%);opacity:.65;}
 /* EMA 芯片（#emaQuick）：图标颜色由 JS 按第一条均线的颜色写内联 background（关掉时清掉退回暗灰）；
    外壳是通用 .lg-chip，位置 / 指针事件沿用同一套规则。 */
 .lg-ema .lg-chip-ic{background:currentColor;}
-/* ZIG 芯片（2026-12-25 加回）：紧挨 EMA 之后，间距收紧 5px；图标取折线实际生效色（JS 写内联色，关掉清掉退回暗灰） */
-.legend .lg-zig{margin-left:-5px;}
+/* ZIG 芯片（2026-12-25 加回）：图标取折线实际生效色（JS 写内联色，关掉清掉退回暗灰） */
 .lg-zig .lg-chip-ic{background:currentColor;}
 .lg-chip-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;

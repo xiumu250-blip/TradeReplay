@@ -159,6 +159,11 @@
      * 所以「隐藏 → 再点一下」能原样回来，用户不必重新勾一遍。
      * 状态只活在内存里（app 侧 indHidden），刷新页面即恢复显示。 */
     this.hideIndicators = false;
+    /* K 线本体的渲染层开关（2026-12-28）：左上角「K线」芯片直接翻它。
+     * 隐藏后只剩指标 / 画线 / 网格 / 十字光标，价格坐标与回放逻辑一概不动；
+     * 最新价标签随 K 线一起隐藏（它标的是当前那根 K 线的收盘价）。
+     * 与 hideIndicators 完全独立：一个管 K 线，一个管指标，互不牵连。 */
+    this.showCandles = true;
     /* 均线交叉点亮点（2026-11-21 需求）：两条不同均线相交的位置画一个小亮点。
      * 纯装饰层 —— 均线怎么算、K 线怎么画一概不动，只是「多描几笔」。
      * 与 hideIndicators 是 AND 关系：门帘一拉，亮点跟着均线一起消失（它属于指标）。 */
@@ -1334,13 +1339,13 @@
        * 只保留坐标刻度，视觉上是一段干净的空白（不贴左缘）。 */
       var cut = this.leftCutX();
       if (cut > 0) { ctx.save(); ctx.beginPath(); ctx.rect(cut, 0, this.w - cut, this.h); ctx.clip(); }
-      this._candles(pp);
+      if (this.showCandles) this._candles(pp);
       this._emaLine(pp);
       this._zzDraw(pp);                // ZigZag 结构折线（叠在 K 线与均线之上、画线之下）
       if (this.overlaysRender) this.overlaysRender(ctx, this);
       if (this.drawingsRender) this.drawingsRender(ctx, this);
       if (cut > 0) ctx.restore();
-      this._nowLine(pl);
+      if (this.showCandles) this._nowLine(pl);
       if (this.mouse) this._crosshair(pl);
       /* 回退竖线（G161）：画在十字光标之后 —— 回退态下 app 会把 this.mouse 置空，
        * 两者本来也不会同时出现；放在这里是为了让它永远压在行情与画线之上。 */
