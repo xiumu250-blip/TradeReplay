@@ -252,7 +252,8 @@
       drawBoxSel(ctx, c);
     };
     chart.overlaysRender = drawOverlays;
-    /* 画线层的「右侧轴栏价位标签」（G150，2026-11-24）：选中水平射线时在价格轴上标出它的价位。
+    /* 画线层的「右侧轴栏价位标签」（G150，2026-11-24；2026-12-27 改为交互即显示）：
+     * 悬停 / 选中 / 拖动水平射线时（不论是否锁定）在价格轴上标出它的价位。
      * 由 chart 在**十字光标之后**回调 —— 点中这条线的那一刻光标正停在同一价位上，
      * 两个标签会重叠，压在下面就会被光标标签盖住（要读的是这条线自己的价格）。 */
     chart.axisTagRender = function (ctx, c) { drawings.axisTag(ctx, c); };
@@ -269,7 +270,7 @@
     bindHist();
     bindHistWipe();
     bindFibModal();
-    bindIndicatorModal();    // 顶栏「指标」面板（BOS / CHoCH 的参数 / 颜色 / 色卡）+ 已保存配置的恢复
+    bindIndicatorModal();    // 顶栏「指标」面板（EMA 均线的参数 / 颜色 / 色卡）+ 已保存配置的恢复
     bindThemeModal();        // 顶栏「外观」面板（背景 / K 线实体 / 边框 / 影线 / 座右铭）+ 已保存配色的恢复
     bindKeys();
     bindMouseSideButton();   // 鼠标侧前键 = 测量（该工具没有工具栏按钮，侧键是唯一入口）
@@ -570,8 +571,8 @@
       setIndicatorsHidden: function (v) { return indHideApply(v); },
       /* 指标面板的折叠状态（自动化不必去猜 DOM 的 aria-expanded）：
        * 读写都走面板用的那两个函数，所以程序化操作与手点完全同一条路径。
-       * 面板三组：EMA 均线 + ZigZag 结构 + BOS / CHoCH（MACD 已永久删除）。 */
-      get indFoldState() { return { ema: indFold.ema, zig: indFold.zig, bos: indFold.bos }; },
+       * 面板两组：EMA 均线 + ZigZag 结构（RSI / MACD 等其余指标均已永久删除）。 */
+      get indFoldState() { return { ema: indFold.ema, zig: indFold.zig }; },
       setIndFold: function (key, open) { return indFoldApply(key, open); },
       get emaAllVisible() { return emaAllOn; },
       setEmaAllVisible: function (v) { return emaAllApply(v); },
@@ -590,30 +591,11 @@
       },
       emaQuickToggle: function () { return emaQuickToggle(); },
       emaQuickSync: function () { return emaQuickSync(); },
-      /* BOS / CHoCH 结构突破（G224，2026-12-22）：配置读写 + 当前结构事件（自动化据此核对线与条数）。 */
-      bosConfig: function () { return bosRead(); },
-      setBosConfig: function (patch) { return bosPatch(patch || {}); },
-      reloadBos: function () { return bosLoad(); },
-      bosReset: function () { return bosResetAll(); },
-      get bosEvents() { return (chart && chart._bosEvents) ? chart._bosEvents().slice() : []; },
-      /* 左上角 B/C 快捷芯片（G229，2026-12-23）：读出芯片**当前呈现的状态**（文案 / 亮暗），
-       * 动作走与手点芯片同一条 bosPatch({ on }) 通道（落盘 / 推图 / 面板回填一次不少）。 */
-      get bcQuick() {
-        var box = $('bcQuick'), tx = $('bcQuickTx');
-        var on = !!(bosCfg && bosCfg.on);
-        return {
-          text: BC_QUICK_TEXT, on: on,
-          cls: (box && box.className) ? String(box.className) : '',
-          tx: tx ? String(tx.textContent || '') : ''
-        };
-      },
-      bcQuickToggle: function () { return bcQuickToggle(); },
-      bcQuickSync: function () { return bcQuickSync(); },
       /* ZigZag 结构（2026-12-25 按用户要求加回）：配置读写 + 重读存档 + 单键改色 / 改值；
        * 与面板走同一条 zzPatch 通道（即时生效 / 落盘 / 回填一次不少）。 */
       get zigzagConfig() {
         return {
-          on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+          on: zzConf.on, depth: zzConf.depth, atrMul: zzConf.atrMul,
           project: zzConf.project, show: zzConf.show,
           col: zzColNorm(zzConf.col)
         };
@@ -885,13 +867,8 @@
      * 实时合成的当前桶位于数据中段），缓存作废重算；正好是最后一张时由 chart 侧
      * 原地撤销 / 重算那一个候选，不用整段重建。 */
     if (chart && chart._zzCache && modK >= 0) {
-      if (!(state.dayScope !== 'all' && modK === state.idx)) chart._zzCache = null;
+      if (!(state.dayScope !== 'all' && modK === state.idx)) { chart._zzCache = null; if (chart._atrReset) chart._atrReset(); }
     }
-    /* G224：BOS / CHoCH 结构线也只在「已确认的 K」上推进 —— 当前周期桶没走完时，前沿那根是实时合成的
-     * 未收盘 K，状态机不许拿它当突破 K（与 Pine 的 barstate.isconfirmed 同一口径；
-     * 闭合序列走 state.fullData，这里只给「最远能画到哪一根」）。 */
-    syncChartBaseLimit();
-    if (chart) chart.bosLimit = (state.capIdx >= 0 && state.capIdx === state.idx) ? state.idx - 1 : Infinity;
   }
   /* 均线的「已播放边界」（2026-11-13）：跨级别均线取值时必须按已播放的基K根数钳制，
    * 否则那根「未走完」的显示K线会取到未来目标K线的 EMA —— 等于偷看行情。
@@ -953,7 +930,6 @@
     applyCapAtCurrent();              // idx / startIdx 就绪（mul=1 无封顶）
     chart.setData(state.data);
     emaRefresh();                          // 换了数据：每条均线按自己的级别重算（2026-11-13）
-    bosRefresh();                          // G224：BOS / CHoCH 结构事件跟着新数据重算（闭合K线 = state.fullData）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.limitAnchor = state.startIdx;   // 可查看下限锚定回放起点（见 syncChart 注释）
     chart.resetPriceZoom();
@@ -1010,7 +986,6 @@
     remapDrawings(oldFull, prevMul);
     chart.setData(state.data);
     emaRefresh();                          // 切了周期：「跟随当前周期」的那几条要按新周期重算
-    bosRefresh();                          // G224：BOS / CHoCH 也按新周期重算（它读的就是当前周期的闭合K线）
     chart.pointUnit = 1;                   // 点数单位：全标的统一 1 点 = 1 个价格单位
     chart.cw = prevCw;                     // 保住用户的横向缩放（setData 会重置为 9）
     chart.resetPriceZoom();
@@ -1388,7 +1363,7 @@
   /* 按需加载时下拉框要能先显示条目/悬停标题，所以标签在这里留一份（必须与 data/*.js 里的 label 一致，
    * G25 段有断言比对） */
   var DS_LABELS = {
-    XAU: 'XAU · 黄金 1分 2024-2026'
+    XAU: 'XAU · 黄金 1分 2025-2026'
   };
   function lazyDataOn() { return !!window.__KLINE_LAZY_DATA__; }
   /* 已注入脚本的等待队列：连点两次切同一个标的只注入一次 */
@@ -4843,7 +4818,7 @@
       : (chart.mouse ? chart.barAt(chart.mouse.x) : -1);
     if (idx < 0) idx = state.idx;
     var b = state.data[idx];
-    /* 图例里有两块 —— #legendText（本函数每帧重写的文本）与它左边的 B/C 快捷开关。
+    /* 图例里有三块 —— #legendText（本函数每帧重写的文本）与它左边的 EMA / ZIG 快捷开关芯片。
      * 只写文本容器，避免把芯片一起冲掉；旧结构 / 精简桩没有这个容器时退回 legend 本身。 */
     var lgBox = $('legendText') || $('legend');
     if (!b) { if (lastLegendHtml !== '') { lgBox.innerHTML = ''; lastLegendHtml = ''; } return; }
@@ -7689,7 +7664,7 @@
    *
    * 参数与官方输入一一对应（名字保持英文语义，中文面板里配中文标签）：
    *   depth   = Pivot legs（10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根
-   *   dev     = Price deviation for reversals %（5）—— 反向走出这么多百分比才算反转
+   *   atrMul  = ATR 倍数阈值（3）—— 反向走出 atrMul × ATR(14) 才算反转（不再用百分比）
    *   project = Calculate projected pivots（true）—— 未确认的候选点用虚线投影过去
    *   show    = 显示折线本身（true）—— 关掉就只剩投影虚线
    *
@@ -7697,14 +7672,14 @@
    *   2026-12-01 G184 用户明确「移除该指标中的全部文字内容或文字标注」。
    * ★ 只有一个色槽 zig（折线），空串＝自动跟当前文字色。
    * 存档键仍是 kline_zigzag_v1：老档里的 len / fib / msb / bull / bear 全当陌生键丢掉，
-   *   depth / dev 缺省补官方默认（10 / 5）—— 升级后不会因为读不到参数就画不出来。
+   *   depth / atrMul 缺省补默认（10 / 3）—— 老档里的 dev（百分比）不再使用，直接回落默认倍数。
    * ★ 默认**关**：加的是能力不是占地 —— 关着时主图与从前逐像素一致。 */
   var ZZ_KEY = 'kline_zigzag_v1';
-  var ZZ_DEFAULTS = { on: false, depth: 10, dev: 5, project: true, show: true };
+  var ZZ_DEFAULTS = { on: false, depth: 10, atrMul: 3, project: true, show: true };
   /* depth：官方 minval=2，上限与本应用其它指标同档取 200 */
   var ZZ_DEPTH_MIN = 2, ZZ_DEPTH_MAX = 200;
-  /* dev：官方 input.float(5.0, "Price deviation for reversals (%)", 0.00001, 100.0, 0.5) */
-  var ZZ_DEV_MIN = 0.00001, ZZ_DEV_MAX = 100;
+  /* atrMul：ATR(14) 倍数，0.1~100，两位小数 */
+  var ZZ_ATR_MIN = 0.1, ZZ_ATR_MAX = 100, ZZ_ATR_DEF = 3;
   var ZZ_COL_DEFAULTS = { zig: '' };
   var ZZ_COL_KEYS = ['zig'];
   var ZZ_COL_INPUTS = { zig: 'colZigLine' };
@@ -7720,7 +7695,7 @@
     return out;
   }
   var zzConf = {
-    on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
+    on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, atrMul: ZZ_DEFAULTS.atrMul,
     project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
     col: { zig: '' }
   };
@@ -7729,16 +7704,16 @@
     if (!isFinite(n)) return def;
     return clampNum(n, min, max);
   }
-  /* dev 保留到 5 位小数（官方下限就是 0.00001，收得太狠会让下限失效） */
-  function zzDev(v, def) {
+  /* ATR 倍数保留两位小数 */
+  function zzAtrMul(v, def) {
     var n = Number(v);
     if (!isFinite(n)) return def;
-    return Math.round(clampNum(n, ZZ_DEV_MIN, ZZ_DEV_MAX) * 100000) / 100000;
+    return Math.round(clampNum(n, ZZ_ATR_MIN, ZZ_ATR_MAX) * 100) / 100;
   }
   function zzApply() {
     if (!chart || !chart.setZigZag) return zzConf;
     chart.setZigZag({
-      on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+      on: zzConf.on, depth: zzConf.depth, atrMul: zzConf.atrMul,
       project: zzConf.project, show: zzConf.show,
       col: zzConf.col                     // 传副本语义：chart 侧自己拷进 zz.col，不共享引用
     });
@@ -7748,7 +7723,7 @@
   function zzPersist() {
     try {
       localStorage.setItem(ZZ_KEY, JSON.stringify({
-        on: zzConf.on, depth: zzConf.depth, dev: zzConf.dev,
+        on: zzConf.on, depth: zzConf.depth, atrMul: zzConf.atrMul,
         project: zzConf.project, show: zzConf.show, col: zzConf.col
       }));
     } catch (e) { }
@@ -7761,10 +7736,10 @@
     if (!o || typeof o !== 'object') o = {};
     zzConf = {
       on: (typeof o.on === 'boolean') ? o.on : ZZ_DEFAULTS.on,
-      /* G186：老档（G183~G185）里没有 depth / dev —— 它们是另一套语义（len 是窗口、fib 是复核），
-       *   不硬映射，直接补官方默认 10 / 5。 */
+      /* 老档里的 dev（百分比）不映射到 ATR 倍数，直接补新默认 3；
+       *   G186 更老的档里没有 depth / atrMul，depth 补 10。 */
       depth: zzInt(o.depth, ZZ_DEFAULTS.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX),
-      dev: zzDev(o.dev, ZZ_DEFAULTS.dev),
+      atrMul: zzAtrMul(o.atrMul, ZZ_DEFAULTS.atrMul),
       project: (typeof o.project === 'boolean') ? o.project : ZZ_DEFAULTS.project,
       show: (typeof o.show === 'boolean') ? o.show : ZZ_DEFAULTS.show,
       col: zzColNorm(o.col)
@@ -7772,14 +7747,14 @@
     zzApply();
     return zzConf;
   }
-  /* 改一项：即时生效 + 立刻落盘 + 控件回填（与 emaPatch / bosPatch 同一套手感） */
+  /* 改一项：即时生效 + 立刻落盘 + 控件回填（与 emaPatch 同一套手感） */
   function zzPatch(patch) {
     if (!patch) return zzConf;
     if (patch.on != null) zzConf.on = !!patch.on;
     if (patch.show != null) zzConf.show = !!patch.show;
     if (patch.project != null) zzConf.project = !!patch.project;
     if (patch.depth != null) zzConf.depth = zzInt(patch.depth, zzConf.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX);
-    if (patch.dev != null) zzConf.dev = zzDev(patch.dev, zzConf.dev);
+    if (patch.atrMul != null) zzConf.atrMul = zzAtrMul(patch.atrMul, zzConf.atrMul);
     if (patch.col && typeof patch.col === 'object') {
       /* 只合并**传进来的那几个键**，其余原样（改一个色不能把别的重置） */
       var merged = {};
@@ -7799,7 +7774,7 @@
     if ($('chkZigShow')) $('chkZigShow').checked = !!zzConf.show;
     if ($('chkZigProj')) $('chkZigProj').checked = !!zzConf.project;
     if ($('inpZigDepth')) $('inpZigDepth').value = String(zzConf.depth);
-    if ($('inpZigDev')) $('inpZigDev').value = String(zzConf.dev);
+    if ($('inpZigAtr')) $('inpZigAtr').value = String(zzConf.atrMul);
     for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
       var ck = ZZ_COL_KEYS[ci], el = $(ZZ_COL_INPUTS[ck]);
       if (!el) continue;
@@ -7813,7 +7788,7 @@
   }
   function zzResetAll() {
     zzConf = {
-      on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, dev: ZZ_DEFAULTS.dev,
+      on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, atrMul: ZZ_DEFAULTS.atrMul,
       project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
       col: zzColNorm(ZZ_COL_DEFAULTS)
     };
@@ -7823,12 +7798,12 @@
     return zzConf;
   }
 
-  /* ================= 指标面板（EMA 均线 + ZigZag 结构 + BOS / CHoCH；MACD 已永久删除）=================
+  /* ================= 指标面板（EMA 均线 + ZigZag 结构；其余指标已永久删除）=================
    * 入口只有一个：顶栏右上角的「指标」按钮（全屏时是工具栏那颗 #btnIndicatorFs）
    * → 图表右侧停靠面板 #indModal（.ind-dock，2026-12-24 起不再遮挡画布）。
-   * 三组：EMA 均线 + ZigZag 结构 + BOS / CHoCH 结构突破（RSI / MACD 均已删除，不占任何分组）。
+   * 两组：EMA 均线 + ZigZag 结构（RSI / MACD 等其余指标均已删除，不占任何分组）。
    *   · EMA 均线每一项都即时生效并立刻写进 'kline_ema_v1'，下次打开自动恢复；
-   *   · BOS / CHoCH 每一项都即时生效并立刻写进 'kline_bos_v1'。
+   *   · ZigZag 每一项都即时生效并立刻写进 'kline_zigzag_v1'。
    * 读取时只认白名单字段、非法值一律回落默认，坏档不会把图表弄坏。
    * 每行颜色用原生取色控件（点开是方格调色板），值写进 it.color 一个字段。 */
 
@@ -7948,8 +7923,8 @@
 
   /* ---------------- 分组折叠 + 均线总开关（2026-11-27，G162）----------------
    * 面板改版的三件事，都只影响「面板怎么摆」，不碰任何指标的计算与存档：
-   *  ① **折叠**：EMA / ZigZag / BOS 三组组头各有一颗 V 形箭头，点它收起 / 展开参数区。
-   *     ★ 默认**全部收起** —— 打开面板先看到「EMA 均线 / BOS / CHoCH [开关]」两行，
+   *  ① **折叠**：EMA / ZigZag 两组组头各有一颗 V 形箭头，点它收起 / 展开参数区。
+   *     ★ 默认**全部收起** —— 打开面板先看到「EMA 均线 / ZigZag 结构 [开关]」两行，
    *     而不是一屏控件。收起只是**收纳**：值全在内存与存档里，收起时照样生效。
    *  ② **开关**：组头右侧那颗拨动开关控制本组指标在图上显不显示。
    *     「收起」是收纳、「开关」是门帘，两者互不干扰 —— 收着也能拨。
@@ -7957,7 +7932,7 @@
    *     拨回来只恢复当时开着的那几条 —— 不是「全开」。
    * ★ 折叠状态只存内存（不落盘、不新增存档键）：刷新页面回到「全部收起」这个默认态，
    *   既符合「默认收起」，也不会因为上次展开过就在下次顶着一屏控件。 */
-  var indFold = { ema: false, zig: false, bos: false };   // false = 收起（默认态；三组都默认收起）
+  var indFold = { ema: false, zig: false };   // false = 收起（默认态；两组都默认收起）
   /* ★ 2026-11-30（G178 第二轮）：初值由 true 改成 false —— 出厂就是「一条均线都没显示」，
    *   面板组头那颗总闸、左上角 EMA 芯片、图上的线三处状态一致，不再出现
    *   「开关亮着但图上什么都没有」这种看着像没生效的样子。
@@ -7967,8 +7942,7 @@
   /* 一组折叠的 DOM 句柄表（key → [按钮 id, 正文 id]） */
   var IND_FOLD_IDS = {
     ema: ['btnFoldEma', 'bodyEma'],
-    zig: ['btnFoldZig', 'bodyZig'],
-    bos: ['btnFoldBos', 'bodyBos']
+    zig: ['btnFoldZig', 'bodyZig']
   };
   function indFoldApply(key, open) {
     var ids = IND_FOLD_IDS[key];
@@ -7988,7 +7962,6 @@
   function syncIndFoldUI() {
     indFoldApply('ema', indFold.ema);
     indFoldApply('zig', indFold.zig);
-    indFoldApply('bos', indFold.bos);
   }
   /* 均线总开关：只改「推给图表时那条线 on 不 on」，模型里的 on 一个不动 */
   function emaAllApply(v) {
@@ -8078,241 +8051,6 @@
    * ★ G223（2026-12-22）：用户「均线交叉和十字光标保持常开，不需要作为可选项出现」
    *   ⇒ 面板开关、kline_ema_cross_v1 存档、切换函数整套撤掉，亮点**恒开**
    *   （emaPushToChart 里恒写 chart.showEmaCross = true；「隐藏指标」门帘照旧连带盖住）。 */
-  /* ================= BOS / CHoCH 结构突破（2026-12-22 G224） =================
-   * 用户原话：「删掉MSS结构转变指标，将这个指标添加到我的网站」+ Pine v6 源码「BOS & CHoCH」。
-   * 计算与绘制全在 chart.js（_bosBuild / _bosEvents / _bosDraw），这里只管「配置 + 面板 + 存档」。
-   * 判定口径与 Pine 逐条对应（详见 chart.js 里的长注释）；Pine 的 alert() / alertcondition()
-   * 没有搬 —— 本站没有提醒系统。
-   * 存档键 'kline_bos_v1'；出厂默认 on:false（不自动往主图上铺线，面板拨开即用）。 */
-  var BOS_KEY = 'kline_bos_v1';
-  var BOS_DEFAULTS = {
-    on: false,                        // 组头总开关
-    piv: 5,                           // 摆动点左右长度（1~50，Pine 的 length）
-    lbl: true,                        // 显示 BOS / CHoCH 文字标签（Pine 的 showLabels）
-    colBull: '#f77c80', colBear: '#42bda8',
-    w: 1,                             // 线宽（1~10；Pine 固定 width = 1）
-    /* 2026-12-24：级别（0 = 跟随当前周期；正数 = 固定按该级别（绝对毫秒）的 K 线判定）——
-     * 与均线的「级别」同一口径：如 1 分钟图选 5 分（300000）= 在五分钟 K 线上判 BOS / CHoCH，
-     * 结构线换算到 1 分钟坐标画出。 */
-    ms: 0
-  };
-  var bosCfg = null;                  // 当前生效配置（bosLoad 之前为 null ⇒ bosRead 回落默认）
-  function bosIntOf(v, a, b, d) { return isFinite(v) ? clampNum(Math.round(Number(v)), a, b) : d; }
-  function bosNorm(o) {
-    o = (o && typeof o === 'object') ? o : {};
-    return {
-      on: (typeof o.on === 'boolean') ? o.on : BOS_DEFAULTS.on,
-      piv: bosIntOf(o.piv, 1, 50, BOS_DEFAULTS.piv),
-      lbl: (typeof o.lbl === 'boolean') ? o.lbl : BOS_DEFAULTS.lbl,
-      colBull: normHex(o.colBull, BOS_DEFAULTS.colBull),
-      colBear: normHex(o.colBear, BOS_DEFAULTS.colBear),
-      w: bosIntOf(o.w, 1, 10, BOS_DEFAULTS.w),
-      ms: (isFinite(o.ms) && o.ms > 0) ? Math.round(Number(o.ms)) : 0
-    };
-  }
-  function bosRead() {
-    if (!bosCfg) bosCfg = bosNorm(null);
-    var o = {}, k;
-    for (k in bosCfg) o[k] = bosCfg[k];
-    return o;
-  }
-  function bosPersist() {
-    try { localStorage.setItem(BOS_KEY, JSON.stringify(bosRead())); } catch (e) { }
-  }
-  /* ---------------- BOS / CHoCH 跨级别（2026-12-24）----------------
-   * 用户原话：「能不能实现在一分钟图表上显示五分钟级别的choch」。
-   * 与均线的「级别」同一套口径：
-   *   · ms = 0（当前周期）或换算后的倍数恰好等于当前图表周期 ⇒ 不跨级（原路径逐字不变）；
-   *   · ms > 0 且目标级别 ≠ 当前周期 ⇒ 把基础K自然聚合到目标级别（与均线共用同一份聚合缓存），
-   *     用同一份 Pine 口径（chart._bosBuild）在目标级别 K 线上判定 BOS / CHoCH，
-   *     再由 chart 把每条事件换算成当前图表显示K坐标画出来。
-   * 缓存：聚合 K 线在 emaCacheBars（换数据整层作废）；目标级别的 starts/ends 在 bosCacheSeq。 */
-  var bosCacheSeq = {};          // 'm倍数' → { mul, ms, bars, starts, ends }
-  var bosCacheRaw = null;        // 缓存绑定的原始数据（换了就整层作废）
-  function bosCacheReset() { bosCacheSeq = {}; bosCacheRaw = null; }
-  function bosSeqFor(m) {
-    emaCacheEnsure();            // 聚合 K 线缓存先按 rawData 校验
-    if (bosCacheRaw !== state.rawData) { bosCacheSeq = {}; bosCacheRaw = state.rawData; }
-    var key = 'm' + m;
-    if (bosCacheSeq[key]) return bosCacheSeq[key];
-    var bars = emaTargetBars(m);
-    var n = bars.length, starts = new Array(n), ends = new Array(n);
-    for (var i = 0; i < n; i++) {
-      starts[i] = (bars[i]._s != null) ? bars[i]._s : i;            // 第 i 根目标K覆盖的第一根基K
-      ends[i] = ((bars[i]._e != null) ? bars[i]._e : i + 1) - 1;     // 覆盖的最后一根基K（含）
-    }
-    var out = { mul: m, ms: m * (state.baseKInterval || 0), bars: bars, starts: starts, ends: ends };
-    bosCacheSeq[key] = out;
-    return out;
-  }
-  /* 配置里的级别 → 给 chart 的跨级别数据；null = 按当前周期（走原来的同级路径） */
-  function bosLevelFor(c) {
-    if (!c || !c.ms) return null;
-    var base = state.baseKInterval || 0;
-    if (!base) return null;
-    var m = Math.round(c.ms / base);
-    if (!(m > 0) || m === state.periodMul) return null;
-    if (!state.rawData || !state.rawData.length) return null;
-    return bosSeqFor(m);
-  }
-  /* 推给图表：配置 + 数据源（当前周期的闭合 K 线 state.fullData）+ 已确认边界 +（可选）跨级别数据 */
-  function bosPushToChart() {
-    if (!chart || !chart.setBOS) return;
-    var c = bosRead();
-    chart.setBOS({
-      on: c.on, piv: c.piv, lbl: c.lbl, colBull: c.colBull, colBear: c.colBear, w: c.w,
-      level: bosLevelFor(c)             // null = 当前周期；对象 = 跨级别（目标级别的聚合K线 + 基础区间）
-    });
-    chart.bosBars = (state && state.fullData && state.fullData.length) ? state.fullData : chart.data;
-    chart.bosLimit = (state && state.capIdx >= 0 && state.capIdx === state.idx) ? state.idx - 1 : Infinity;
-  }
-  function bosLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(BOS_KEY); } catch (e) { }
-    var o = null;
-    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    bosCfg = bosNorm(o);                // 没档 / 坏档 → 出厂默认（on:false）
-    bosPushToChart();
-    syncBosUI();
-    return bosRead();
-  }
-  function bosPatch(patch) {
-    if (!patch || typeof patch !== 'object') return bosRead();
-    var c = bosRead(), k;
-    for (k in patch) { if (Object.prototype.hasOwnProperty.call(BOS_DEFAULTS, k)) c[k] = patch[k]; }
-    bosCfg = bosNorm(c);
-    bosPushToChart();
-    bosPersist();
-    syncBosUI();
-    requestRender();
-    return bosRead();
-  }
-  function bosResetAll() {
-    bosCfg = bosNorm(null);
-    bosPushToChart();
-    bosPersist();
-    syncBosUI();
-    requestRender();
-    return bosRead();
-  }
-  /* 级别下拉的选项：当前周期 + 不低于当前图表周期的各档（与均线同一张档位表）。
-   * 低于当前周期的级别在显示K上会塌成同一根（零宽线），不提供；
-   * 存档里已有的旧值由 fillBosLevel 补一个 option 保留显示，不让控件与内存分叉。 */
-  function bosLevelOpts() {
-    var cur = (state.baseKInterval || 0) * Math.max(1, state.periodMul || 1);
-    var opts = [{ ms: 0, label: '当前周期' }];
-    var all = emaLevelOpts();
-    for (var i = 1; i < all.length; i++) {
-      if (cur > 0 && all[i].ms < cur) continue;
-      opts.push(all[i]);
-    }
-    return opts;
-  }
-  function fillBosLevel(sel, ms) {
-    if (!sel) return;
-    var opts = bosLevelOpts();
-    var html = '', has = false;
-    for (var i = 0; i < opts.length; i++) {
-      if (opts[i].ms === ms) has = true;
-      html += '<option value="' + opts[i].ms + '">' + opts[i].label + '</option>';
-    }
-    sel.innerHTML = html;
-    if (!has && ms > 0) {
-      var extra = window.document.createElement('option');
-      extra.value = String(ms);
-      extra.textContent = DataUtil.periodText(ms);
-      sel.appendChild(extra);
-    }
-    sel.value = String(ms || 0);
-  }
-  /* 控件回填（打开面板 / 改完 / 恢复默认 / 读档后都走这里）；返回总开关是否打开 */
-  function syncBosUI() {
-    if (!bosCfg) { bcQuickSync(); return 0; }
-    if ($('chkBosOn')) $('chkBosOn').checked = !!bosCfg.on;
-    if ($('chkBosLbl')) $('chkBosLbl').checked = !!bosCfg.lbl;
-    if ($('inpBosPiv')) $('inpBosPiv').value = String(bosCfg.piv);
-    if ($('inpBosW')) $('inpBosW').value = String(bosCfg.w);
-    if ($('selBosMul')) fillBosLevel($('selBosMul'), bosCfg.ms || 0);
-    if ($('colBosBull')) $('colBosBull').value = bosCfg.colBull;
-    if ($('colBosBear')) $('colBosBear').value = bosCfg.colBear;
-    bcQuickSync();                        // G229：左上角 B/C 芯片亮暗跟着总开关走
-    return bosCfg.on ? 1 : 0;
-  }
-
-  /* ---------------- 图表左上角 BOS / CHoCH 快捷开关（G229，2026-12-23）----------------
-   * 用户原话：「在左上角为bos/choch提供快捷开关，名称为B/C」。
-   * 图例行首挂快捷芯片 #bcQuick（外壳 lg-chip lg-bc），文案恒为「B/C」，
-   * 只有一个动作：把 BOS / CHoCH 总开关（bosCfg.on）翻一下 —— 直接走 bosPatch({ on })，
-   * 与面板 BOS 组 #chkBosOn 是同一条通道（推图 / 落盘 kline_bos_v1 / 面板回填一次不少）。
-   * 参数（摆动长度 / 线宽 / 两色 / 标签）仍回指标面板调，这颗芯片不掺和；关闭后点它恢复的是
-   * 当时那套参数（存档原样保留）。 */
-  var BC_QUICK_TEXT = 'B/C';
-  function bcQuickSync() {
-    var on = !!(bosCfg && bosCfg.on);
-    var box = $('bcQuick'), tx = $('bcQuickTx');
-    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
-    if (tx && tx.textContent !== BC_QUICK_TEXT) tx.textContent = BC_QUICK_TEXT;
-    return on;
-  }
-  function bcQuickToggle() {
-    return !!bosPatch({ on: !(bosCfg && bosCfg.on) }).on;
-  }
-  var bcQuickBound = false;
-  function bindBcQuick() {
-    bcQuickSync();                                  // 首屏先把芯片与模型对齐
-    if (bcQuickBound) return !!(bosCfg && bosCfg.on);
-    bcQuickBound = true;
-    var main = $('btnBcQuick');
-    if (main) main.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      bcQuickToggle();
-    };
-    return !!(bosCfg && bosCfg.on);
-  }
-  /* ---------------- ZigZag 快捷开关：左上角那颗 ZIG 芯片（G184，2026-12-01）----------------
-   * 用户原话：「为该指标在图表左上角添加快捷开关，开关文字只显示 ZIG，不要显示指标全称或额外说明」。
-   * ⇒ 与 EMA 芯片（G171b）**同一套外壳、同一套手感**，区别只有三处：
-   *   ① 文案恒为 'ZIG'（不报条数、不写「ZigZag 结构」全称、不加任何说明文字）；
-   *   ② 图标取 ZigZag 折线**当前实际生效色**（留空自动时就是主题文字色，与图上那条线同色）；
-   *   ③ 它只管 zzConf.on 一个布尔（与面板组头那颗开关是同一个值、同一条 zzPatch 通道）。
-   * ★ 不新增模型字段、不新增存档键：状态仍然只有 zzConf.on 一份，落盘仍走 kline_zigzag_v1。
-   * ★ 「隐藏指标」门帘（chart.hideIndicators）不归它管：那颗是整组临时盖住，芯片反映的是 on。 */
-  var ZIG_QUICK_TEXT = 'ZIG';
-  function zigQuickSync() {
-    var on = !!zzConf.on;
-    var box = $('zigQuick');
-    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
-    var tx = $('zigQuickTx');
-    if (tx && tx.textContent !== ZIG_QUICK_TEXT) tx.textContent = ZIG_QUICK_TEXT;
-    var ic = $('zigQuickIc');
-    if (ic && ic.style) {
-      /* 开着时取图上那条折线的实际色（chart 侧兜底过主题色）；关掉清掉内联色退回暗灰 */
-      var col = (on && chart && chart.zzLineColor) ? chart.zzLineColor() : '';
-      ic.style.background = col || '';
-    }
-    return on;
-  }
-  function zigQuickToggle() {
-    zzPatch({ on: !zzConf.on });        // 即时生效 + 落盘 + 面板回填 + 芯片同步，一次走完
-    return !!zzConf.on;
-  }
-  var zigQuickBound = false;
-  function bindZigQuick() {
-    zigQuickSync();                     // 首屏先把芯片与模型对齐
-    if (zigQuickBound) return !!zzConf.on;
-    zigQuickBound = true;
-    var btn = $('btnZigQuick');
-    if (btn) btn.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      zigQuickToggle();
-    };
-    return !!zzConf.on;
-  }
-
-  /* 换数据 / 切周期后：把新的闭合 K 线交给图表（chart.setData 之后调用）；
-   * 顺手回填控件 —— 「级别」下拉的候选档位随当前周期变化。 */
-  function bosRefresh() { bosPushToChart(); syncBosUI(); }
-
   function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function emaClampLen(v) { return clampNum(Math.round(v), EMA_LEN_MIN, EMA_LEN_MAX); }
   function emaClone(it) {
@@ -8364,7 +8102,6 @@
   }
   function emaCacheReset() {
     emaCacheBars = {}; emaCacheSeq = {}; emaCacheRaw = state.rawData;
-    bosCacheReset();                 // BOS 跨级别用的目标级别K缓存跟着作废（聚合K线缓存与均线共用一份）
   }
   function emaCacheEnsure() {
     if (emaCacheRaw !== state.rawData) emaCacheReset();
@@ -8688,13 +8425,51 @@
     emaPushToChart();
   }
 
+  /* ---------------- ZigZag 快捷开关：左上角那颗 ZIG 芯片（G184，2026-12-01）----------------
+   * 用户原话：「为该指标在图表左上角添加快捷开关，开关文字只显示 ZIG，不要显示指标全称或额外说明」。
+   * ⇒ 与 EMA 芯片（G171b）**同一套外壳、同一套手感**，区别只有三处：
+   *   ① 文案恒为 'ZIG'（不报条数、不写「ZigZag 结构」全称、不加任何说明文字）；
+   *   ② 图标取 ZigZag 折线**当前实际生效色**（留空自动时就是主题文字色，与图上那条线同色）；
+   *   ③ 它只管 zzConf.on 一个布尔（与面板组头那颗开关是同一个值、同一条 zzPatch 通道）。
+   * ★ 不新增模型字段、不新增存档键：状态仍然只有 zzConf.on 一份，落盘仍走 kline_zigzag_v1。
+   * ★ 「隐藏指标」门帘（chart.hideIndicators）不归它管：那颗是整组临时盖住，芯片反映的是 on。 */
+  var ZIG_QUICK_TEXT = 'ZIG';
+  function zigQuickSync() {
+    var on = !!zzConf.on;
+    var box = $('zigQuick');
+    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
+    var tx = $('zigQuickTx');
+    if (tx && tx.textContent !== ZIG_QUICK_TEXT) tx.textContent = ZIG_QUICK_TEXT;
+    var ic = $('zigQuickIc');
+    if (ic && ic.style) {
+      /* 开着时取图上那条折线的实际色（chart 侧兜底过主题色）；关掉清掉内联色退回暗灰 */
+      var col = (on && chart && chart.zzLineColor) ? chart.zzLineColor() : '';
+      ic.style.background = col || '';
+    }
+    return on;
+  }
+  function zigQuickToggle() {
+    zzPatch({ on: !zzConf.on });        // 即时生效 + 落盘 + 面板回填 + 芯片同步，一次走完
+    return !!zzConf.on;
+  }
+  var zigQuickBound = false;
+  function bindZigQuick() {
+    zigQuickSync();                     // 首屏先把芯片与模型对齐
+    if (zigQuickBound) return !!zzConf.on;
+    zigQuickBound = true;
+    var btn = $('btnZigQuick');
+    if (btn) btn.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      zigQuickToggle();
+    };
+    return !!zzConf.on;
+  }
+
   function bindIndicatorModal() {
     emaLoad();                                  // 恢复已保存的均线配置（无存档则用内置默认）
     bindEmaQuick();                             // 左上角 EMA 快捷开关接上（含首屏回填）
     zzLoad();                                   // ZigZag 结构的配置（无档 = 出厂默认：关闭）
     bindZigQuick();                             // 左上角 ZIG 快捷开关接上（含首屏回填）
-    bosLoad();                                  // BOS / CHoCH 的配置（无档 = 出厂默认：关闭）
-    bindBcQuick();                              // 左上角 B/C 快捷开关接上（含首屏回填）
     var pop = $('indModal');
     /* 2026-12-24：指标面板改为图表右侧停靠列（.ind-dock）—— 开 / 关面板会改变 .canvas-host 的
      * 可用宽度，所以这里主动做一次布局同步：resize 真变了就立即重绘一帧（不留白），
@@ -8707,7 +8482,6 @@
     var openPop = function () {
       syncEmaUI();                              // EMA 控件与内存里的配置对齐
       syncZZUI();                               // ZigZag 控件与内存里的配置对齐
-      syncBosUI();                              // BOS / CHoCH 控件与内存里的配置对齐
       syncIndHideUI();                          // 「隐藏 / 显示指标」按钮的文案与高亮
       syncIndFoldUI();                          // 分组折叠态（默认收起）
       var wasHidden = !pop || pop.hidden;
@@ -8727,15 +8501,14 @@
     if ($('btnIndOk')) $('btnIndOk').onclick = closePop;
     /* 2026-12-24：面板已改为图表右侧停靠列（无遮罩、不盖画布），不再需要「点遮罩空白处关闭」。 */
 
-    /* ---- 折叠箭头：只翻 aria-expanded / .on 与正文的 hidden，配置一概不动（默认收起，三组）---- */
+    /* ---- 折叠箭头：只翻 aria-expanded / .on 与正文的 hidden，配置一概不动（默认收起）---- */
     if ($('btnFoldEma')) { $('btnFoldEma').onclick = function () { indFoldToggle('ema'); }; }
     if ($('btnFoldZig')) { $('btnFoldZig').onclick = function () { indFoldToggle('zig'); }; }
-    if ($('btnFoldBos')) { $('btnFoldBos').onclick = function () { indFoldToggle('bos'); }; }
 
     /* ---- ZigZag 结构（G183 起；G186 换成官方库逻辑）----
-     * 与均线 / BOS 同一套手感：输入过程中就生效（所见即所得），空框 / 半成品先不写，
+     * 与均线同一套手感：输入过程中就生效（所见即所得），空框 / 半成品先不写，
      * 失焦时用钳制值回填 —— 输入框里永远不会留下 0 / NaN / 超界的值。
-     * ★ G186：fib 与「显示结构线」两颗控件随 MSB 一起撤掉，换成 depth / dev 与「计算投影枢轴」。 */
+     * ★ G186：fib 与「显示结构线」两颗控件随 MSB 一起撤掉，换成 depth / atrMul 与「计算投影枢轴」。 */
     if ($('chkZigOn')) {
       $('chkZigOn').addEventListener('change', function () { zzPatch({ on: !!this.checked }); });
     }
@@ -8753,21 +8526,20 @@
       });
       $('inpZigDepth').addEventListener('change', function () { syncZZUI(); });
     }
-    if ($('inpZigDev')) {
-      $('inpZigDev').addEventListener('input', function () {
+    if ($('inpZigAtr')) {
+      $('inpZigAtr').addEventListener('input', function () {
         var n = parseFloat(this.value);
         if (!isFinite(n)) return;
-        /* ★ 半成品先不写模型：官方下限是 0.00001，用户想打 0.5 时第一个字符是「0」，
-         *   若立刻 zzPatch 就会被夹到 0.00001 并回填到框里 —— 后面的「.5」再也接不上，
-         *   最终得到 0.00002 这种鬼值（真机探针就是这么抓到的）。失焦时再由 change 夹取回填。 */
-        if (n < ZZ_DEV_MIN) return;
-        zzPatch({ dev: n });
+        /* 半成品先不写模型：下限 0.1，用户想打 0.5 时第一个字符是「0」，
+         * 若立刻 zzPatch 就会被夹到 0.1 并回填 —— 后面的「.5」接不上。失焦时再由 change 夹取回填。 */
+        if (n < ZZ_ATR_MIN) return;
+        zzPatch({ atrMul: n });
       });
       /* 失焦 / 回车时才夹取：这时输入已经结束，负数、超界的值都该被纠正并回填。
        * （输入过程中的半成品不夹 —— 见上面那条注释。） */
-      $('inpZigDev').addEventListener('change', function () {
+      $('inpZigAtr').addEventListener('change', function () {
         var n = parseFloat(this.value);
-        if (isFinite(n)) zzPatch({ dev: n });
+        if (isFinite(n)) zzPatch({ atrMul: n });
         syncZZUI();
       });
     }
@@ -8827,42 +8599,6 @@
       });
     }
 
-    /* ---- BOS / CHoCH 结构突破控件：每一项即时生效 + 立刻写进 kline_bos_v1 ---- */
-    if ($('chkBosOn')) $('chkBosOn').addEventListener('change', function () { bosPatch({ on: !!this.checked }); });
-    if ($('chkBosLbl')) $('chkBosLbl').addEventListener('change', function () { bosPatch({ lbl: !!this.checked }); });
-    /* 数字框：输入过程中就生效（所见即所得），空框 / 半成品数字先不写，等失焦（change）再用钳制值回填。 */
-    var bindBosNum = function (id, key) {
-      var el = $(id);
-      if (!el) return;
-      el.addEventListener('input', function () {
-        var n = parseFloat(this.value);
-        if (!isFinite(n)) return;
-        var p = {}; p[key] = n;
-        bosPatch(p);
-      });
-      el.addEventListener('change', function () { syncBosUI(); });
-    };
-    bindBosNum('inpBosPiv', 'piv');
-    bindBosNum('inpBosW', 'w');
-    /* 级别：当前周期 / 固定某一周期（如 1 分图选 5 分 = 五分钟级别的 BOS / CHoCH） */
-    if ($('selBosMul')) {
-      $('selBosMul').addEventListener('change', function () {
-        var ms = parseFloat(this.value);
-        bosPatch({ ms: (isFinite(ms) && ms > 0) ? ms : 0 });
-      });
-    }
-    if ($('colBosBull')) {
-      $('colBosBull').addEventListener('input', function () {
-        var v = normHex(this.value, null);
-        if (v) bosPatch({ colBull: v });
-      });
-    }
-    if ($('colBosBear')) {
-      $('colBosBear').addEventListener('input', function () {
-        var v = normHex(this.value, null);
-        if (v) bosPatch({ colBear: v });
-      });
-    }
     /* 顶部「隐藏指标 / 显示指标」：一键盖住 / 放回全部指标。 */
     if ($('btnIndHide')) {
       $('btnIndHide').onclick = function () {
@@ -8875,8 +8611,7 @@
       $('btnIndReset').onclick = function () {
         emaResetAll();                // 均线回到「一条、默认周期、当前级别、默认色」，总闸回关
         emaAllApply(EMA_DEFAULTS.show);   // 出厂默认是「不显示」，恢复默认就该是关的
-        zzResetAll();                 // ZigZag 回到出厂（关闭 + 默认 10 / 5% / 投影 / 显示折线 / 自动色）
-        bosResetAll();                // BOS / CHoCH 回到出厂（关闭 + 默认参数 / 颜色），随后把图推回关闭态
+        zzResetAll();                 // ZigZag 回到出厂（关闭 + 默认 10 / 3 倍 ATR / 投影 / 显示折线 / 自动色）
         indHideApply(false);          // 「恢复默认」= 全部露出来，不能还原成一片空白
         syncEmaUI();
         toast('指标已恢复默认');

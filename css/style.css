@@ -245,8 +245,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    的亮色加粗；这里只补一句不换行 —— 否则窗口一窄就断成「高 3598.83」/「低 3550.21」两行。 */
 .legend .lg-hl{white-space:nowrap;}
 
-/* ---- 图例里的快捷开关芯片（B/C，G229）----
-   BOS / CHoCH 总开关：一颗键、一个动作（开 / 关）。
+/* ---- 图例里的快捷开关芯片（EMA / ZIG）----
    ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
      所以这里必须把 .lg-chip 重新打开 auto —— 否则芯片根本点不到。
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
@@ -255,10 +254,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* EMA 芯片（#emaQuick）：图标颜色由 JS 按第一条均线的颜色写内联 background（关掉时清掉退回暗灰）；
    外壳是通用 .lg-chip，位置 / 指针事件沿用同一套规则。 */
 .lg-ema .lg-chip-ic{background:currentColor;}
-/* B/C 芯片图标画成虚线（BOS 结构线就是虚线）；紧挨 EMA 芯片，并排间距收紧 5px */
-.legend .lg-bc{margin-left:-5px;}
-.lg-bc .lg-chip-ic{background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 6.5px);}
-/* ZIG 芯片（2026-12-25 加回）：紧挨 B/C 之后，间距同样收紧 5px；图标取折线实际生效色（JS 写内联色，关掉清掉退回暗灰） */
+/* ZIG 芯片（2026-12-25 加回）：紧挨 EMA 之后，间距收紧 5px；图标取折线实际生效色（JS 写内联色，关掉清掉退回暗灰） */
 .legend .lg-zig{margin-left:-5px;}
 .lg-zig .lg-chip-ic{background:currentColor;}
 .lg-chip-btn{
@@ -833,7 +829,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* ---- 快捷键设置（.km-row / .km-name / .km-key）已于 2026-10-10 整体删除：
         自定义快捷键功能连同工具栏「快捷键」按钮与设置弹窗一并移除，样式不再需要。 ---- */
 
-/* 指标设置弹窗里的分组（2026-12-24 起只剩 BOS / CHoCH 一组；通用规则保留给后续新增分组用）
+/* 指标设置弹窗里的分组（EMA 均线 / ZigZag 结构；通用规则保留给后续新增分组用）
    2026-11-27（G162）改版：每段头顶多出「折叠箭头 + 标题 + 开关」这一行，见下。 */
 .ind-sec + .ind-sec{margin-top:10px;padding-top:9px;border-top:1px solid var(--line);}
 .ind-sec-t{font-size:11px;color:var(--text);font-weight:600;letter-spacing:.04em;margin-bottom:8px;}
@@ -878,7 +874,8 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .sw input:focus-visible + .sw-tr{box-shadow:0 0 0 2px rgba(41,98,255,.28);}
 .sw:hover .sw-tr{border-color:var(--text-mute);}
 /* ---- 面板里的行式（G162 压缩行数）----
-   ind-bos：BOS / CHoCH 参数表（见下）；ind-ema：EMA 均线组（见下）。
+   ind-ema：EMA 均线组（见下）；ind-zig：ZigZag 结构组（见下）；
+   .ind-chk-row：一行复选框（ZigZag 显示折线 / 投影枢轴）。
    2026-12-24：MACD 副图（及其 ind-r2 / ind-colors / macd-row 样式）已按用户要求永久删除、
      不再恢复；EMA 均线组（ind-ema 与 .ema-row 系列）照常保留。 */
 /* EMA 均线组：单条一行（右侧两列网格放 周期 / 级别 / 颜色，右上角删除叉） */
@@ -899,25 +896,16 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .ema-list:empty{display:none;}
 .ema-list .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
 .ema-add{width:100%;margin-top:9px;font-size:11px;padding:5px 0;}
-/* ---- BOS / CHoCH（G224，2026-12-22）----
-   · .ind-grid.ind-bos-lv：单独一行「级别 + 下拉」（2026-12-24：跨级别判定，如 1 分图选 5 分）；
-   · .ind-grid.ind-bos：四列两对「标签 + 控件」，把 4 个参数压成 2 行
-     （摆动长度 / 线宽 · 多头色 / 空头色）；
-   · .bos-row：一行复选框（显示 BOS / CHoCH 标签）。 */
-.ind-grid.ind-bos-lv{grid-template-columns:auto 1fr;gap:7px 8px;margin-bottom:8px;}
-.bos-lv{cursor:pointer;}
-.ind-grid.ind-bos{grid-template-columns:auto 1fr auto 1fr;gap:7px 8px;}
-.ind-grid.ind-bos .pal-wrap{width:22px;height:22px;}
-.bos-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px;}
-.bos-row .chk{font-size:11px;color:var(--text-dim);gap:5px;}
-.bos-row .chk input{width:12px;height:12px;}
 /* ---- ZigZag 结构（2026-12-25 加回）----
-   · .ind-grid.ind-zig：两对「标签 + 数字框」一行（摆动根数 / 反转幅度 %）；
-   · 复选框行复用 .bos-row；
+   · .ind-grid.ind-zig：两对「标签 + 数字框」一行（摆动根数 / ATR 倍数）；
+   · .ind-chk-row：一行复选框（显示折线 / 投影枢轴）；
    · .ind-grid.ind-zig-col：单个「标签 + 色块」（折线色），justify-content:start 让方块紧贴标签。 */
 .ind-grid.ind-zig{grid-template-columns:auto 1fr auto 1fr;gap:7px 8px;margin-bottom:8px;}
 .ind-grid.ind-zig-col{grid-template-columns:auto 22px;gap:6px 10px;margin-top:9px;justify-content:start;}
 .ind-grid.ind-zig-col .pal-wrap{width:22px;height:22px;}
+.ind-chk-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px;}
+.ind-chk-row .chk{font-size:11px;color:var(--text-dim);gap:5px;}
+.ind-chk-row .chk input{width:12px;height:12px;}
 @media (max-width:1100px){
   .side{width:220px;flex-basis:220px;}
 }

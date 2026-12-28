@@ -6,6 +6,7 @@
  *       node tools/build_builtin_data.js XAU            只重建指定 id
  *       node tools/build_builtin_data.js --months=0     全量（默认；源本身只有 2024-2026）
  *       node tools/build_builtin_data.js --months=12    只留最近 12 个月
+ *       node tools/build_builtin_data.js --from=2025-01-01  只留该北京时间日期及之后
  *       node tools/build_builtin_data.js --shift-hours=0  不做时区换算（保持源文件墙上时钟）
  *
  * 源文件（MT5 导出，Tab 分隔，首行是 <DATE> <TIME> ... 表头）：
@@ -62,6 +63,19 @@ const SHIFT_MS = (function () {
   return isFinite(n) ? Math.round(n * 3600000) : 6 * 3600000;
 })();
 
+/* 起始日期（北京时间 YYYY-MM-DD，含当天）：job.from 指定，命令行 --from= 可覆盖。
+ * 2026-12-28 用户要求「删掉2024年部分的行情」⇒ XAU 固定 2025-01-01 起，
+ * 免得日后重建时又把 2024 年的 355,306 根带回来。 */
+const FROM_OVERRIDE = (function () {
+  const hit = process.argv.find(function (a) { return a.indexOf('--from=') === 0; });
+  return hit ? hit.split('=')[1] : null;
+})();
+function parseFromDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+  if (!m) return -Infinity;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3]) - 8 * 3600000;   // 北京时间 00:00
+}
+
 /* 每个 job 用 `csvs` 数组按**时间正序**列出源文件 —— 多份会被拼成一条单调递增的序列
  * （跨文件也强制 ts 递增，交叠处的重复根直接丢）。单份就写一个元素，别退回老的单数 csv 字段。
  *
@@ -102,6 +116,7 @@ const JOBS = [
     out: path.join(ROOT, 'data', 'xau.js'),
     id: 'XAU',
     name: 'XAU · 黄金',
+    from: '2025-01-01',   // 2026-12-28 用户要求删掉 2024 年部分的行情
   },
 ];
 
@@ -168,11 +183,11 @@ async function build(job) {
   const lastTs = readLastLine(csvList[csvList.length - 1]);
   if (!isFinite(lastTs)) throw new Error('读不到最后一根时间：' + csvList[csvList.length - 1]);
 
-  let cutTs = -Infinity;
+  let cutTs = parseFromDate(FROM_OVERRIDE || job.from);
   if (MONTHS > 0) {
     const d = new Date(lastTs);
     d.setMonth(d.getMonth() - MONTHS);
-    cutTs = d.getTime();
+    cutTs = Math.max(cutTs, d.getTime());
   }
 
   const out = fs.createWriteStream(job.out, { encoding: 'utf8' });

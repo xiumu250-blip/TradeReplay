@@ -31,7 +31,7 @@
 
   /* 需要接上调色板的取色控件（新增颜色项时把 id 加进这张表；
    * 2026-12-24：MACD 副图已按用户要求永久删除，其三个色槽一并从表内移除；
-   * 保留 EMA #colEma / ZigZag #colZigLine、BOS / CHoCH、画线、外观的色槽。
+   * 保留 EMA #colEma / ZigZag #colZigLine、画线、外观的色槽。
    * 真实浏览器里还会再扫一遍 input[type=color] 兜底，所以漏了也不会没人管） */
   var TARGET_IDS = [
     'colorPick',
@@ -39,8 +39,6 @@
     'colEma',
     /* ZigZag 结构折线色槽（2026-12-25 加回）走方格调色板 */
     'colZigLine',
-    /* BOS / CHoCH 的两个色槽（多头 / 空头）走方格调色板 */
-    'colBosBull', 'colBosBear',
     'colBg', 'colCandleUp', 'colCandleDn', 'colBorderUp', 'colBorderDn', 'colWickUp', 'colWickDn'
   ];
 

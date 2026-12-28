@@ -40,17 +40,13 @@
    *   白线是"中性标尺"，不会被误读成某种信号（琥珀在盘面上更像提示/警告色）。
    *   ★ 与后面的「回退态不出任何文字」是同一条口径：状态由线条本身表达，不再靠配色/文案提示。 */
   var REWIND_COLOR = '#ffffff';
-
-  /* BOS / CHoCH（G224）：最多同时画的线数 / 标签数 = Pine 的 max_lines_count / max_labels_count。
-   * ★ 基准是「可见右端」（突破根 ≤ min(maxIndex, bosLimit, 视野右沿) 的最后 BOS_MAX 条；
-   *   G227 起不再用全局 maxIndex —— 显示全部档下那是数据末尾，跳到中段就一条都取不到），
-   *   不是整份数据末尾那 500 条 —— 否则回放在数据中段时整段都看不见一条线。 */
-  var BOS_MAX = 500;
-  /* G228（2026-12-23）：BOS 结构线固定画虚线（[6,4] px，不随线宽缩放）；CHoCH 仍画实线。 */
-  var BOS_DASH = [6, 4];
   /* ZigZag 单次回看的硬上限（原 G183）：Pine 官方脚本声明 max_bars_back=4900 ——
    * 走势一路单边时「上一次确认以来」可能横跨十几万根，不设上限的话每翻一次都要倒扫很久。 */
   var ZZ_BARS_BACK = 4900;
+  /* ZigZag 的 ATR 波动阈值：Wilder ATR 周期固定 14（标准口径），面板只调倍数 atrMul。 */
+  var ZZ_ATR_LEN = 14;
+  var ZZ_ATR_MIN = 0.1, ZZ_ATR_MAX = 100, ZZ_ATR_DEF = 3;
+
 
   /* 中性色两套：底色深 → 亮色网格；底色浅 → 深色网格（保证任何底色下刻度都读得出来） */
   var NEUTRAL_DARK = {
@@ -167,37 +163,20 @@
      * 纯装饰层 —— 均线怎么算、K 线怎么画一概不动，只是「多描几笔」。
      * 与 hideIndicators 是 AND 关系：门帘一拉，亮点跟着均线一起消失（它属于指标）。 */
     this.showEmaCross = true;
-    /* ---- BOS / CHoCH（2026-12-22，G224）：用户提供的 Pine v6「BOS & CHoCH」移植 ----
-     * 配置由 app 侧 BOS 归一层推过来（setBOS）；这里只存、算、画。
-     *   on 总开关 / piv 摆动左右长度 / lbl 标签显隐（Pine showLabels）/
-     *   colBull·colBear 两色 / w 线宽；G228 起线型固定（BOS 虚线 / CHoCH 实线，无可调项）。
-     *   ★ 2026-12-24：新增「级别」level —— 跨级别判定（如在 1 分钟图上看 5 分钟级别的 CHoCH）：
-     *     app 把目标级别（如 5 分）的自然聚合 K 线连同每根覆盖的基础K区间 { starts, ends } 推来，
-     *     这里在目标级别 K 线上跑同一份 _bosBuild，再把每条事件换算成当前图表显示K坐标画出来。
-     *     level = null ⇒ 按当前周期（原路径逐字不变）。判定口径见 _bosBuild 注释。
-     * bosBars = app 写入的「当前周期闭合 K 线」（state.fullData），null 时退回 this.data；
-     * bosLimit = 已确认的最后一根（回放前沿那个未走完的桶要扣掉，app 写 idx-1；否则 Infinity）。 */
-    this.bos = {
-      on: false, piv: 5, lbl: true,
-      colBull: '#f77c80', colBear: '#42bda8', w: 1,
-      level: null                  // 跨级别：{ mul, ms, bars, starts, ends }；null = 按当前周期
-    };
-    this._bosCache = null;         // { rows, n, sig, evs, ... }：摆动长度 / 数据 / 级别变了才重算
-    this.bosBars = null;
-    this.bosLimit = Infinity;
     this.ema = [];                 // 第一条（当前级别）的序列，_computeEMA 维护（旧测试读它）
     this._emaCache = {};           // 当前级别序列缓存：len → 数组
-    /* ---- ZigZag 结构指标（2026-12-25 按用户要求加回；算法沿用 G183/G186 的官方库口径）----
-     * 参数：depth（Pivot legs，默认 10）/ dev（反转幅度 %，默认 5）/
+    /* ---- ZigZag 结构指标（2026-12-25 按用户要求加回；2026-12-27 阈值改 ATR 倍数）----
+     * 参数：depth（Pivot legs，默认 10）/ atrMul（ATR 倍数，默认 3，阈值 = atrMul × ATR(14)）/
      *   project（投影枢轴，默认 true）/ show（显示折线，默认 true）/ col.zig（折线色，''=自动）。
      * ★ 2026-12-26 起严格无未来函数：序列按「已播放前缀 0..maxIndex」计算（只读 ≤ maxIndex 的 K 线），
      *   右侧 legs 根走完并确认前只画虚线投影，确认后才变实线；图上不写任何文字。
      * 默认关；关着时主图与从前逐像素一致。 */
     this.zz = {
-      on: false, depth: 10, dev: 5, project: true, show: true,
+      on: false, depth: 10, atrMul: ZZ_ATR_DEF, project: true, show: true,
       col: { zig: '' }
     };
     this._zzCache = null;
+    this._atrCaches = null;   // ATR(14) 前缀序列缓存（按 rows 引用独立，因果只读 0..limit）
     /* 已播放的基K根数（由 app 在每次前沿封顶时写入）：跨级别查表时用它把「本根显示K线的
      * 采样位置」钳在过去 —— 否则未走完的那根会取到未来目标K线的 EMA，等于偷看行情。
      * Infinity = 不钳制（图表独立使用 / 「全部」范围模式）。 */
@@ -336,8 +315,8 @@
       this.offset = 0;
       this.priceFrozen = null;   // 数据换了，旧的冻结区间作废（自由态下会按新数据重新冻一次）
       this._emaCache = {};       // 换了数据，所有按周期缓存的均线序列全部作废
-      this._bosCache = null;     // G224：BOS / CHoCH 结构事件缓存跟着作废（按数据引用 + 参数签名重算）
       this._zzCache = null;      // ZigZag 枢轴序列同样作废（按数据引用 + 参数签名重算）
+      this._atrCaches = null;    // ATR 序列跟着数据一起作废
       this._computeEMA(this.emaLen);
       this.clampOffset();     // 新数据也可能是「只截取了一段」的来源，统一过一遍范围约束
     },
@@ -742,150 +721,6 @@
       this._computeEMA(out[0].len);          // 第一条的序列（旧断言语义：chart.ema）
     },
 
-    /* ---------------- BOS / CHoCH 结构突破（2026-12-22，G224） ----------------
-     * 移植自用户提供的 Pine v6 指标「BOS & CHoCH」：
-     *   · 摆动点 = ta.pivothigh(high, p, p) / ta.pivotlow(low, p, p)：中心柱严格高于（低于）
-     *     左右各 p 根，在其「确认那根」（中心柱右侧 p 根走完时）才登记 —— 与 Pine 的
-     *     ph / pl 取值时点一致（Pine 拿到的是 high[length] / bar_index[length]）；
-     *   · 摆动高 / 低各自一个「最近确认值」，新确认的会覆盖旧的（Pine 直接赋值），
-     *     被突破后清空（Pine 的 swingHighPrice := na）—— 同一个摆动点只出一次线；
-     *   · 状态机 trend 初值 0（Pine 的 0 = Start）：
-     *     收盘 > 摆动高点 → trend 原为 -1 画 CHoCH，否则画 BOS；然后 trend := 1；
-     *     收盘 < 摆动低点 → trend 原为 1 画 CHoCH，否则画 BOS；然后 trend := -1。
-     *     同一根 K 先看多突破、再看空突破（Pine 两块代码的顺序），所以一根 K 可能连出两条；
-     *     第一条永远是 BOS（trend 初值 0，两个方向都不是「反向」）。
-     *   · 每条线 = 从「摆动点本体那根」到「突破那根」的水平线，价位 = 该摆动点；
-     *     文字标签 BOS / CHoCH 画在线的中点：多头在上方（Pine label.style_label_down），
-     *     空头在下方（Pine label.style_label_up），颜色同线、无底色；
-     *   · G228（2026-12-23）：线型固定区分 —— BOS 画虚线（BOS_DASH = [6,4]），CHoCH 仍画实线。
-     *     最多画最近 BOS_MAX = 500 条（Pine 的 max_lines_count / max_labels_count）——
-     *     计数以**当前回放前沿**为准（突破根 ≤ maxIndex / bosLimit 的最后 500 条；
-     *     对应 Pine 实时推进中超过上限就删最早那条）。_bosBuild 保留全部事件，500 条这道口子
-     *     只在绘制时收（回放中段才看得见结构）。
-     * ★ 有意不搬的部分：Pine 的 alert() / alertcondition()（本站没有提醒系统）。
-     * ★ 数据源：this.bosBars（app 写入的当前周期闭合 K 线 state.fullData）；没给时退回
-     *   this.data。回放前沿那根还没走完的桶不在闭合序列里 ⇒ 状态机只在已确认的 K 上推进
-     *   （Pine 的 barstate.isconfirmed 同一口径）。绘制再按 maxIndex / bosLimit 收口，不偷看未来。
-     * ★ 缓存：{ rows 引用, n, sig } —— 数据引用 / 根数 / 摆动长度一变就整段重算；
-     *   颜色、线宽、标签开关不进 sig（只影响绘制，不触发重算）。 */
-    setBOS: function (opt) {
-      if (!opt || typeof opt !== 'object') return;
-      var c = this.bos;
-      if (!c) return;
-      var sig0 = this._bosSigOf(c);
-      if (opt.on != null) c.on = !!opt.on;
-      if (opt.piv != null && isFinite(opt.piv)) c.piv = clamp(Math.round(opt.piv), 1, 50);
-      if (opt.lbl != null) c.lbl = !!opt.lbl;
-      if (typeof opt.colBull === 'string' && opt.colBull) c.colBull = opt.colBull;
-      if (typeof opt.colBear === 'string' && opt.colBear) c.colBear = opt.colBear;
-      if (opt.w != null && isFinite(opt.w)) c.w = clamp(Math.round(opt.w), 1, 10);
-      /* 跨级别数据（app 侧算好推来）：字段不全一律当「不跨级」处理；null 显式传 = 退回当前周期 */
-      if (opt.level !== undefined) {
-        var lv = opt.level;
-        c.level = (lv && typeof lv === 'object' && lv.bars && lv.starts && lv.ends &&
-          lv.bars.length && lv.starts.length === lv.bars.length && lv.ends.length === lv.bars.length) ? lv : null;
-      }
-      if (this._bosSigOf(c) !== sig0) this._bosCache = null;
-    },
-    _bosSigOf: function (c) {
-      var lv = c && c.level;
-      return [c.piv, lv ? ('lv' + (lv.ms || 0)) : 'cur'].join('|');
-    },
-    /* 基础K下标 → 当前显示K下标（二分：第一根 _e > b 的显示K）。
-     * 跨级别 BOS 把「目标级别的摆动点 / 突破根」换算到当前图表 K 线坐标时用；
-     * 显示K没带 _s/_e（图表独立使用的老用法）⇒ 退化为同下标钳制。 */
-    _dispIdxOfBase: function (b) {
-      var d = this.data || [], n = d.length;
-      if (!n) return 0;
-      if (d[0]._s == null || d[0]._e == null) return clamp(Math.round(b) || 0, 0, n - 1);
-      if (b < d[0]._s) return 0;
-      var lo = 0, hi = n - 1, ans = n - 1;
-      while (lo <= hi) {
-        var mid = (lo + hi) >> 1;
-        if (d[mid]._e > b) { ans = mid; hi = mid - 1; } else lo = mid + 1;
-      }
-      return ans;
-    },
-    _bosEvents: function () {
-      var c = this.bos;
-      if (!c || !c.on) return [];
-      var lv = c.level || null;
-      var rows = lv ? lv.bars : (this.bosBars || this.data || []);
-      var n = rows.length;
-      var sig = this._bosSigOf(c);
-      var ca = this._bosCache;
-      var dataRef = this.data;
-      if (ca && ca.rows === rows && ca.n === n && ca.sig === sig && ca.dataRef === dataRef &&
-          ca.barsRef === (lv ? lv.bars : null) && ca.startsRef === (lv ? lv.starts : null) &&
-          ca.endsRef === (lv ? lv.ends : null)) return ca.evs;
-      var evs;
-      if (lv) {
-        /* 跨级别：先在目标级别 K 线上跑同一份 Pine 口径，再把每条事件的
-         *   t0 = 摆动点目标K  → 当前显示K（该目标K覆盖的第一根基K所在那根）
-         *   t1 = 突破目标K    → 当前显示K（该目标K覆盖的最后一根基K所在那根 = 突破K收盘那根）
-         * 原目标级别下标留在 lv0 / lv1（绘制时用 lv1 查目标K有没有收完 —— 见 _bosDraw）。
-         * 映射单调不减 ⇒ t1 仍按升序，_bosDraw 里的二分照样成立。 */
-        var m0 = new Array(n), m1 = new Array(n);
-        for (var i = 0; i < n; i++) {
-          m0[i] = this._dispIdxOfBase(lv.starts[i]);
-          m1[i] = this._dispIdxOfBase(lv.ends[i]);
-        }
-        var raw = this._bosBuild(rows, c);
-        evs = new Array(raw.length);
-        for (var j = 0; j < raw.length; j++) {
-          var e = raw[j];
-          var d0 = m0[e.t0], d1 = m1[e.t1];
-          if (d1 < d0) d1 = d0;
-          evs[j] = { t0: d0, t1: d1, p: e.p, dir: e.dir, kind: e.kind, lv0: e.t0, lv1: e.t1 };
-        }
-      } else {
-        evs = this._bosBuild(rows, c);
-      }
-      this._bosCache = {
-        rows: rows, n: n, sig: sig, evs: evs, dataRef: dataRef,
-        barsRef: lv ? lv.bars : null, startsRef: lv ? lv.starts : null, endsRef: lv ? lv.ends : null
-      };
-      return evs;
-    },
-    _bosBuild: function (rows, c) {
-      var evs = [];
-      var n = rows.length;
-      if (n < 3) return evs;
-      var p = clamp(Math.round(c.piv || 5), 1, 50);
-      var trend = 0;                                   // 0 = Start / 1 = 多头 / -1 = 空头
-      var hiP = NaN, hiBar = -1, loP = NaN, loBar = -1;
-      for (var t = 0; t < n; t++) {
-        var bt = rows[t];
-        /* 摆动点：中心柱 = t − p，确认时点 = t（右侧 p 根都走完了） */
-        if (t >= 2 * p) {
-          var ci = t - p;
-          var hc = rows[ci].h, lc = rows[ci].l;
-          var okH = true, okL = true;
-          for (var k = t - 2 * p; k <= t; k++) {
-            if (k === ci) continue;
-            if (okH && rows[k].h >= hc) okH = false;   // 严格最高（等高于邻柱不算）
-            if (okL && rows[k].l <= lc) okL = false;   // 严格最低
-            if (!okH && !okL) break;
-          }
-          if (okH) { hiP = hc; hiBar = ci; }
-          if (okL) { loP = lc; loBar = ci; }
-        }
-        /* 向上突破（Pine: close > swingHighPrice）→ 原为空头结构是 CHoCH，否则 BOS */
-        if (hiP === hiP && bt.c > hiP) {
-          evs.push({ t0: hiBar, t1: t, p: hiP, dir: 1, kind: (trend === -1) ? 'choch' : 'bos' });
-          trend = 1;
-          hiP = NaN; hiBar = -1;
-        }
-        /* 向下突破（Pine: close < swingLowPrice）→ 原为多头结构是 CHoCH，否则 BOS */
-        if (loP === loP && bt.c < loP) {
-          evs.push({ t0: loBar, t1: t, p: loP, dir: -1, kind: (trend === 1) ? 'choch' : 'bos' });
-          trend = -1;
-          loP = NaN; loBar = -1;
-        }
-      }
-      return evs;
-    },
-
     /* ---------------- 交易日分割线（跳空分日，2026-09-19） ----------------
      * 日界 = K 线「交易日序号 d」发生变化的位置。d / ds 由 DataUtil.markSessions 按**跳空时刻**
      * 写入（不再是本地 00:00），所以分割线恰好落在跳空发生的那根 K 线左沿，并在时间轴标出日期。
@@ -1111,11 +946,11 @@
 
 
     /* ================= ZigZag 结构（2026-12-01 G183；同日 G186 换官方库逻辑）================= */
-    /* 开关与参数（app 面板调用）—— 与 setEMA / setBOS 同一套口径：
+    /* 开关与参数（app 面板调用）—— 与 setEMA 同一套口径：
      * 非法值一律忽略、不抛错、不写脏数据；改任何一项都让序列缓存失效。 */
     setZigZag: function (opt) {
       if (!this.zz) {
-        this.zz = { on: false, depth: 10, dev: 5, project: true, show: true, col: { zig: '' } };
+        this.zz = { on: false, depth: 10, atrMul: ZZ_ATR_DEF, project: true, show: true, col: { zig: '' } };
       }
       var z = this.zz;
       if (!opt || typeof opt !== 'object') return z;
@@ -1126,8 +961,8 @@
       /* depth（Pivot legs）：官方 minval=2；上限 200 与本应用其它指标同一档。
        *   改大只是枢轴更少、线更粗，不会把算法喂爆。 */
       if (opt.depth != null && isFinite(opt.depth)) z.depth = clamp(Math.round(opt.depth), 2, 200);
-      /* dev（Price deviation for reversals %）：官方 minval=0.00001、maxval=100 */
-      if (opt.dev != null && isFinite(opt.dev)) z.dev = clamp(Number(opt.dev), 0.00001, 100);
+      /* atrMul（ATR 倍数阈值）：0.1~100，两位小数；百分比 dev 已废弃 */
+      if (opt.atrMul != null && isFinite(opt.atrMul)) z.atrMul = clamp(Math.round(Number(opt.atrMul) * 100) / 100, ZZ_ATR_MIN, ZZ_ATR_MAX);
       if (opt.col && typeof opt.col === 'object') {
         if (!z.col) z.col = { zig: '' };
         var raw = opt.col.zig;
@@ -1144,54 +979,103 @@
       var c = (this.zz && this.zz.col) || {};
       return normHex(c.zig) || C.text;
     },
-    /* ---- 官方 Zig Zag 主体（2026-12-26 起严格「无未来」口径）----------------------
-     * 两步（与官方库 ZigZag/9 同口径；唯一差别是右侧 legs 根必须已经走完才算确认）：
+    /* ---- Zig Zag 主体（2026-12-26 起严格「无未来」；2026-12-27 阈值改 ATR 倍数）------
+     * 两步：
      *   ① 找枢轴：第 i 根是枢轴高 ⟺ 它 >= 左边 legs 根的最高价、且 > 右边 legs 根的最高价
      *      （低点同理取反）。左右各扫一遍单调队列，O(n)。
      *      「>= 左、> 右」这条不对等是刻意的：平台期（几根同价顶）取**最右**那根，
      *      免得同一段行情连出两个等高枢轴。
      *      ★ 候选只在 i + legs ≤ limit 时成立 —— 右侧 legs 根还没走完的点不算已确认枢轴，
      *        只由 _zzProject 画虚线；等后面的 K 把右侧补齐、条件仍满足，才变成实线枢轴。
-     *   ② 走状态机：同向更极端就把段端点挪过来（官方 line.set_xy2 的语义）；
-     *      反向必须走出 dev% 才确认新枢轴 —— 这就是 Zig Zag 与「连所有极值」的分水岭。
+     *   ② 走状态机：同向更极端就把段端点挪过来（原官方 line.set_xy2 语义）；
+     *      反向必须走出 atrMul × ATR(14)[i] 才确认新枢轴 —— 不再用百分比 dev。
+     *      ATR 取反转候选那根 K 上的 Wilder ATR(14)，因果只读 0..i，绝不引用未来 K。
      * ★ 只读 data[0..limit]（limit = 已播放前沿 maxIndex，钳到数据末尾），limit 之后一根不看。
      * ---------------------------------------------------------------------------- */
-    _zzStep: function (st, k, p, isHigh) {
+    /* ATR(14) 前缀序列缓存：按 rows 引用分别保存 scalars，Wilder RMA 增量推进 O(增量)。
+     * TR[0] = high−low，其后 max(high−low, |high−prevClose|, |low−prevClose|)；
+     * 前 14 根先取「已见 TR 均值」过渡，第 14 根即 Wilder 种子，其后 rma = (prev×13 + tr)/14。
+     * 同步保存每根的 sum/atr 标量快照，前沿那根被改写时可直接截断到前一根重算。 */
+    _zzAtr: function (rows, limit, len) {
+      var d = rows || this.data;
+      var L = (limit == null) ? (d.length - 1) : Math.min(Math.floor(limit), d.length - 1);
+      if (L < 0) return [];
+      var period = len || ZZ_ATR_LEN;
+      var list = this._atrCaches || (this._atrCaches = []);
+      var c = null;
+      for (var q = 0; q < list.length; q++) {
+        if (list[q].rows === d && list[q].period === period) { c = list[q]; break; }
+      }
+      if (!c) {
+        c = { rows: d, period: period, vals: [], sumAt: [], atrAt: [], i: -1, sum: 0, atr: 0 };
+        list.push(c);
+      }
+      while (c.i < L) {
+        c.i++;
+        var b = d[c.i];
+        var tr = (c.i === 0) ? (b.h - b.l)
+          : Math.max(b.h - b.l, Math.abs(b.h - d[c.i - 1].c), Math.abs(b.l - d[c.i - 1].c));
+        if (c.i < period) { c.sum += tr; c.atr = c.sum / (c.i + 1); }
+        else c.atr = (c.atr * (period - 1) + tr) / period;
+        c.vals[c.i] = c.atr; c.sumAt[c.i] = c.sum; c.atrAt[c.i] = c.atr;
+      }
+      return c.vals;
+    },
+    /* 前沿那根 K 被改写（实时合成桶）⇒ 丢掉该根的 ATR 快照，下一帧从 idx−1 续算 */
+    _zzAtrTruncate: function (rows, idx) {
+      var list = this._atrCaches;
+      if (!list) return;
+      for (var q = 0; q < list.length; q++) {
+        var c = list[q];
+        if (c.rows !== rows || c.i < idx) continue;
+        c.vals.length = idx; c.sumAt.length = idx; c.atrAt.length = idx;
+        c.i = idx - 1;
+        c.sum = idx > 0 ? c.sumAt[idx - 1] : 0;
+        c.atr = idx > 0 ? c.atrAt[idx - 1] : 0;
+      }
+    },
+    /* 中段 K 被改写（非前沿）⇒ 整份 ATR 作废重算 */
+    _atrReset: function () { this._atrCaches = null; },
+    _zzStep: function (st, k, p, isHigh, born, atr) {
       var ext = st.ext;
       if (!ext) {
-        st.ext = { i: k, p: p, hi: isHigh };
+        st.ext = { i: k, p: p, hi: isHigh, b: born };
         st.pivots.push(st.ext);
         st.dir = isHigh ? 1 : -1;
         return;
       }
       if (isHigh === ext.hi) {
-        /* 同向：更极端 ⇒ 把这一段端点挪过来（替换末尾枢轴，不新增） */
+        /* 同向：更极端 ⇒ 把这一段端点挪过来（替换末尾枢轴，不新增）。
+         * b（born）= 该枢轴首次被确认出来的那根K（右侧 legs 根走完的时刻）——
+         *   同向延伸只挪端点，born 不变（按 born 判「这根K当时看不看得见这个摆动点」）。 */
         if (isHigh ? p > ext.p : p < ext.p) {
-          st.ext = { i: k, p: p, hi: isHigh };
+          st.ext = { i: k, p: p, hi: isHigh, b: ext.b };
           st.pivots[st.pivots.length - 1] = st.ext;
         }
         return;
       }
-      /* 反向：走出 dev% 才算反转成立，走不够就只当盘整，忽略这个枢轴 */
-      var base = Math.abs(ext.p) || 1;
-      var chg = isHigh ? (p - ext.p) / base * 100 : (ext.p - p) / base * 100;
-      if (chg + 1e-12 < st.dev) return;
-      st.ext = { i: k, p: p, hi: isHigh };
+      /* 反向：走出 atrMul × ATR(14)[k] 才算反转成立，走不够就只当盘整，忽略这个枢轴 */
+      if (!(atr >= 0)) return;
+      var chg = isHigh ? (p - ext.p) : (ext.p - p);
+      if (chg + 1e-12 < st.atrMul * atr) return;
+      st.ext = { i: k, p: p, hi: isHigh, b: born };
       st.pivots.push(st.ext);
       st.dir = isHigh ? 1 : -1;
     },
     /* 前缀构建：只读 data[0..limit]。候选确认要求右侧 legs 根都已在前缀内（i + legs ≤ limit）。
-     * 返回状态机快照 { pivots, ext, dir, dev, undo }；undo 记录最后一个候选（= limit − legs）
+     * 返回状态机快照 { pivots, ext, dir, atrMul, undo }；undo 记录最后一个候选（= limit − legs）
      * 的那一步操作，供「最后一根实时K被改写」时原地撤销并重算这一个候选。 */
-    _zzBuild: function (depth, dev, limit) {
-      var L = (limit == null) ? (this.data.length - 1) : limit;
-      if (L > this.data.length - 1) L = this.data.length - 1;
-      var st = { pivots: [], ext: null, dir: 0, dev: dev, undo: null };
+    _zzBuild: function (depth, atrMul, limit, rows) {
+      var d = rows || this.data;
+      var L = (limit == null) ? (d.length - 1) : limit;
+      if (L > d.length - 1) L = d.length - 1;
+      var st = { pivots: [], ext: null, dir: 0, atrMul: atrMul, undo: null };
       if (L < 1) return st;
-      var n = L + 1, d = this.data;
+      var n = L + 1;
       var legs = Math.max(1, Math.floor(depth / 2));
       var candMax = L - legs;
       if (candMax < 0) return st;
+      var atr = this._zzAtr(d, L);
       var cap = Math.min(legs, n - 1);
       var leftMaxH = new Float64Array(n), leftMinL = new Float64Array(n);
       var rightMaxH = new Float64Array(n), rightMinL = new Float64Array(n);
@@ -1233,8 +1117,8 @@
         /* 同一根两头都够（极窄的内包线）时按当前方向取舍：上行认高、下行认低 */
         if (up && dn) { if (st.dir < 0) up = false; else dn = false; }
         var len0 = st.pivots.length, ext0 = st.ext, dir0 = st.dir;
-        if (up) this._zzStep(st, i, d[i].h, true);
-        else this._zzStep(st, i, d[i].l, false);
+        if (up) this._zzStep(st, i, d[i].h, true, i + legs, atr[i]);
+        else this._zzStep(st, i, d[i].l, false, i + legs, atr[i]);
         if (i === candMax) {
           if (st.pivots.length > len0) st.undo = { type: 1, oldExt: ext0, oldDir: dir0 };
           else if (st.ext !== ext0) st.undo = { type: 2, oldExt: ext0, oldDir: dir0 };
@@ -1255,7 +1139,8 @@
       if (!up && !dn) return null;
       if (up && dn) { if (c.dir < 0) up = false; else dn = false; }
       var len0 = c.pivots.length, ext0 = c.ext, dir0 = c.dir;
-      if (up) this._zzStep(c, i, di.h, true); else this._zzStep(c, i, di.l, false);
+      var atr = this._zzAtr(d, i);
+      if (up) this._zzStep(c, i, di.h, true, i + c.legs, atr[i]); else this._zzStep(c, i, di.l, false, i + c.legs, atr[i]);
       if (c.pivots.length > len0) return { type: 1, oldExt: ext0, oldDir: dir0 };
       if (c.ext !== ext0) return { type: 2, oldExt: ext0, oldDir: dir0 };
       return null;
@@ -1290,10 +1175,10 @@
     _zzSeq: function (limit) {
       var z = this.zz || {};
       var depth = clamp(Math.round(z.depth || 10), 2, 200);
-      var dev = Number(z.dev);
-      if (!isFinite(dev)) dev = 5;
-      dev = clamp(dev, 0.00001, 100);
-      var key = depth + '|' + dev;
+      var atrMul = Number(z.atrMul);
+      if (!isFinite(atrMul)) atrMul = ZZ_ATR_DEF;
+      atrMul = clamp(atrMul, ZZ_ATR_MIN, ZZ_ATR_MAX);
+      var key = depth + '|' + atrMul;
       var n = this.data.length;
       var L = (limit == null) ? (n - 1) : Math.floor(limit);
       if (L > n - 1) L = n - 1;
@@ -1305,7 +1190,8 @@
           var lb = this.data[L];
           var lh = lb ? lb.h : null, ll = lb ? lb.l : null, lc = lb ? lb.c : null;
           if (c.lastH !== lh || c.lastL !== ll || c.lastC !== lc) {
-            /* 同一条前沿上最后一根被改写（实时合成中的周期K）：只重算受影响的那一个候选 */
+            /* 同一条前沿上最后一根被改写（实时合成中的周期K）：ATR[L] 与受影响的那一个候选重算 */
+            this._zzAtrTruncate(this.data, L);
             if (c.candMax >= 0) {
               this._zzUndoLast(c);
               c.undo = this._zzTryCandidate(c, c.candMax);
@@ -1316,7 +1202,7 @@
         }
         if (L > c.limit && (L - c.limit) <= 256) { this._zzExtend(c, L); return c; }
       }
-      var st = this._zzBuild(depth, dev, L);
+      var st = this._zzBuild(depth, atrMul, L);
       st.key = key; st.raw = this.data; st.n = n; st.limit = L; st.legs = legs;
       st.candMax = (L >= legs) ? (L - legs) : -1;
       var b = this.data[L];
@@ -1324,8 +1210,8 @@
       this._zzCache = st;
       return st;
     },
-    /* 投影枢轴（官方 v9 的 projectionPivots）：最后一个已确认枢轴之后，
-     * 找一个「左侧已是窗口极值、右侧还没确认」的候选点，且已走出 dev%，返回它。
+    /* 投影枢轴：最后一个已确认枢轴之后，找一个「左侧已是窗口极值、右侧还没确认」的候选点，
+     * 且反向走出 atrMul × ATR(14)[k] 才投影（不再用百分比 dev）。
      * ★ 2026-12-26：seq 是「前缀 ≤ maxIndex」算出来的（不含任何未来 K），这里再按视图右沿
      *   limit（≤ maxIndex）现算 —— 候选点只用 [last.i+1, limit] 这段已播放行情，不偷看未来。 */
     _zzProject: function (seq, limit) {
@@ -1352,11 +1238,12 @@
       for (i = Math.max(0, k - legs); i < k; i++) {
         if (findHigh ? d[i].h > best : d[i].l < best) return null;
       }
-      var base = Math.abs(last.p) || 1;
-      var chg = findHigh ? (best - last.p) / base * 100 : (last.p - best) / base * 100;
-      var dev = Number(z.dev);
-      if (!isFinite(dev)) dev = 5;
-      if (chg + 1e-12 < dev) return null;          // 还没走出反转幅度 ⇒ 不投影（官方同理）
+      var atrMul = Number(z.atrMul);
+      if (!isFinite(atrMul)) atrMul = ZZ_ATR_DEF;
+      atrMul = clamp(atrMul, ZZ_ATR_MIN, ZZ_ATR_MAX);
+      var atr = this._zzAtr(d, end);
+      var chg = findHigh ? (best - last.p) : (last.p - best);
+      if (!(atr[k] >= 0) || chg + 1e-12 < atrMul * atr[k]) return null;   // 还没走出 ATR 倍数阈值 ⇒ 不投影
       return { i1: last.i, p1: last.p, i2: k, p2: best, hi: findHigh };
     },
     /* 渲染：已确认折线（实线）+ 投影枢轴（虚线），全部落在价格区裁剪内、只用 maxIndex 以内的行情。
@@ -1366,7 +1253,7 @@
      * ★ 图上零文字（G184 用户口径）—— 别再往这里加 fillText。 */
     _zzDraw: function (pp) {
       if (!this.zz || !this.zz.on) return;
-      if (this.hideIndicators) return;          // 「隐藏指标」门帘与均线 / BOS 同一个开关
+      if (this.hideIndicators) return;          // 「隐藏指标」门帘与均线 / ZigZag 同一个开关
       var seq = this._zzSeq(this.maxIndex);     // ★ 只算到已播放前沿：不引用任何未来 K 线
       var ctx = this.ctx;
       var i1 = Math.min(this.maxIndex, Math.ceil(this.offset + this.visibleCount()));
@@ -1411,96 +1298,6 @@
       ctx.restore();
     },
 
-    /* ---------------- BOS / CHoCH 渲染（G224） ----------------
-     * 每条事件一条**水平线**：x 从摆动点本体那根到突破那根，y = 该摆动点价位；
-     * 与 Pine 的 line.new(swingHighIndex, swingHighPrice, bar_index, swingHighPrice) 同一画法
-     * （不是一直延伸的射线）。标签 BOS / CHoCH 画在线的中点：多头在线**上方**（Pine
-     * label.style_label_down），空头在线**下方**（label.style_label_up），颜色同线、无底色；
-     * 受 lbl 开关控制。G228 起线型固定：BOS 虚线（BOS_DASH）、CHoCH 实线（颜色仍按多空方向 colBull / colBear）。
-     * 两套收口：maxIndex（可见前沿）与 bosLimit（当前周期桶没走完时 app
-     * 写 idx−1）—— 突破那根还没走到的事件一律不画，不回放未发生的结构。
-     * ★ G227（2026-12-23）：「最后 BOS_MAX 条」的右端基准从 lim 改成 i1（视野右沿，已按 lim
-     *   钳过）—— 否则「显示全部」档 + 日期跳转（maxIndex = 数据末尾）时尾 500 条全在数据尾部，
-     *   视野里一条结构线都取不到。详见函数内注释。
-     * ★ 2026-12-24：跨级别（如在 1 分图上看 5 分级别）时 evs 的 t0/t1 已由 _bosEvents 换算成
-     *   当前显示K下标（另带 lv0 / lv1 = 目标级别下标）。额外一道确认：目标级别那根突破K
-     *   必须已经收完（其覆盖的最后一根基K < baseLimit，即已播放）才画 —— 与 Pine 的
-     *   barstate.isconfirmed 同一口径；目标级别低于当前周期、事件塌成同一根显示K时，
-     *   线段至少给一根K宽，免得退化成零宽看不见。
-     * 「隐藏指标」门帘一拉，BOS / CHoCH 跟着均线一起藏（它属于指标）。 */
-    _bosDraw: function (pp) {
-      if (this.hideIndicators) return 0;
-      var c = this.bos;
-      if (!c || !c.on) return 0;
-      var evs = this._bosEvents();
-      if (!evs.length) return 0;
-      var lim = this.maxIndex;
-      if (this.bosLimit != null && this.bosLimit < lim) lim = this.bosLimit;
-      if (!(lim >= 0)) return 0;
-      var i0 = this.firstVisibleIndex();
-      var i1 = Math.min(lim, Math.ceil(this.offset + this.visibleCount()));
-      /* 突破根 ≤ 可见右端 的最后 BOS_MAX 条（事件按突破根升序 ⇒ 二分找右端，再往回数 BOS_MAX 条）
-       * ★ G227（2026-12-23）：基准用 i1（视野右沿，已按 lim 钳过）而不是 lim 本身 ——
-       *   「显示全部」档下 maxIndex 摊到数据末尾，若仍以 lim 为基准取尾 500 条，那 500 条全在
-       *   数据尾部、与当前视野隔着几十万根 K 线，日期跳转（默认 'all'）到中段后视野里的事件
-       *   一条也进不了窗口 ⇒ 结构线整片不画（真机：跳到 2026-06-01，视野内 5 条、画出 0 条）。
-       *   'prevAll' 档下 lim = state.idx 通常比视野右沿更靠左 ⇒ i1 == lim，与旧口径逐字一致；
-       *   视口内事件超过 500 条时仍只画最靠右的 500 条（Pine max_lines_count 同义）。 */
-      var hiEv = Math.max(0, i1);
-      var bLo = 0, bHi = evs.length - 1, last = -1;
-      while (bLo <= bHi) {
-        var bMid = (bLo + bHi) >> 1;
-        if (evs[bMid].t1 <= hiEv) { last = bMid; bLo = bMid + 1; } else bHi = bMid - 1;
-      }
-      if (last < 0) return 0;                      // 一条都没走到 ⇒ 不画（不偷看未来）
-      var from = last - BOS_MAX + 1;
-      if (from < 0) from = 0;
-      var ctx = this.ctx;
-      var lw = clamp(Math.round(c.w || 1), 1, 10);
-      var lv = c.level || null;
-      var cap = this.baseLimit;
-      var capOn = (cap != null && isFinite(cap));
-      var drawn = 0, lastStroke = '';
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(pp.x, pp.y, pp.w, pp.h);
-      ctx.clip();
-      ctx.setLineDash([]);
-      ctx.lineWidth = lw;
-      ctx.font = '600 10px ' + FONT;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      for (var i = from; i <= last; i++) {
-        var ev = evs[i];
-        if (ev.t1 > lim) continue;                // 兜底（二分已保证不越界）
-        /* 跨级别：目标级别那根突破K还没收完（它的最后一根基K尚未播放）⇒ 不画，不偷看未来 */
-        if (lv && ev.lv1 != null && capOn && !(lv.ends[ev.lv1] < cap)) continue;
-        if (ev.t1 < i0 || ev.t0 > i1 + 1) continue;       // 不在视野里
-        var x0 = this.x(ev.t0), x1 = this.x(ev.t1), yy = this.y(ev.p);
-        if (!isFinite(x0) || !isFinite(x1) || !isFinite(yy)) continue;
-        if (ev.lv1 != null && ev.t1 === ev.t0) x1 = x0 + this.cw;   // 塌成同一根：至少画一根K宽
-        var col = (ev.dir === 1) ? c.colBull : c.colBear;
-        ctx.strokeStyle = col;
-        ctx.setLineDash(ev.kind === 'bos' ? BOS_DASH : []);   // G228：BOS 虚线 / CHoCH 实线
-        ctx.beginPath();
-        ctx.moveTo(x0, yy);
-        ctx.lineTo(x1, yy);
-        ctx.stroke();
-        drawn++;
-        lastStroke = col;
-        if (c.lbl) {
-          var mx = (x0 + x1) / 2;
-          var ty = yy + (ev.dir === 1 ? -9 : 9);
-          if (ty > pp.y + 6 && ty < pp.y + pp.h - 6) {
-            ctx.fillStyle = col;
-            ctx.fillText(ev.kind === 'choch' ? 'CHoCH' : 'BOS', mx, ty);
-          }
-        }
-      }
-      ctx.restore();
-      return drawn;
-    },
-
     barAt: function (x) {
       var i = Math.round(this.idxAt(x));
       var f = this.firstVisibleIndex();
@@ -1539,8 +1336,7 @@
       if (cut > 0) { ctx.save(); ctx.beginPath(); ctx.rect(cut, 0, this.w - cut, this.h); ctx.clip(); }
       this._candles(pp);
       this._emaLine(pp);
-      this._zzDraw(pp);                // ZigZag 结构折线（叠在 K 线与均线之上、BOS / 画线之下）
-      this._bosDraw(pp);               // G224：BOS / CHoCH 结构线（压在均线之上、画线与持仓之下）
+      this._zzDraw(pp);                // ZigZag 结构折线（叠在 K 线与均线之上、画线之下）
       if (this.overlaysRender) this.overlaysRender(ctx, this);
       if (this.drawingsRender) this.drawingsRender(ctx, this);
       if (cut > 0) ctx.restore();
@@ -1701,8 +1497,8 @@
       ctx.restore();
     },
 
-    /* 右侧轴栏的价格标签（G150，2026-11-24）：给画线层调用 —— 选中「水平射线」时
-     * 在价格轴上标出它所在位置的价位（锁定后拖不动，只能靠这条标签读数）。
+    /* 右侧轴栏的价格标签（G150，2026-11-24；2026-12-27 改为交互即显示）：给画线层调用 ——
+     * 与「水平射线」交互（悬停 / 选中 / 拖动，不论锁定与否）时在价格轴上标出它所在位置的价位。
      * 几何 / 字号与上面「最新价」「十字光标」两个标签完全一致（贴 plot 右缘 +2、高 18、
      * 文字内缩 7、11px）；底色用调用方给的颜色（= 那条线自己的颜色，与线一眼对得上），
      * 字色按底色亮度自动取深 / 浅，浅色线（黄 / 青）也读得清。

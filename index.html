@@ -30,7 +30,7 @@
     <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
     <!-- 座右铭：2026-10-27 定稿为现文案（24 字），字体 / 颜色 / 字号不再改动；位置在回放条左侧。 -->
     <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
-      <button class="btn" id="btnIndicator" title="指标设置：BOS / CHoCH 结构线（摆动长度 / 线宽 / 颜色 / 标签）" data-page-node-id="btnIndicator0001">指标</button>
+      <button class="btn" id="btnIndicator" title="指标设置：EMA 均线 / ZigZag 结构（周期 / 级别 / 颜色 / 摆动根数 / ATR 倍数）" data-page-node-id="btnIndicator0001">指标</button>
       <button class="btn" id="btnAppearance" title="外观设置：图表背景 / K 线实体 / K 线边框 / 影线颜色与座右铭" data-page-node-id="btnTheme00000001">外观</button>
       <label class="btn" for="fileInput" data-page-node-id="l64G7b3Uz4pksq8nlSaC39">导入 CSV</label>
       <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden data-page-node-id="QLZSIcgwIojvqh33TWeNdg">
@@ -86,7 +86,7 @@
                  「指标」—— 顶栏的 #btnIndicator 全屏后点不到（2026-11-23 G147）。
                带 class="tool fs-only"：只在全屏态显示，退出全屏自动隐藏、平时不占工具栏宽度；
                绑定与顶栏那颗共用同一个函数（openPop），绝不另起一份状态。 -->
-          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：BOS / CHoCH 结构线（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
+          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：EMA 均线 / ZigZag 结构（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
           <button class="tool" id="btnFullscreen" title="图表全屏 / 退出" data-page-node-id="jCbfTpNfQwq7N5WNloQCe4">全屏</button>
         </div>
       </div>
@@ -141,8 +141,8 @@
              所以不会每帧被冲掉。
              ★ 2026-12-24：EMA 均线指标已按用户要求加回来（计算 / 绘制 / 面板 / 均线快捷芯片
                #emaQuick 一并恢复；MACD 副图已于 2026-12-24 永久删除，不再有副图分区与 MACD 组）。
-               图例里现在三颗芯片：EMA 均线总开关（#emaQuick）+ BOS / CHoCH 的 B/C 快捷开关（#bcQuick）+ ZigZag 结构的 ZIG 快捷开关（#zigQuick）。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-chip-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-chip-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-chip-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-chip lg-bc" id="bcQuick" data-page-node-id="bcQuickG2290001"><button class="lg-chip-btn" id="btnBcQuick" type="button" title="BOS / CHoCH：显示 / 隐藏（摆动长度、标签、线色与线宽在「指标」面板里调）" data-page-node-id="bcQBtnG2290001"><span class="lg-chip-ic" id="bcQuickIc" data-page-node-id="bcQIcG22900001"></span><span class="lg-chip-tx" id="bcQuickTx" data-page-node-id="bcQTxG22900001">B/C</span></button></div><div class="lg-chip lg-zig off" id="zigQuick" data-page-node-id="zigQuickG1840001"><button class="lg-chip-btn" id="btnZigQuick" type="button" title="ZigZag 结构：显示 / 隐藏（摆动根数、反转幅度与折线颜色在「指标」面板里调）" data-page-node-id="zigQBtnG1840001"><span class="lg-chip-ic" id="zigQuickIc" data-page-node-id="zigQIcG18400001"></span><span class="lg-chip-tx" id="zigQuickTx" data-page-node-id="zigQTxG18400001">ZIG</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+               图例里现在两颗芯片：EMA 均线总开关（#emaQuick）+ ZigZag 结构的 ZIG 快捷开关（#zigQuick）。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-chip-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-chip-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-chip-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-chip lg-zig off" id="zigQuick" data-page-node-id="zigQuickG1840001"><button class="lg-chip-btn" id="btnZigQuick" type="button" title="ZigZag 结构：显示 / 隐藏（摆动根数、ATR 倍数与折线颜色在「指标」面板里调）" data-page-node-id="zigQBtnG1840001"><span class="lg-chip-ic" id="zigQuickIc" data-page-node-id="zigQIcG18400001"></span><span class="lg-chip-tx" id="zigQuickTx" data-page-node-id="zigQTxG18400001">ZIG</span></button><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
@@ -169,7 +169,7 @@
 
       </div>
 
-      <!-- ============ 指标设置面板（EMA 均线 + BOS / CHoCH）============
+      <!-- ============ 指标设置面板（EMA 均线 + ZigZag 结构）============
            2026-12-24（按用户要求改版）：由「居中遮罩弹窗」改为**图表右侧停靠列**（.ind-dock）。
            目的：调整指标参数（改数字 / 选颜色）时面板绝不遮挡、覆盖图表 ——
            它和画布在 .chart-body 里并排，打开面板 = 画布挤窄并实时 resize，整张图完整可见，
@@ -188,8 +188,8 @@
           <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
         </div>
         <div class="ind-dock-body" data-page-node-id="indModalMain0001">
-          <!-- ===== 指标分组（EMA 均线 + ZigZag 结构 + BOS / CHoCH；MACD 副图已永久删除）=====
-               三组：EMA 均线 + ZigZag 结构 + BOS / CHoCH。每组占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
+          <!-- ===== 指标分组（EMA 均线 + ZigZag 结构；MACD 副图已永久删除）=====
+               两组：EMA 均线 + ZigZag 结构，各占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
                  · 折叠箭头：默认收起，点开才露参数；收起态只留一行组头。
                  · 组头开关：控制本组指标在图表上显示与否；「收起」是收纳、「开关」是门帘，互不影响。
                颜色一律 22px 方形色块，两列并排。 -->
@@ -226,7 +226,7 @@
 
           <!-- ZigZag 结构（2026-12-25 按用户要求加回；算法沿用 G183/G186 的 TradingView 官方库 ZigZag/9 口径）：
                · 摆动根数（#inpZigDepth，Pivot legs，默认 10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根；
-               · 反转幅度 %（#inpZigDev，Price deviation for reversals，默认 5）—— 反向走出这么多百分比才算反转；
+               · ATR 倍数（#inpZigAtr，默认 3）—— 反向走出「倍数 × ATR(14)」才算反转（不再用百分比波动幅度）；
                · 显示折线（#chkZigShow）/ 投影枢轴（#chkZigProj，未确认的候选点用虚线投影）；
                · 折线颜色（#colZigLine，留空自动＝主题文字色）。存档键 kline_zigzag_v1，默认关着。
                参数直接改数字框（输入即生效），图上不写任何文字；快捷开关 = 左上角 ZIG 芯片。 -->
@@ -240,10 +240,10 @@
               <div class="ind-grid ind-zig" data-page-node-id="indZigGrid0001">
                 <label for="inpZigDepth" title="Pivot legs：确认一个枢轴需要左右各多少根 K 线不越过它（填 10 = 左右各 5 根）" data-page-node-id="indZigLbDep001">摆动根数</label>
                 <input type="number" id="inpZigDepth" class="ind-num" min="2" max="200" step="2" data-page-node-id="indZigInDep001">
-                <label for="inpZigDev" title="Price deviation for reversals (%)：从上一个枢轴反向走出这么多百分比，反转才算成立" data-page-node-id="indZigLbDev001">反转幅度 %</label>
-                <input type="number" id="inpZigDev" class="ind-num" min="0.00001" max="100" step="0.5" data-page-node-id="indZigInDev001">
+                <label for="inpZigAtr" title="ATR 倍数阈值：从上一个枢轴反向走出「倍数 × ATR(14)」，反转才算成立" data-page-node-id="indZigLbAtr001">ATR 倍数</label>
+                <input type="number" id="inpZigAtr" class="ind-num" min="0.1" max="100" step="0.1" data-page-node-id="indZigInAtr001">
               </div>
-              <div class="bos-row" data-page-node-id="indZigRow00001">
+              <div class="ind-chk-row" data-page-node-id="indZigRow00001">
                 <label class="chk" for="chkZigShow" title="显示 / 隐藏 ZigZag 折线（关掉后只剩投影虚线）" data-page-node-id="indZigLbShow001"><input type="checkbox" id="chkZigShow" data-page-node-id="indZigShowChk01"><span data-page-node-id="indZigShowTx001">显示折线</span></label>
                 <label class="chk" for="chkZigProj" title="计算投影枢轴：最后一个枢轴之后尚未确认的候选点，用虚线临时投影过去" data-page-node-id="indZigLbProj001"><input type="checkbox" id="chkZigProj" data-page-node-id="indZigProjChk01"><span data-page-node-id="indZigProjTx001">投影枢轴</span></label>
               </div>
@@ -254,40 +254,6 @@
             </div>
           </div>
 
-          <!-- BOS / CHoCH（G224，2026-12-22）：用户提供的 Pine v6「BOS & CHoCH」搬到主图（替换原 MSS 结构转变组）。
-               组头 = 折叠箭头 + 标题 + 总开关；正文可折（默认收起）。
-               判定口径（摆动点 / 收盘突破 / BOS·CHoCH 状态机）见 js/chart.js 的 _bosBuild。
-               出厂默认关闭（kline_bos_v1 无档时 on:false），组头开关拨开即显示。
-               G228（2026-12-23）：BOS 线固定画虚线、CHoCH 线仍画实线（无新增可调项）。
-               2026-12-24：摆动长度 / 线宽直接改数字框（#inpBosPiv / #inpBosW），输入即生效。
-               2026-12-24：新增「级别」下拉（#selBosMul）—— 可选当前周期或更高的周期档位，
-                 如 1 分钟图选 5 分 = 在五分钟 K 线上判定 BOS / CHoCH（结构线仍按 1 分钟坐标画出）。 -->
-          <div class="ind-sec" data-page-node-id="indSecBos00001">
-            <div class="ind-sec-h" data-page-node-id="indSecBosH0001">
-              <button class="ind-fold" id="btnFoldBos" type="button" aria-expanded="false" title="展开 / 收起 BOS / CHoCH 参数" data-page-node-id="indFoldBos00001"></button>
-              <span class="ind-sec-t" data-page-node-id="indSecBosTit01">BOS / CHoCH</span>
-              <label class="sw" title="BOS / CHoCH 结构线：显示 / 隐藏" data-page-node-id="indBosSw0000001"><input type="checkbox" id="chkBosOn" data-page-node-id="indBosOnChk0001"><span class="sw-tr" data-page-node-id="indBosSwTr00001"></span></label>
-            </div>
-            <div class="ind-sec-b" id="bodyBos" hidden data-page-node-id="indSecBosB00001">
-              <div class="ind-grid ind-bos-lv" data-page-node-id="indBosLvGrid0001">
-                <label for="selBosMul" data-page-node-id="indBosLbLv00001">级别</label>
-                <select id="selBosMul" class="ind-num bos-lv" title="在哪个周期的 K 线上判定 BOS / CHoCH；如 1 分图选 5 分 = 五分钟级别的结构" data-page-node-id="indBosSelMul0001"></select>
-              </div>
-              <div class="bos-row" data-page-node-id="indBosRow00001">
-                <label class="chk" data-page-node-id="indBosLblLb001"><input type="checkbox" id="chkBosLbl" data-page-node-id="indBosLblChk01">显示 BOS / CHoCH 标签</label>
-              </div>
-              <div class="ind-grid ind-bos" data-page-node-id="indBosGrid00001">
-                <label for="inpBosPiv" data-page-node-id="indBosLbPiv0001">摆动长度</label>
-                <input type="number" id="inpBosPiv" class="ind-num" min="1" max="50" step="1" data-page-node-id="indBosInPiv0001">
-                <label for="inpBosW" data-page-node-id="indBosLbW000001">线宽</label>
-                <input type="number" id="inpBosW" class="ind-num" min="1" max="10" step="1" data-page-node-id="indBosInW000001">
-                <label for="colBosBull" data-page-node-id="indBosLbCBull01">多头色</label>
-                <input type="color" id="colBosBull" class="ind-col" data-page-node-id="indBosColBull01">
-                <label for="colBosBear" data-page-node-id="indBosLbCBear01">空头色</label>
-                <input type="color" id="colBosBear" class="ind-col" data-page-node-id="indBosColBear01">
-              </div>
-            </div>
-          </div>
 
         </div>
         <div class="ind-dock-foot" data-page-node-id="indModalFoot0001">

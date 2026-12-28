@@ -808,27 +808,28 @@
       ctx.restore();
     },
 
-    /* 选中「水平射线」时，在右侧价格轴打一条价位标签（G150，2026-11-24）
-     * 需求（用户原话）：「水平射线，锁定状态下，点击进入交互状态，在右侧标签栏显示
-     *   水平线所在位置价格标签。」
-     * 场景：水平射线一旦锁定就拖不动，光看图猜不出它的准确价位 —— 选中（点一下即进入
-     *   交互状态；锁定项同样可以被选中，见 hitTest 的 d.locked 分支）时在轴上标出价格。
-     * **只在锁定态显示**（G151，同日用户追加「仅当锁定时显示」）：未锁定能直接拖，
-     *   价位随拖动实时可见，再标一条反而和光标标签挤在一起。所以判据是
-     *   「选中 ∧ 类型=hline ∧ 已锁定」三者同时成立。
+    /* 交互「水平射线」时，在右侧价格轴打一条价位标签（G150，2026-11-24；2026-12-27 改口径）
+     * 现口径（用户原话）：「水平射线价格标签显示逻辑修改，当我交互时即显示标签」——
+     *   不再要求锁定态：只要与水平射线发生交互（悬停 / 点选 / 拖动），无论锁定与否，
+     *   都在轴栏标出它所在位置的价位；移开鼠标且未选中时标签消失。
      * 分工：**这里只决定「该标谁」**，实际的轴栏绘制交给 chart.drawPriceTag() ——
      *   轴的字号 / 几何 / 配色本来就归 chart 管，画线层不重复维护一套轴坐标。
      * 调用方：chart.axisTagRender（app 接线，render 末尾回调）—— 它排在十字光标之后，
      *   所以点线那一刻光标标签不会把这条价位压掉。
-     * 只管 type === 'hline'：其余画线（线段 / 矩形 / 斐波…）选中时轴栏保持干净。 */
+     * 只管 type === 'hline'：其余画线（线段 / 矩形 / 斐波…）交互时轴栏保持干净。 */
     axisTag: function (ctx, chart) {
       if (this.hidden) return;
-      if (this.selectedId == null) return;
-      var d = this.getById(this.selectedId);
-      if (!d || d.type !== 'hline' || !d.p1) return;
-      if (!d.locked) return;                             // G151：未锁定不标
       if (typeof chart.drawPriceTag !== 'function') return;
-      chart.drawPriceTag(ctx, d.p1.p, d.color || DEFAULT_COLOR);
+      /* 悬停优先（当前正指着哪条标哪条），其次选中态（含拖动中的那一条） */
+      var ids = [this.hoverId, this.selectedId];
+      for (var i = 0; i < ids.length; i++) {
+        if (ids[i] == null) continue;
+        var d = this.getById(ids[i]);
+        if (d && d.type === 'hline' && d.p1) {
+          chart.drawPriceTag(ctx, d.p1.p, d.color || DEFAULT_COLOR);
+          return;
+        }
+      }
     },
 
     /* 单条画线渲染（绘制中的预览也走这里） */
