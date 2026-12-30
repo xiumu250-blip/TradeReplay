@@ -1,6 +1,6 @@
 /* =========================================================
  * drawings.js —— 画线工具
- *  支持：线段 / 路径(折线) / 水平射线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
+ *  支持：线段 / 路径(折线) / 画笔(自由曲线) / 水平射线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
  *  锚点以 (K线索引 i, 价格 p) 存储，缩放平移后位置自动保持正确
  *  每种工具可自定义颜色与线型（实线/虚线），设置保存在本地
  * ========================================================= */
@@ -39,7 +39,7 @@
    *  （线段 / 趋势 / 水平射线 / 测量 / 矩形 / 文字 / 箭头 / 回撤 / 拓展）
    *  统一走它；斐波那契的 0.9× / 1.4× 倍数也乘它（→ 0.9 / 1.4，档间粗细关系不变）。
    *  选中 +0.8 / 悬停 +0.4 是「高亮手感」不是可配项，照旧留着。
-   *  G139：0.8 → 1，与均线的 1px（G138）统一成同一个视觉厚度。 */
+   *  G139：0.8 → 1，与指标的 1px（G138）统一成同一个视觉厚度。 */
   var LINE_W = 1;
   /* 画布底色（与 chart.js PALETTES.dark.bg 一致）—— 只用于给「盈亏比数值」描一圈光晕，
    * 使其在无实心底色的前提下依然能压在 K 线 / 色带之上清晰可读 */
@@ -102,7 +102,7 @@
    * ★ path（G200，2026-12-13）：顶点数**不封顶** —— 999 表示「永远不自动成图」，
    *   点击只追加顶点、由右键收尾（app 的 contextmenu 分支）。别改成 2/3：
    *   app 里 `pts.length >= need` 一到就 finishPending，折线会被截成两点。 */
-  var NEED = { segment: 2, path: 999, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+  var NEED = { segment: 2, path: 999, brush: 999, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
 
   /* 路径末端箭头（G201，2026-12-13）
    * 用户原话：「路径结尾带上箭头」。
@@ -405,7 +405,7 @@
       /* 0) 选中项端点手柄全局优先（矩形无独立端点手柄，仍走统一 z 序判定） */
       if (this.selectedId != null) {
         var sel = this.getById(this.selectedId);
-        if (sel && sel.type !== 'rect' && sel.p1 && !sel.locked) {
+        if (sel && sel.type !== 'rect' && sel.type !== 'brush' && sel.p1 && !sel.locked) {
           var spts = this._points(chart, sel);
           for (var si = 0; si < spts.length; si++) {
             if ((sel.type === 'longpnl' || sel.type === 'shortpnl') && si === 0) continue;
@@ -452,11 +452,14 @@
             return { id: d.id, handle: PNL_EDGE_HANDLE };
           }
         }
-        for (var pi = 0; pi < pts.length; pi++) {
-          /* 盈亏工具：开仓点固定，不提供单独手柄（点开仓线 = 整体拖动） */
-          if ((d.type === 'longpnl' || d.type === 'shortpnl') && pi === 0) continue;
-          if (dist(x, y, pts[pi].x, pts[pi].y) <= HANDLE_R + 3) {
-            return { id: d.id, handle: pi };
+        /* 画笔采样点不提供端点手柄（否则整条曲线上会冒出上百个圆点，且抓哪点都能拉变形） */
+        if (d.type !== 'brush') {
+          for (var pi = 0; pi < pts.length; pi++) {
+            /* 盈亏工具：开仓点固定，不提供单独手柄（点开仓线 = 整体拖动） */
+            if ((d.type === 'longpnl' || d.type === 'shortpnl') && pi === 0) continue;
+            if (dist(x, y, pts[pi].x, pts[pi].y) <= HANDLE_R + 3) {
+              return { id: d.id, handle: pi };
+            }
           }
         }
         /* 盈亏工具：命中整条「止盈线 / 止损线」（不限于端点）即可单独拖动调整 */
@@ -570,9 +573,8 @@
       if (d.type === 'segment' || d.type === 'trend') {
         return distToSeg(x, y, p[0].x, p[0].y, p[1].x, p[1].y) <= HIT;
       }
-      /* 路径（G200）：命中 = 落在**任意一段**折线上（线段本体，不含顶点 ——
-       * 顶点由 hitTest 的端点手柄分支以更大半径单独处理，两者不抢） */
-      if (d.type === 'path') {
+      /* 路径（G200）/ 画笔：命中 = 落在**任意一段**线上（不含画笔的手柄，画笔无端点手柄） */
+      if (d.type === 'path' || d.type === 'brush') {
         for (var qi = 0; qi + 1 < p.length; qi++) {
           if (distToSeg(x, y, p[qi].x, p[qi].y, p[qi + 1].x, p[qi + 1].y) <= HIT) return true;
         }
@@ -668,8 +670,9 @@
         case 'segment':
           if (p[1]) out.push([p[0].x, p[0].y, p[1].x, p[1].y]);
           break;
-        /* 路径（G200）：每一段都是真实线段 —— 框选才能「擦过任意一段就算碰到」 */
+        /* 路径（G200）/ 画笔：每一段都是真实线段 —— 框选才能「擦过任意一段就算碰到」 */
         case 'path':
+        case 'brush':
           for (i = 0; i + 1 < p.length; i++) {
             out.push([p[i].x, p[i].y, p[i + 1].x, p[i + 1].y]);
           }
@@ -844,6 +847,7 @@
       switch (d.type) {
         case 'segment': case 'trend': this._segment(ctx, chart, d, d.type === 'trend'); break;
         case 'path': this._path(ctx, chart, d); break;
+        case 'brush': this._brush(ctx, chart, d); break;
         case 'hline': this._hline(ctx, chart, d); break;
         case 'fib': this._fib(ctx, chart, d); break;
         case 'fibext': this._fibext(ctx, chart, d); break;
@@ -863,6 +867,8 @@
     },
 
     _handles: function (ctx, chart, d) {
+      /* 画笔采样点动辄上百，不逐点画手柄（选中 / 悬停高亮由 drawItem 的线宽体现） */
+      if (d.type === 'brush') return;
       var p = this._points(chart, d);
       ctx.save();
       /* 矩形（无边框）：两套手柄共存——
@@ -975,6 +981,25 @@
       ctx.fill();
     },
 
+    /* 画笔（自由曲线）：按采样点逐段直连，圆头圆角，不带箭头、不逐点画手柄。
+     * 落笔时已按 ~1.5px 屏幕间距去重，故无须额外平滑；点存在 (i, p, bi) 上，
+     * 由 _points 统一映射回屏幕，缩放 / 平移 / 切周期后整条曲线跟着一起变形。 */
+    _brush: function (ctx, chart, d) {
+      var p = this._points(chart, d);
+      if (!p.length) return;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (p.length === 1) {
+        ctx.beginPath();
+        ctx.arc(p[0].x, p[0].y, Math.max(LINE_W, 1) / 2, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
+      ctx.beginPath();
+      ctx.moveTo(p[0].x, p[0].y);
+      for (var i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y);
+      ctx.stroke();
+    },
 
     _hline: function (ctx, chart, d) {
       var y = chart.y(d.p1.p);

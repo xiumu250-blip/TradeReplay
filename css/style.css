@@ -245,23 +245,18 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
    的亮色加粗；这里只补一句不换行 —— 否则窗口一窄就断成「高 3598.83」/「低 3550.21」两行。 */
 .legend .lg-hl{white-space:nowrap;}
 
-/* ---- 图例里的快捷开关芯片（K线 / EMA / ZIG）----
+/* ---- 图例里的快捷开关芯片（K线 / ZIG）----
    ★ .legend 整体是 pointer-events:none（让鼠标穿透到画布上做十字光标），
      所以这里必须把 .lg-chip 重新打开 auto —— 否则芯片根本点不到。
    ★ 亮 / 暗两态由 JS 翻 .on / .off。 */
 .legend .lg-txt{display:flex;gap:9px;flex-wrap:wrap;align-items:baseline;min-width:0;}
 .legend .lg-chip{position:relative;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto;pointer-events:auto;}
-/* 三颗芯片紧挨（负 margin 把 9px 的 flex gap 收到 4px），文本与芯片之间仍留正常 9px。 */
-.legend .lg-ema{margin-left:-5px;}
+/* 两颗芯片紧挨（负 margin 把 9px 的 flex gap 收到 4px），文本与芯片之间仍留正常 9px。 */
 .legend .lg-zig{margin-left:-5px;}
 /* K线 芯片（#klineQuick，2026-12-28）：图标是一根带影线的小蜡烛 ——
    实体色由 JS 按当前 K 线上涨色写内联 background（关掉清掉退回暗灰），影线用 currentColor。 */
 .lg-kline .lg-chip-ic{position:relative;width:4px;height:10px;background:currentColor;}
 .lg-kline .lg-chip-ic::after{content:'';position:absolute;left:50%;top:-3px;width:1px;height:16px;background:currentColor;transform:translateX(-50%);opacity:.65;}
-/* EMA 芯片（#emaQuick）：图标颜色由 JS 按第一条均线的颜色写内联 background（关掉时清掉退回暗灰）；
-   外壳是通用 .lg-chip，位置 / 指针事件沿用同一套规则。 */
-.lg-ema .lg-chip-ic{background:currentColor;}
-/* ZIG 芯片（2026-12-25 加回）：图标取折线实际生效色（JS 写内联色，关掉清掉退回暗灰） */
 .lg-zig .lg-chip-ic{background:currentColor;}
 .lg-chip-btn{
   display:inline-flex;align-items:center;gap:4px;height:15px;padding:0 5px;
@@ -296,6 +291,9 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
   padding:5px 8px;border-radius:var(--radius-sm);font-size:11px;
 }
 .cm-item:hover{background:var(--panel-3);}
+.cm-item.buy{color:var(--up);}
+.cm-item.sell{color:var(--down);}
+.cm-item.danger{color:var(--sl);}
 /* 画线右键「解除锁定」（2026-11-01）：灰一档的文字 —— 与「锁定」的常规白字区分开，
    一眼就能看出这条画线当前是被锁着的（不需要先读完整句文案） */
 .cm-item.lock-on{color:var(--text-dim);}
@@ -835,7 +833,7 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 /* ---- 快捷键设置（.km-row / .km-name / .km-key）已于 2026-10-10 整体删除：
         自定义快捷键功能连同工具栏「快捷键」按钮与设置弹窗一并移除，样式不再需要。 ---- */
 
-/* 指标设置弹窗里的分组（EMA 均线 / ZigZag 结构；通用规则保留给后续新增分组用）
+/* 指标设置弹窗里的分组（ZigZag 结构；通用规则保留给后续新增分组用）
    2026-11-27（G162）改版：每段头顶多出「折叠箭头 + 标题 + 开关」这一行，见下。 */
 .ind-sec + .ind-sec{margin-top:10px;padding-top:9px;border-top:1px solid var(--line);}
 .ind-sec-t{font-size:11px;color:var(--text);font-weight:600;letter-spacing:.04em;margin-bottom:8px;}
@@ -879,29 +877,6 @@ select{padding:0 4px;height:22px;border-radius:var(--radius-sm);cursor:pointer;}
 .sw input:checked + .sw-tr::after{transform:translateX(13px);background:#fff;}
 .sw input:focus-visible + .sw-tr{box-shadow:0 0 0 2px rgba(41,98,255,.28);}
 .sw:hover .sw-tr{border-color:var(--text-mute);}
-/* ---- 面板里的行式（G162 压缩行数）----
-   ind-ema：EMA 均线组（见下）；ind-zig：ZigZag 结构组（见下）；
-   .ind-chk-row：一行复选框（ZigZag 显示折线 / 投影枢轴）。
-   2026-12-24：MACD 副图（及其 ind-r2 / ind-colors / macd-row 样式）已按用户要求永久删除、
-     不再恢复；EMA 均线组（ind-ema 与 .ema-row 系列）照常保留。 */
-/* EMA 均线组：单条一行（右侧两列网格放 周期 / 级别 / 颜色，右上角删除叉） */
-.ind-grid.ind-ema{grid-template-columns:auto 52px auto 1fr auto 22px;gap:7px 8px;}
-.ind-grid.ind-ema .pal-wrap{width:22px;height:22px;}
-.ema-row{position:relative;padding:2px 0 4px;}
-.ema-row + .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
-.ema-row .ind-grid{margin-top:6px;}
-.ema-on{margin-bottom:0;display:flex;align-items:center;gap:6px;}
-.ema-on-txt{font-weight:600;font-variant-numeric:tabular-nums;}
-.ema-lv{cursor:pointer;padding:0 4px;}
-.ema-del{
-  position:absolute;top:2px;right:0;width:18px;height:18px;line-height:15px;padding:0;
-  border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel-2);
-  color:var(--text-dim);font-size:12px;cursor:pointer;transition:background .12s,color .12s,border-color .12s;
-}
-.ema-del:hover{background:#e34d59;border-color:#e34d59;color:#fff;}
-.ema-list:empty{display:none;}
-.ema-list .ema-row{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px;}
-.ema-add{width:100%;margin-top:9px;font-size:11px;padding:5px 0;}
 /* ---- ZigZag 结构（2026-12-25 加回）----
    · .ind-grid.ind-zig：两对「标签 + 数字框」一行（摆动根数 / ATR 倍数）；
    · .ind-chk-row：一行复选框（显示折线 / 投影枢轴）；

@@ -1,22 +1,26 @@
 /* =========================================================
  * trading.js —— 模拟交易引擎
- *  · 市价单（唯一开仓方式；限价单 / 突破单已整段删除，2026-12-25）
+ *  · 市价单 / 限价单（突破单不恢复；限价单 2026-12-30 恢复）
  *  · 每笔订单可带止盈止损（成交后转移到持仓）
- *  · 平仓、浮动盈亏、成交记录、交易统计
+ *  · 改单、撤单、平仓、浮动盈亏、成交记录、交易统计
  *  · 同一标的的多笔订单按「合并组」聚合（2026-10-04）
- *  · 每根K线只允许开仓成交一次（2026-10-04）
+ *  · 每根K线只允许开仓成交一次 + 同时只允许存在一张挂单（2026-10-04）
  *  · **有持仓时禁止再下单（G194，2026-12-05）** —— submit() 第一道闸，
- *    市价单一律拒绝。
+ *    市价 / 限价一律拒绝；未成交挂单在有持仓时由 onNewBar 作废。
  *    ★ 这条与「合并组」并不冲突：组与加仓的老代码全部留着服务老数据与回放，
  *      只是页面侧再也产生不了加仓（用户要求「在我有持仓的时候禁止加仓」）。
- * 说明：撮合以"整根K线"为单位（无 tick 数据）。
+ * 说明：撮合以"整根K线"为单位（无 tick 数据），采用跳空优先的保守撮合：
+ *   若开盘价已越过触发价，按开盘价成交；否则按触发价成交。
  *   同一根K线内同时触及止损和止盈时，保守判定为**先止损**。
  *
  * 【每根K线只允许执行一次交易 · 2026-10-04】
- *   一根K线内**最多产生一笔开仓成交**，
+ *   一根K线内**最多产生一笔开仓成交**（市价单与限价单成交合并计数），
  *   因此同一根K线里不可能出现「同根开出多笔持仓」。
  *     · 计数口径 = 开仓成交；**平仓不占用额度**（止盈/止损/手动平仓照常，不受本规则影响）。
  *     · 被规则拦下的开仓不会静默丢弃，submit() 返回 ok:false + 原因文案，由界面提示。
+ *     · 挂单在同一根K线里只成交最早挂出的那一张，其余继续挂着等后续K线。
+ *   另外，**同一时刻只允许存在一张未成交挂单**：已有挂单时再挂会被拒绝，
+ *   需先撤销或等它成交。这两条共同保证了「一根K线一次交易、一根不便多笔持仓」。
  *
  * 【合并组 · 2026-10-04】
  *   同一标的、**同一方向**的多笔成交持仓归入一个合并组（netting 口径）：
@@ -45,13 +49,13 @@
    * 下单不再需要填写任何开仓理由，也没有「开仓条件」弹窗：
    *   · 订单 / 持仓 / 成交 / 归档记录不再产生信号K / 进场理由 / 阻力位 / 价格位置
    *     这些面板字段（老记录里已有的原值照旧读得出来，只是新单不再产出）；
-   *   · 加仓禁令见文件顶部：submit() 第一道闸。 */
+   *   · 加仓禁令见文件顶部：submit() 第一道闸 + onNewBar 作废未成交挂单。 */
 
   function TradingEngine(opts) {
     opts = opts || {};
     this.onChange = opts.onChange || function () { };
     /* ★ 加仓禁令（G194，2026-12-05）：用户要求「在我有持仓的时候禁止加仓」——
-     * **默认开启**：有未平仓持仓时市价单一律拒绝（见 submit）。
+     * **默认开启**：有未平仓持仓时任何市价 / 限价单一律拒绝（见 submit）。
      * app.js 的 placeOrder 里还有同源的 UI 闸（hasOpenPosition），两道走同一个判据。
      * blockAddon: false 只留给测试构造老场景用，页面永远不开。 */
     this.blockAddon = opts.blockAddon !== false;
@@ -68,6 +72,7 @@
   TradingEngine.prototype = {
 
     reset: function () {
+      this.orders = [];      // 已成交的也保留在列表里（status=filled/canceled 显示为历史）
       this.positions = [];
       this.fills = [];
       this.trades = [];
@@ -118,6 +123,9 @@
      * 平仓（止盈/止损/手动）不写入，因此平仓之后本根若还没开过仓仍可开。
      * 换到下一根K线后 openBarIdx ≠ currentIndex，额度自动恢复。 */
     canOpenHere: function () { return this.openBarIdx !== this.currentIndex; },
+
+    /* 同一时刻只允许存在一张未成交挂单（2026-10-04） */
+    canPlaceOrder: function () { return this.pendingOrders().length === 0; },
 
     /* ---------- 合并组（2026-10-04） ----------
      * 组 = 同方向的一组持仓。取 positionGroups() 派生而非另存一份状态：
@@ -336,12 +344,13 @@
     },
     equityNow: function () { return this.realized + this.floating(); },
 
-    /* ---------- 下单（仅市价单；限价单 / 突破单 2026-12-25 已整段删除） ---------- */
+    /* ---------- 下单（市价单 / 限价单；突破单不恢复） ---------- */
     submit: function (spec) {
       /* ★★ G194 第一道闸：**有持仓禁止加仓**（2026-12-05，用户明确要求）。
        * 判据用 positionGroups()（与 app.js 的 hasOpenPosition() 同一个函数、同一口径），
        * 所以界面与引擎永远一致：界面显示「有持仓」时，这里一定也拒。
        * 用户要的是「一次只做一笔」，平掉之后才能再开。
+       * 市价 / 限价一律拒绝 —— 没有「同向才算加仓」的例外，反向也不行。
        * 返回结构与既有错误一致（ok:false + msg + addon:true），由调用方 toast。 */
       if (this.blockAddon && this.positionGroups().length) {
         return { ok: false, msg: '已有持仓，禁止加仓（请先平仓）', addon: true };
@@ -350,9 +359,14 @@
       if (!(qty > 0)) return { ok: false, msg: '请填写正确的数量' };
       if (this.currentBar == null) return { ok: false, msg: '暂无行情数据' };
 
-      /* 每根K线只允许开仓成交一次 —— 本根已经成交过开仓就拒绝下一笔。
-       * 返回 ok:false + 原因，由调用方 toast 出来，绝不静默吞掉。 */
-      if (!this.canOpenHere()) {
+      /* 交易规则（2026-10-04）
+       *   ① 同一时刻只允许存在一张未成交挂单 —— 已有挂单时再挂直接拒绝；
+       *   ② 每根K线只允许开仓成交一次 —— 本根已经成交过开仓就拒绝下一笔。 */
+      var wantType = spec.type === 'limit' ? 'limit' : 'market';
+      if (wantType !== 'market' && !this.canPlaceOrder()) {
+        return { ok: false, msg: '同时只允许挂一张委托单，请先撤销或等它成交' };
+      }
+      if (wantType === 'market' && !this.canOpenHere()) {
         return { ok: false, msg: '本根K线已交易过，每根K线只允许执行一次交易' };
       }
 
@@ -360,14 +374,14 @@
        * 一律不再写进订单（G97~G175 期间由 normSubs 算「合法且按值域排序」的数组）。 */
       var o = {
         id: this.seq++,
-        type: 'market',
+        type: wantType,                     // market | limit
         side: spec.side,                    // buy | sell
         qty: qty,
-        price: null,
+        price: spec.price != null && spec.price !== '' ? parseFloat(spec.price) : null,
         sl: spec.sl != null && spec.sl !== '' ? parseFloat(spec.sl) : null,
         tp: spec.tp != null && spec.tp !== '' ? parseFloat(spec.tp) : null,
         /* 订单只记「这笔交易本身」：不再产出信号K / 进场理由 / 阻力位 / 价格位置。 */
-        orderKind: 'market',
+        orderKind: wantType,
         status: 'pending',
         createdIdx: this.currentIndex,
         createdTime: this.currentBar.t,
@@ -376,10 +390,23 @@
         fillPrice: null
       };
 
-      o.fillPrice = this.price();
-      this._fill(o, o.fillPrice, this.currentIndex, '市价成交');
+      if (o.type === 'market') {
+        o.fillPrice = this.price();
+        this._fill(o, o.fillPrice, this.currentIndex, '市价成交');
+      } else {
+        if (!(o.price > 0)) return { ok: false, msg: '请填写挂单价格' };
+        this.orders.push(o);
+      }
       this.onChange('structure');
       return { ok: true, id: o.id };
+    },
+
+    cancelOrder: function (id) {
+      var o = this._order(id);
+      if (!o || o.status !== 'pending') return false;
+      o.status = 'canceled';
+      this.onChange('structure');
+      return true;
     },
 
     /* 改持仓的止盈止损：**整组生效**（合并组口径，2026-10-04）。
@@ -487,13 +514,35 @@
       return n;
     },
 
-    /* ---------- 每根新K线：止盈止损 ---------- */
+    /* ---------- 每根新K线：撮合 + 止盈止损 ---------- */
     onNewBar: function (bar, idx) {
       this.currentBar = bar;
       this.currentIndex = idx;
       var changed = false;
 
-      // 1) 持仓止盈止损 —— **按合并组判定**（2026-10-04）：
+      /* ★ G194 加仓禁令的另一半（2026-12-05）：有持仓时把还没成交的挂单**作废**，
+       * 不让它在后面某根 K 线悄悄成交变成加仓。
+       * 标记 blockedAddon 只作留档（列表里仍能看到「已撤销」），不参与任何判定。 */
+      if (this.blockAddon && this.positionGroups().length) {
+        for (var c = 0; c < this.orders.length; c++) {
+          if (this.orders[c].status === 'pending') {
+            this.orders[c].status = 'canceled';
+            this.orders[c].blockedAddon = true;
+            changed = true;
+          }
+        }
+      }
+
+      // 1) 限价挂单撮合 —— 每根K线只允许一笔开仓成交：本根已成交过就整段跳过，
+      //    剩下满足条件的挂单**继续挂着**等后续K线，不会失效也不会被丢掉。
+      for (var i = 0; i < this.orders.length && this.canOpenHere(); i++) {
+        var o = this.orders[i];
+        if (o.status !== 'pending') continue;
+        var fp = this._matchPending(o, bar);
+        if (fp != null) { this._fill(o, fp, idx, '限价成交'); changed = true; }
+      }
+
+      // 2) 持仓止盈止损 —— **按合并组判定**（2026-10-04）：
       //    同方向的一组持仓共享一组 SL/TP（均价线上的那两条），任一档位被触及
       //    就一次性平掉组内全部订单。当根K线才开的仓不参与，避免同根即进即出。
       //    ★ G187（2026-12-01）：止盈改成「N 条止盈线、逐条部分平仓」——
@@ -515,6 +564,21 @@
       }
       if (changed) this.onChange('structure');
       return changed;
+    },
+
+    /* 限价单撮合：跳空优先 —— 开盘价已越过触发价按开盘价，否则按触发价。
+     * 只认 type='limit'，不恢复突破单（stop）。 */
+    _matchPending: function (o, bar) {
+      if (o.type !== 'limit') return null;
+      var bo = bar.o, bh = bar.h, bl = bar.l;
+      if (o.side === 'buy') {
+        if (bo <= o.price) return bo;          // 跳空低开，按开盘价成交
+        if (bl <= o.price) return o.price;
+      } else {
+        if (bo >= o.price) return bo;
+        if (bh >= o.price) return o.price;
+      }
+      return null;
     },
 
     /* 止盈止损判定（入参是**合并组**而不是单笔持仓，2026-10-04）：
@@ -842,6 +906,10 @@
       if (dd > this.maxDD) this.maxDD = dd;
     },
 
+    _order: function (id) {
+      for (var i = 0; i < this.orders.length; i++) if (this.orders[i].id === +id) return this.orders[i];
+      return null;
+    },
     _position: function (id) {
       for (var i = 0; i < this.positions.length; i++) if (this.positions[i].id === +id) return this.positions[i];
       return null;
@@ -915,14 +983,19 @@
         realized: this.realized,
         equity: eq,
         openCount: this.positions.length,
-        openGroups: this.positionGroups().length    // 合并组数（2026-10-04）
+        openGroups: this.positionGroups().length,   // 合并组数（2026-10-04）
+        pendingCount: this.pendingOrders().length
       };
+    },
+
+    pendingOrders: function () {
+      return this.orders.filter(function (o) { return o.status === 'pending'; });
     },
 
     /* ---------- 快照（用于回放回溯） ---------- */
     snapshot: function () {
       return JSON.stringify({
-        positions: this.positions, fills: this.fills,
+        orders: this.orders, positions: this.positions, fills: this.fills,
         trades: this.trades, seq: this.seq, realized: this.realized,
         equity: this.equity, peak: this.peak, maxDD: this.maxDD,
         feePerLot: this.feePerLot, currentIndex: this.currentIndex,
@@ -937,6 +1010,7 @@
     },
     restore: function (s) {
       var o = typeof s === 'string' ? JSON.parse(s) : s;
+      this.orders = o.orders || [];
       this.positions = o.positions || [];
       this.fills = o.fills || [];
       this.trades = o.trades || [];

@@ -30,7 +30,7 @@
     <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
     <!-- 座右铭：2026-10-27 定稿为现文案（24 字），字体 / 颜色 / 字号不再改动；位置在回放条左侧。 -->
     <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
-      <button class="btn" id="btnIndicator" title="指标设置：EMA 均线 / ZigZag 结构（周期 / 级别 / 颜色 / 摆动根数 / ATR 倍数）" data-page-node-id="btnIndicator0001">指标</button>
+      <button class="btn" id="btnIndicator" title="指标设置：ZigZag 结构（摆动根数 / ATR 倍数 / 颜色）" data-page-node-id="btnIndicator0001">指标</button>
       <button class="btn" id="btnAppearance" title="外观设置：图表背景 / K 线实体 / K 线边框 / 影线颜色与座右铭" data-page-node-id="btnTheme00000001">外观</button>
       <label class="btn" for="fileInput" data-page-node-id="l64G7b3Uz4pksq8nlSaC39">导入 CSV</label>
       <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden data-page-node-id="QLZSIcgwIojvqh33TWeNdg">
@@ -44,10 +44,11 @@
 
       <!-- 画线工具栏 -->
       <div class="toolbar" data-page-node-id="fiub1zhJ5m1e6bEHyvChtG">
-        <div class="tool-group" id="toolGroup" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
+        <div class="tool-group" id="toolGroup" title="左键点选或快捷键 = 只画一次；右键画线按钮 = 连续绘制（成图后保持工具，右键画布空白退出）" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
           <button class="tool active" data-tool="select" title="选择 / 拖动画线" data-page-node-id="GOOzJy0w5ShJjuJn1sXNxX">选择</button>
           <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点；快捷键 Z 选中本工具" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
           <button class="tool" data-tool="path" title="路径（折线）：逐点点击落拐点、点数不限，右键结束最后一笔（成图）；不足两点时右键＝取消；快捷键 P 选中本工具" data-page-node-id="rEcTtOoL0002PathToolBtn002">路径</button>
+          <button class="tool" data-tool="brush" title="画笔：按住左键在图上自由涂鸦，松开即成图；不吸附 K 线，随图表缩放平移；快捷键 G 选中本工具" data-page-node-id="rEcTtOoL0003BrushToolBtn003">画笔</button>
           <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
           <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表；框内还有一条非常淡的中虚线标出区域中价（纯视觉、不可拖）；快捷键 A 选中本工具" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
           <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
@@ -86,7 +87,7 @@
                  「指标」—— 顶栏的 #btnIndicator 全屏后点不到（2026-11-23 G147）。
                带 class="tool fs-only"：只在全屏态显示，退出全屏自动隐藏、平时不占工具栏宽度；
                绑定与顶栏那颗共用同一个函数（openPop），绝不另起一份状态。 -->
-          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：EMA 均线 / ZigZag 结构（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
+          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：ZigZag 结构（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
           <button class="tool" id="btnFullscreen" title="图表全屏 / 退出" data-page-node-id="jCbfTpNfQwq7N5WNloQCe4">全屏</button>
         </div>
       </div>
@@ -139,20 +140,20 @@
              —— 真机实测过这个位移（left 249→218，31px）。芯片是 flex:0 0 auto，钉死在第一格，
              文本再抖它也不动。芯片自身「不吃 innerHTML 重写」（updateLegend 只写 #legendText），
              所以不会每帧被冲掉。
-             ★ 2026-12-24：EMA 均线指标已按用户要求加回来（计算 / 绘制 / 面板 / 均线快捷芯片
-               #emaQuick 一并恢复；MACD 副图已于 2026-12-24 永久删除，不再有副图分区与 MACD 组）。
-               图例里现在三颗芯片：K线（#klineQuick）+ EMA 均线总开关（#emaQuick）+ ZigZag 结构的 ZIG 快捷开关（#zigQuick）。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-kline on" id="klineQuick" data-page-node-id="klineQuickG2280001"><button class="lg-chip-btn" id="btnKlineQuick" type="button" title="K线：显示 / 隐藏（隐藏后只显示指标，价格坐标、画线、十字光标不受影响）" data-page-node-id="klineQBtnG2280001"><span class="lg-chip-ic" id="klineQuickIc" data-page-node-id="klineQIcG2280001"></span><span class="lg-chip-tx" id="klineQuickTx" data-page-node-id="klineQTxG2280001">K线</span></button></div><div class="lg-chip lg-ema" id="emaQuick" data-page-node-id="emaQuickG1710001"><button class="lg-chip-btn" id="btnEmaQuick" type="button" title="均线：全部显示 / 全部隐藏（具体几根、各自周期颜色在「指标」面板里调）" data-page-node-id="emaQBtnG1710001"><span class="lg-chip-ic" id="emaQuickIc" data-page-node-id="emaQIcG17100001"></span><span class="lg-chip-tx" id="emaQuickTx" data-page-node-id="emaQTxG17100001">EMA</span></button></div><div class="lg-chip lg-zig off" id="zigQuick" data-page-node-id="zigQuickG1840001"><button class="lg-chip-btn" id="btnZigQuick" type="button" title="ZigZag 结构：显示 / 隐藏（摆动根数、ATR 倍数与折线颜色在「指标」面板里调）" data-page-node-id="zigQBtnG1840001"><span class="lg-chip-ic" id="zigQuickIc" data-page-node-id="zigQIcG18400001"></span><span class="lg-chip-tx" id="zigQuickTx" data-page-node-id="zigQTxG18400001">ZIG</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+               图例里现在两颗芯片：K线（#klineQuick）+ ZigZag 结构的 ZIG 快捷开关（#zigQuick）。 -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-kline on" id="klineQuick" data-page-node-id="klineQuickG2280001"><button class="lg-chip-btn" id="btnKlineQuick" type="button" title="K线：显示 / 隐藏（隐藏后只显示指标，价格坐标、画线、十字光标不受影响）" data-page-node-id="klineQBtnG2280001"><span class="lg-chip-ic" id="klineQuickIc" data-page-node-id="klineQIcG2280001"></span><span class="lg-chip-tx" id="klineQuickTx" data-page-node-id="klineQTxG2280001">K线</span></button></div><div class="lg-chip lg-zig off" id="zigQuick" data-page-node-id="zigQuickG1840001"><button class="lg-chip-btn" id="btnZigQuick" type="button" title="ZigZag 结构：显示 / 隐藏（摆动根数、ATR 倍数与折线颜色在「指标」面板里调）" data-page-node-id="zigQBtnG1840001"><span class="lg-chip-ic" id="zigQuickIc" data-page-node-id="zigQIcG18400001"></span><span class="lg-chip-tx" id="zigQuickTx" data-page-node-id="zigQTxG18400001">ZIG</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
         <!-- 副图分隔条：所有副图指标（RSI / MACD）均已永久删除，不存在任何副图 / 可拖窗格。 -->
 
-        <!-- 右键菜单（仅命中画线时显示「锁定 / 解除锁定」；限价单 / 突破单及撤单入口 2026-12-25 已删除） -->
+        <!-- 右键菜单：普通状态右键空白 = 限价单；命中挂单线 = 撤销此挂单；命中画线 = 锁定 / 解除锁定（突破单不恢复） -->
         <div class="ctx-menu" id="ctxMenu" hidden data-page-node-id="bU8z6Bea5F1ZtewX2alIJJ">
-          <!-- 画线右键专属项（2026-11-01）：命中画线时菜单只显示这一项 ——
-               「锁定」/ 已锁定时为「解除锁定」；空白处右键不弹菜单。 -->
           <button class="cm-item" id="cmLock" hidden data-page-node-id="cMlockItem00000001"></button>
+          <!-- 限价单（右键空白图表）：按右键价位相对现价自动派生「限价做多 / 限价做空」 -->
+          <button class="cm-item sell" id="cmA" hidden data-page-node-id="XY0nTOZJMyjb9NLL4PHjI6"></button>
+          <!-- 命中挂单线：撤销此挂单 -->
+          <button class="cm-item danger" id="cmC" hidden data-page-node-id="vEwrcNbAdI7IzKafeR0Hmh"></button>
         </div>
         <!-- ============ 盈亏比记录浮层（2026-12-24 由私人面板恢复为公开功能；同日改为图表右上角极简浮层）============
              2026-12-24 改版：从模态弹窗改成**极简浮层**（.rmul-float），挂在 .canvas-host 里、绝对定位在
@@ -169,7 +170,7 @@
 
       </div>
 
-      <!-- ============ 指标设置面板（EMA 均线 + ZigZag 结构）============
+      <!-- ============ 指标设置面板（ZigZag 结构）============
            2026-12-24（按用户要求改版）：由「居中遮罩弹窗」改为**图表右侧停靠列**（.ind-dock）。
            目的：调整指标参数（改数字 / 选颜色）时面板绝不遮挡、覆盖图表 ——
            它和画布在 .chart-body 里并排，打开面板 = 画布挤窄并实时 resize，整张图完整可见，
@@ -188,42 +189,11 @@
           <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
         </div>
         <div class="ind-dock-body" data-page-node-id="indModalMain0001">
-          <!-- ===== 指标分组（EMA 均线 + ZigZag 结构；MACD 副图已永久删除）=====
-               两组：EMA 均线 + ZigZag 结构，各占一个 .ind-sec，组头 .ind-sec-h 统一是「折叠箭头 + 标题 + 开关」：
+          <!-- ===== 指标分组（ZigZag 结构；其余指标已永久删除）=====
+               一组：ZigZag 结构，占一个 .ind-sec，组头 .ind-sec-h 是「折叠箭头 + 标题 + 开关」：
                  · 折叠箭头：默认收起，点开才露参数；收起态只留一行组头。
                  · 组头开关：控制本组指标在图表上显示与否；「收起」是收纳、「开关」是门帘，互不影响。
                颜色一律 22px 方形色块，两列并排。 -->
-          <!-- EMA 均线（2026-11-13 升级为多条）：每行一条，可独立设「周期」和「级别」。
-               第 1 行是固定控件（#chkEmaOn / #inpEmaLen / #selEmaMul / #colEma，恒存在、不可删），
-               第 2 条起由 js/app.js 的 buildEmaRow() 动态插入 #emaList。
-               2026-12-24：周期直接改数字框（#inpEmaLen，动态行同理），输入即生效并实时重算均线。
-               组头那颗 #chkEmaAll 是「全部均线」总开关（2026-11-27 新增）：拨掉 = 各条一起藏起来，
-               但「各自原来的勾选状态会被记住」，拨回来只恢复当时开着的那几条 —— 不是「全开」。
-               出厂默认不显示（EMA_DEFAULTS.show=false），面板里拨开即用。
-               「颜色」走原生取色控件（点开是方格调色板），值只有一个出处 it.color。 -->
-          <div class="ind-sec" id="indSecEma" data-page-node-id="indSecEma00001">
-            <div class="ind-sec-h" data-page-node-id="indSecEmaH0001">
-              <button class="ind-fold" id="btnFoldEma" type="button" aria-expanded="false" title="展开 / 收起均线参数" data-page-node-id="indFoldEma00001"></button>
-              <span class="ind-sec-t" data-page-node-id="indSecEmaTit01">EMA 均线</span>
-              <label class="sw" title="全部均线：显示 / 隐藏（各条原来的勾选状态会记住）" data-page-node-id="indEmaSw0000001"><input type="checkbox" id="chkEmaAll" data-page-node-id="indEmaAllChk001"><span class="sw-tr" data-page-node-id="indEmaSwTr00001"></span></label>
-            </div>
-            <div class="ind-sec-b" id="bodyEma" hidden data-page-node-id="indSecEmaB0001">
-              <div class="ema-row" id="emaRowFirst" data-page-node-id="emaRowFirst001">
-                <label class="chk ind-on ema-on" data-page-node-id="indEmaOn000001"><input type="checkbox" id="chkEmaOn" data-page-node-id="indEmaOnChk001"><span class="ema-on-txt" data-page-node-id="emaOnTxt00001">EMA 1</span></label>
-                <div class="ind-grid ind-ema" data-page-node-id="indEmaGrid0001">
-                  <label for="inpEmaLen" data-page-node-id="indEmaLbLen001">周期</label>
-                  <input type="number" id="inpEmaLen" class="ind-num" min="2" max="200" step="1" data-page-node-id="indEmaInLen001">
-                  <label for="selEmaMul" data-page-node-id="indEmaLbMul001">级别</label>
-                  <select id="selEmaMul" class="ind-num ema-lv" data-page-node-id="indEmaSelMul01"></select>
-                  <label for="colEma" data-page-node-id="indEmaLbCol001">颜色</label>
-                  <input type="color" id="colEma" class="ind-col" data-page-node-id="indEmaCol00001">
-                </div>
-              </div>
-              <div class="ema-list" id="emaList" data-page-node-id="indEmaList00001"></div>
-              <button class="btn ema-add" id="btnEmaAdd" type="button" title="再加一条均线（最多 8 条）" data-page-node-id="indEmaAdd0001">+ 添加均线</button>
-            </div>
-          </div>
-
           <!-- ZigZag 结构（2026-12-25 按用户要求加回；算法沿用 G183/G186 的 TradingView 官方库 ZigZag/9 口径）：
                · 摆动根数（#inpZigDepth，Pivot legs，默认 10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根；
                · ATR 倍数（#inpZigAtr，默认 3）—— 反向走出「倍数 × ATR(14)」才算反转（不再用百分比波动幅度）；
