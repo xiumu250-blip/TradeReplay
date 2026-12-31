@@ -238,13 +238,14 @@
      * 随机已改为恒用顶栏当前标的，这份清单既不会被读也不会再被写，清掉免得日后被人翻出来误解。 */
     try { localStorage.removeItem('kline_random_pick_v1'); } catch (e) { }
     /* 已删除指标的旧配置档一律清掉（只清配置，不涉及任何历史成交 / 画线）：
-     * RSI 副图（2026-11-19 下线，kline_rsi_v1 不再读写）与
-     * MACD 副图（2026-12-24 用户要求永久删除、不再加回来，kline_macd_v1 一并清掉）。
-     * EMA 均线（2026-12-29 用户要求永久删除）及其旧配置键一并清掉。 */
+     * RSI / MACD / EMA 旧键，以及 2026-12-30 指标系统整体清除后的
+     * ZigZag 配置（kline_zigzag_v1）与 K 线显隐档（kline_candles_v1）。 */
     try { localStorage.removeItem('kline_rsi_v1'); } catch (e) { }
     try { localStorage.removeItem('kline_macd_v1'); } catch (e) { }
     try { localStorage.removeItem('kline_ema_v1'); } catch (e) { }
     try { localStorage.removeItem('kline_ema_color_v1'); } catch (e) { }
+    try { localStorage.removeItem('kline_zigzag_v1'); } catch (e) { }
+    try { localStorage.removeItem('kline_candles_v1'); } catch (e) { }
     canvas = $('chart');
     host = $('canvasHost');
     chart = new KLineChart(canvas);
@@ -253,7 +254,7 @@
 
     chart.drawingsRender = function (ctx, c) {
       drawings.render(ctx, c);
-      /* 隐藏态（Tab 切换）下连「绘制中的预览」也不画 —— 既然是「隐藏全部画线」，
+      /* 隐藏态下连「绘制中的预览」也不画 —— 既然是「隐藏全部画线」，
        * 半成品预览同样属于画线内容；见 onDown 里的自动恢复，正常不会走到这里。 */
       if (drawings.hidden) return;
       var pv = previewItem();
@@ -289,12 +290,11 @@
     bindHist();
     bindHistWipe();
     bindFibModal();
-    bindIndicatorModal();    // 顶栏「指标」面板（ZigZag 参数 / 颜色）+ 已保存配置的恢复
     bindThemeModal();        // 顶栏「外观」面板（背景 / K 线实体 / 边框 / 影线 / 座右铭）+ 已保存配色的恢复
     bindKeys();
     bindMouseSideButton();   // 鼠标侧前键 = 测量（该工具没有工具栏按钮，侧键是唯一入口）
     bindFavPanel();          // 收藏夹：新建 / 重命名 / 删除（2026-09-20 取代「统计」页）
-    /* 调色板（2026-10-21）：把「指标」「外观」和画线工具栏里所有取色控件都包成方格色块入口，
+    /* 调色板（2026-10-21）：把「外观」和画线工具栏里所有取色控件都包成方格色块入口，
      * 点开是我们的色卡面板（基础色卡 + 常用色 + 自定义），不再是系统取色器。
      * 必须在各面板完成绑定之后 —— 它只改 DOM 结构，不动任何监听器。 */
     bindPalette();
@@ -439,8 +439,15 @@
       rMulOpen: function (uid) { return openRMulModal(uid, 'fill'); },
       rMulSubmit: function (v) { return submitRMulModal(v); },
       rMulClose: function () { return closeRMulModal(true); },
-      /* 星标已改为收藏夹的派生指示（2026-09-20），原来的 toggleHistFav 手动收藏句柄随之删除。
-       * G231（2026-12-23）：复盘记录整体下线 —— openRvBox / closeRvBox / saveRvBox / setRvDraft 一并删除。 */
+      /* 复盘笔记（2026-12-30 加回）：只在历史卡片内联展开，**没有笔记图标**；
+       * 点历史记录卡片即同时展开该笔的复盘笔记（没有笔记 = 空白输入框），输入停顿自动保存。
+       * openRvBox 展开并聚焦，closeRvBox 保存并收起，setRvDraft 写草稿（供自动化）。 */
+      openRvBox: function (uid) { return openRvBox(uid); },
+      closeRvBox: function () { return flushRvClose(); },
+      saveRvBox: function () { return saveRvBox(); },
+      setRvDraft: function (t) { rvBoxDraft = String(t == null ? '' : t); return rvBoxDraft; },
+      get rvBoxUid() { return rvBoxUid; },
+      get rvBoxOpen() { var b = $('histList'); return !!(b && b.querySelector && b.querySelector('[data-rv-box]')); },
       /* 收藏夹（2026-09-20 取代原「统计」页）：供控制台 / 自动化验证使用 */
       get fav() { return fav; },
       get favDirty() { return favDirty; },
@@ -572,63 +579,10 @@
        * 2026-11-16 起落点不再是开盘那根（改为交易时段内任意一根），sessionOpens 的用途
        * 只剩分日核对，别拿它当落点白名单。 */
       setTheme: function (p) { return applyTheme(p); },
-      /* K 线快捷开关（2026-12-28）：左上角「K线」芯片，隐藏 K 线只显示指标。
-       * 与 indicatorsHidden 相互独立；落盘 kline_candles_v1，默认显示。 */
-      get candlesVisible() { return !!candlesOn; },
-      setCandlesVisible: function (v) { return candlesApply(v); },
-      reloadCandles: function () { return candlesLoad(); },
-      get klineQuick() {
-        var box = $('klineQuick');
-        return {
-          text: KLINE_QUICK_TEXT,
-          on: !!candlesOn,
-          cls: (box && box.className) ? String(box.className) : '',
-          icColor: ($('klineQuickIc') && $('klineQuickIc').style) ? String($('klineQuickIc').style.background || '') : ''
-        };
-      },
-      klineQuickToggle: function () { return klineQuickToggle(); },
-      klineQuickSync: function () { return klineQuickSync(); },
-      /* 指标总开关（G125，2026-11-19）：面板顶部「隐藏 / 显示指标」那一键。
-       * 只读状态 + 切换入口，与按钮走同一个 indHideApply，自动化不必模拟点击。
-       * 它只翻渲染层门帘，不改各指标自己的开关；不落盘，刷新即恢复显示。 */
-      get indicatorsHidden() { return indHidden; },
-      setIndicatorsHidden: function (v) { return indHideApply(v); },
-      /* 指标面板的折叠状态（自动化不必去猜 DOM 的 aria-expanded）：
-       * 读写都走面板用的那两个函数，所以程序化操作与手点完全同一条路径。
-       * 面板一组：ZigZag 结构（EMA / RSI / MACD 等其余指标均已永久删除）。 */
-      get indFoldState() { return { zig: indFold.zig }; },
-      setIndFold: function (key, open) { return indFoldApply(key, open); },
-      /* ZigZag 结构（2026-12-25 按用户要求加回）：配置读写 + 重读存档 + 单键改色 / 改值；
-       * 与面板走同一条 zzPatch 通道（即时生效 / 落盘 / 回填一次不少）。 */
-      get zigzagConfig() {
-        return {
-          on: zzConf.on, depth: zzConf.depth, atrMul: zzConf.atrMul,
-          project: zzConf.project, show: zzConf.show,
-          col: zzColNorm(zzConf.col)
-        };
-      },
-      reloadZigzag: function () { return zzLoad(); },
-      setZigzag: function (p) { return zzPatch(p || {}); },
-      setZigzagColor: function (key, hex) {
-        var p = {}; p[key] = hex;
-        return zzPatch({ col: p });
-      },
-      /* ZigZag 快捷开关：左上角那颗 ZIG 芯片（与 K线 同一套外壳与 API）。 */
-      get zigQuick() {
-        var box = $('zigQuick');
-        return {
-          text: ZIG_QUICK_TEXT,
-          on: !!zzConf.on,
-          cls: (box && box.className) ? String(box.className) : '',
-          icColor: ($('zigQuickIc') && $('zigQuickIc').style) ? String($('zigQuickIc').style.background || '') : ''
-        };
-      },
-      zigQuickToggle: function () { return zigQuickToggle(); },
-      zigQuickSync: function () { return zigQuickSync(); },
       get theme() { return themeRead(); },
       themeDefaults: THEME_DEFAULTS,
       resetTheme: function () {
-        chart.resetColors(); klineQuickSync(); setMotto(MOTTO_DEFAULT); themePersist(); requestRender();
+        chart.resetColors(); setMotto(MOTTO_DEFAULT); themePersist(); requestRender();
         return themeRead();
       },
       get motto() { return mottoText; },
@@ -870,12 +824,6 @@
       state.capIdx = -1; state.capPristine = null;
       modK = k;
     }
-    /* ZigZag 序列按「已播放前缀」算：若被改写的不是前缀最后一张（例如「全部」范围下
-     * 实时合成的当前桶位于数据中段），缓存作废重算；正好是最后一张时由 chart 侧
-     * 原地撤销 / 重算那一个候选，不用整段重建。 */
-    if (chart && chart._zzCache && modK >= 0) {
-      if (!(state.dayScope !== 'all' && modK === state.idx)) { chart._zzCache = null; if (chart._atrReset) chart._atrReset(); }
-    }
   }
   /* 由 basePos 推导 idx / startIdx（起点镜像）并应用前沿封顶 */
   function applyCapAtCurrent() {
@@ -911,6 +859,9 @@
   function loadData(rows, label) {
     rows = normalizeRows(rows);
     if (!rows || rows.length < 2) { toast('数据不足，至少需要 2 根K线', 'err'); return; }
+    /* 换数据源前：若正展开着复盘笔记，先按**旧标的**落盘再收起（否则 state.symbol 换掉后
+     * 草稿会写进新标的的存档里）。 */
+    if (rvBoxUid) { flushRvSave(true); closeRvBox(); }
     state.rawData = rows;
     state.symbol = label || 'default';
     state.periodMul = 1;
@@ -1688,20 +1639,20 @@
     });
   }
 
-  /* ================= 画线层显隐（Tab 切换） ================= */
-  /* 2026-09-30：Tab = 隐藏 / 显示全部已绘制线条。
+  /* ================= 画线层显隐（原 Tab 切换，2026-12-30 已改绑为路径工具） ================= */
+  /* 2026-09-30：隐藏 / 显示全部已绘制线条（保留内部接口供隐藏态自动恢复）。
    * 只切「显示与交互」这一层开关（drawings.hidden），不碰任何数据：
    * 隐藏时整层不渲染、命中检测返回 null，再按一次 Tab 原样还原。
    * 隐藏过程中若正在两段式画线（pending），一并中断 —— 看不见的半成品没法继续点。 */
   function toggleDrawingsVisible() {
     var visible = drawings.toggleVisible();      // true = 切换后可见
     if (!visible) { pending = null; drawArm = null; brushStroke = null; }
-    /* 框选进行中被 Tab 打断（G104）：选择框是画在画线层里的，层一藏就看不见了 ——
+    /* 框选进行中被打断（G104）：选择框是画在画线层里的，层一藏就看不见了 ——
      * 若还让这次拖动继续，松手时会「看不见框却照样删一片」，跟隐藏态的整条原则相悖。
      * 直接把拖拽终止，松手什么都不会发生。 */
     if (drag && drag.mode === 'boxSel') { drag = null; state.snap = null; }
     requestRender();
-    toast(visible ? '已显示全部画线' : '已隐藏全部画线（再按 Tab 可恢复）', visible ? 'ok' : '');
+    toast(visible ? '已显示全部画线' : '已隐藏全部画线', visible ? 'ok' : '');
     return visible;
   }
 
@@ -1798,17 +1749,8 @@
    *   插回。浮层全是 position:fixed，搬进来不参与 .chart-wrap 的 flex 布局，定位仍以
    *   视口为基准，坐标与尺寸都不用重算。（.chart-wrap 上没有 transform / filter，
    *   不会把 fixed 变成相对祖先定位 —— 这一点别随手加，加了浮层就会跑位。）
-   * ★ G147（2026-11-23 修「全屏时无法调整指标」）：换挂只解决「弹窗能不能被渲染」，
-   *   不解决「点不点得到」。#indModal 早就在下面的清单里，可打开它的**唯一入口**
-   *   #btnIndicator 挂在顶栏（#chartWrap 之外）—— 全屏后浏览器根本不渲染顶栏，
-   *   于是面板永远打不开，看着就像「全屏后指标调不了」。
-   *   修法：工具栏里加一个同功能的备用入口 #btnIndicatorFs（class="tool fs-only"，
-   *   只在全屏态显示，见 css 的 :fullscreen / .fs 两条规则），绑定与顶栏那颗共用 openPop。
-   *   ★ 别把「全屏入口」也塞进下面这份换挂清单 —— 它必须**常驻在 #chartWrap 里**，
-   *   搬来搬去反而会在某些时序下失踪。 */
+   * （全屏专用入口 fs-only 与 #btnIndicatorFs 已随指标系统于 2026-12-30 一并移除。） */
   var FS_OVERLAY_IDS = [
-    /* 2026-12-24：'indModal' 已从本清单移除 —— 指标面板改为 .ind-dock，常驻在 #chartWrap 子树里，
-     * 原生全屏时天然随 fullscreen 元素渲染，不再是 body 顶层的浮层。 */
     'fibModal', 'themeModal', 'randTimeModal',
     'favModal', 'favDelModal', 'favRmModal', 'histWipeModal',
     /* G188（2026-12-01）：qtyModal 是 G187 新加的第 10 个 .modal-overlay，
@@ -1951,13 +1893,6 @@
     var on = isFullscreen();
     $('btnFullscreen').textContent = on ? '退出全屏' : '全屏';
     $('btnFullscreen').classList.toggle('active', on);
-    /* G147：全屏专用入口（#btnIndicatorFs 等 .fs-only）的显示开关。
-     * ★ 为什么不只靠 CSS 的 :fullscreen —— isFullscreen() 还认 webkit 前缀
-     *   （webkitFullscreenElement），而 :fullscreen 在老 WebKit 上并不匹配；
-     *   这里挂一个 class 由 JS 统一维护，两种全屏、各家浏览器都是同一条判据。
-     *   CSS 里 :fullscreen / .fs 两条规则留着兜底（万一 JS 这步被跳过）。 */
-    var w = $('chartWrap');
-    if (w && w.classList) w.classList.toggle('fs-on', on);
   }
 
   /* ================= 回放控制 ================= */
@@ -3087,7 +3022,7 @@
       p1: pending.pts[0]
     };
     /* 斐波预览使用已保存的默认比例，确认后与预览一致 */
-    if (pending.type === 'fib' || pending.type === 'fibext') {
+    if (pending.type === 'fib') {
       it.levels = drawings.getDefaultLevels(pending.type);
       it.levelColors = drawings.getDefaultLevelColors(pending.type);
     }
@@ -3152,7 +3087,7 @@
   /* 两段式点击交互（统一模式）：
    * 每次「点击」（按下后在原位松开，位移 < CLICK_TOL）提交一个锚点：
    *   - 单点工具（need=1：hline/text/arrow…）：点击一下即完成画线；
-   *   - 多点工具（need=2/3：线段/测量/斐波回撤/拓展…）：点击开始设第 1 点，再次点击确认完成；
+   *   - 多点工具（need=2/3：线段/测量/斐波回撤…）：点击开始设第 1 点，再次点击确认完成；
    *   - 盈亏工具：点击开仓(定左边界/默认止盈止损) → 再次点击确认右边界成图。
    * 不再支持「点击开始、按住拖动、松开确认」的拖拽成图：按住拖动的松开不提交锚点，
    * 仅在指针相对按下位置位移小于阈值时（即干净点击）才提交。 */
@@ -3599,7 +3534,7 @@
       if (it.locked) { toast('该画线已锁定，先右键「解除锁定」'); return; }
       if (it.type === 'text') {
         openTextEditor(chart.x(it.p1.i), chart.y(it.p1.p), it.p1.i, it.p1.p, it.text || '', it);
-      } else if (it.type === 'fib' || it.type === 'fibext') {
+      } else if (it.type === 'fib') {
         openFibModal(it);
       }
     });
@@ -3826,9 +3761,9 @@
      *   · 在空白处按下也不平移屏幕。
      * 两个「不抢」的例外都在上面已经返回：右侧价格轴（纵轴缩放）、
      * 文字编辑器打开（先提交文字，避免重复触发）。
-     * 另外**画线层被 Tab 隐藏时不进框选**：「看不见的线条既看不见也点不中」这条老规矩优先，
+     * 另外**画线层被隐藏时不进框选**：「看不见的线条既看不见也点不中」这条老规矩优先，
      * 盲删比盲拖危险得多 —— 隐藏态下 CAPS + 拖动退回原来的平移。
-     * 两段式画到一半的 pending 在这里丢弃（与按 Tab 隐藏时的处理同一口径）：
+     * 两段式画到一半的 pending 在这里丢弃（与隐藏画线层时的处理同一口径）：
      * 框选优先，半成品留着只会让「框」和「预览线」抢同一只鼠标。 */
     if (capsHeld && !drawings.hidden) {
       var plB = chart.plot;
@@ -3845,7 +3780,7 @@
 
     // 画线模式：两段式点击交互（第一次点击开始 → 再次点击确认）
     if (state.tool !== 'select') {
-      /* 隐藏态（Tab）下用画线工具落笔 —— 先把画线层显示回来再画。
+      /* 隐藏态下用画线工具落笔 —— 先把画线层显示回来再画。
        * 否则第一笔的预览、第二笔的确认全在「看不见」的状态下发生，等于白点。
        * 这是隐藏唯一的自动恢复入口：选中 / 拖动 / 右键等操作都不会触发它。 */
       if (drawings.hidden) toggleDrawingsVisible();
@@ -4425,7 +4360,7 @@
       state.snap = null;
       requestRender();
       if (!rBox) return;
-      /* 兜底：拖动途中按 Tab 把画线层藏了（正常情况下 toggleDrawingsVisible 已经把拖拽终止，
+      /* 兜底：拖动途中画线层被藏了（正常情况下 toggleDrawingsVisible 已经把拖拽终止，
        * 走不到这里）—— 隐藏态一律不删，绝不盲删。 */
       if (drawings.hidden) return;
       if ((rBox.x1 - rBox.x0) < BOX_MIN && (rBox.y1 - rBox.y0) < BOX_MIN) return;   // 只点了一下
@@ -4969,8 +4904,7 @@
       : (chart.mouse ? chart.barAt(chart.mouse.x) : -1);
     if (idx < 0) idx = state.idx;
     var b = state.data[idx];
-    /* 图例里有三块 —— #legendText（本函数每帧重写的文本）与它左边的 K线 / ZIG 快捷开关芯片。
-     * 只写文本容器，避免把芯片一起冲掉；旧结构 / 精简桩没有这个容器时退回 legend 本身。 */
+    /* 图例文本容器 #legendText（本函数每帧重写）；精简桩没有这个容器时退回 legend 本身。 */
     var lgBox = $('legendText') || $('legend');
     if (!b) { if (lastLegendHtml !== '') { lgBox.innerHTML = ''; lastLegendHtml = ''; } return; }
     /* 纵轴状态：缩放倍数 / 是否已解除「固定」（解除后可上下拖动平移价格区间，
@@ -5598,6 +5532,8 @@
     var uids = {};
     for (var i = 0; i < recs.length; i++) if (recs[i] && recs[i].uid) uids[recs[i].uid] = 1;
     if (replayTrade && replayTrade.uid && uids[replayTrade.uid]) { replayTrade = null; requestRender(); }
+    /* 正在编辑复盘笔记的那条被删 → 收起编辑器（不往已删记录里写） */
+    if (rvBoxUid && uids[rvBoxUid]) closeRvBox();
   }
 
   /* 删除 / 撤销后的统一收尾：立即把变化反映到列表与统计面板。
@@ -5995,6 +5931,100 @@
    * 重渲染（归类星标同步 / 折叠 / 补填盈亏比）按 uid 重新打标，被删掉的记录自动清空。 */
   var histSelUid = null;
 
+  /* 复盘笔记（2026-12-30 加回）：
+   * · 入口只有一处 —— **点击历史记录卡片**即同时在卡片下方展开该笔的复盘笔记；
+   *   不画任何笔记图标 / 画笔按钮，卡片保持原样（方向 + 盈亏 + 盈亏比 + 星标）；
+   * · 内容读写在记录自身的 rec.review（与旧版同一字段，老记录写了什么就显示什么）；
+   *   没有笔记就是空白 textarea（无 placeholder、无提示语）；
+   * · 自动保存：输入停顿 0.8s 落账；切换记录 / Esc 收起 / 折叠当天分组 / 换数据源时先保存再收；
+   * · 同一时刻只展开一条（rvBoxUid），再次点击同一条保持展开、只重新定位。 */
+  var rvBoxUid = null;      // 当前展开复盘笔记的记录 uid（null = 未展开）
+  var rvBoxDraft = '';      // 当前输入框草稿
+  var rvBoxTimer = null;    // 自动保存防抖定时器
+
+  function histFindByUid(uid) {
+    for (var i = 0; i < hist.list.length; i++) {
+      var r = hist.list[i];
+      if (r && r.uid === uid) return r;
+    }
+    return null;
+  }
+  /* 展开某笔记录的复盘笔记（不负责定位；调用方负责 jumpToTradeByUid）。返回是否发生了切换。 */
+  function openRvBox(uid) {
+    var rec = histFindByUid(uid);
+    if (!rec) return false;
+    if (rvBoxUid === uid) return false;
+    if (rvBoxUid) flushRvSave(true);      // 先把上一条的草稿落账（静默）
+    rvBoxUid = uid;
+    /* 没有笔记 = 空串（空白输入框） */
+    rvBoxDraft = rec.review == null ? '' : String(rec.review);
+    histSelUid = uid;                      // 展开的那条同时是当前选中项
+    renderHistory();
+    focusRvBox();
+    return true;
+  }
+  function closeRvBox() {
+    if (rvBoxTimer) { clearTimeout(rvBoxTimer); rvBoxTimer = null; }
+    rvBoxUid = null;
+    rvBoxDraft = '';
+  }
+  /* 把当前草稿写回 rec.review 并落盘（不重渲染，避免打断输入）。返回是否真的改了内容。 */
+  function flushRvSave(silent) {
+    if (rvBoxTimer) { clearTimeout(rvBoxTimer); rvBoxTimer = null; }
+    if (!rvBoxUid) return false;
+    var rec = histFindByUid(rvBoxUid);
+    if (!rec) return false;
+    var txt = String(rvBoxDraft || '').trim();
+    if (txt === String(rec.review == null ? '' : rec.review).trim()) return false;
+    rec.review = txt;
+    if (txt) rec.reviewedAt = Date.now();
+    histPersist();
+    historyDirty = true;
+    if (!silent) toast(txt ? '复盘笔记已保存' : '复盘笔记已清空', 'ok');
+    return true;
+  }
+  /* 保存并收起（Esc / 折叠当天分组 / 删除记录 / 换数据源时用） */
+  function flushRvClose() {
+    var changed = flushRvSave(false);
+    if (rvBoxUid || changed) { closeRvBox(); renderHistory(); }
+    return changed;
+  }
+  function saveRvBox() { return flushRvSave(false); }
+  /* 输入框自动撑高（随内容变高，不出现内部滚动条） */
+  function fitRvBox() {
+    var ta = $('rvInline');
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.max(ta.scrollHeight, 0) + 'px';
+  }
+  function focusRvBox() {
+    var box = $('histList');
+    if (box && box.querySelector) {
+      var ta = box.querySelector('[data-rv-inline]');
+      if (ta && ta.focus) {
+        /* preventScroll：聚焦不拖列表滚动，避免输入框被滚走 */
+        try { ta.focus({ preventScroll: true }); }
+        catch (e) { ta.focus(); }
+        /* 光标放到已有内容的末尾：展开后接着写，不会把新内容插到旧笔记前面 */
+        try { var _n = ta.value.length; ta.setSelectionRange(_n, _n); } catch (e2) { }
+      }
+    }
+  }
+  /* 复盘笔记输入框（无笔记 = 空白：不写 placeholder，不放任何提示文案） */
+  function rvBoxHtml(rec) {
+    if (!rec) return '';
+    var draft = (rvBoxUid === rec.uid) ? rvBoxDraft : (rec.review == null ? '' : String(rec.review));
+    return '<div class="rv-edit" data-rv-edit="' + esc(rec.uid) + '">' +
+      '<div class="rv-edit-hd"><b>复盘笔记</b></div>' +
+      '<textarea id="rvInline" data-rv-inline="' + esc(rec.uid) + '" rows="3" spellcheck="false">' +
+      esc(draft) + '</textarea></div>';
+  }
+  /* 分组键（折叠当天分组时用来判断正在编辑的是否在该组内） */
+  function histDayKeyOfUid(uid) {
+    var r = histFindByUid(uid);
+    return r ? histDayKey(r.savedAt || 0) : null;
+  }
+
   /* 同一天内的「训练场次」切分阈值（2026-10-30 需求）。
    * ---------------------------------------------------------
    * 一天里常常是上午练一轮、下午一轮、晚上再来一轮，历史列表按天分组后
@@ -6030,8 +6060,14 @@
 
   function renderHistory() {
     var box = $('histList');
+    /* 重渲染会整表重建 DOM：若此刻焦点正停在复盘笔记输入框里（输入防抖保存 / 其它重渲染），
+     * 先记下光标位置，渲染完再把焦点和光标原样还回去，避免打字打到一半焦点丢了。 */
+    var _ae = document.activeElement, _rvFocus = !!(rvBoxUid && _ae && _ae.getAttribute && _ae.getAttribute('data-rv-inline') != null);
+    var _rvS = 0, _rvE = 0;
+    if (_rvFocus) { try { _rvS = _ae.selectionStart; _rvE = _ae.selectionEnd; } catch (e) { } }
     if (!hist.list.length) {
       histSelUid = null;
+      closeRvBox();
       box.innerHTML = '<div class="empty">暂无历史成交记录<br><span style="font-size:11px">平仓后自动记录并保存到本地</span></div>';
       syncHistActions();
       /* 2026-09-23：空态也必须清掉 dirty，否则 renderPanels() 会**每一帧**重渲染这个空态
@@ -6062,6 +6098,8 @@
       }
       if (!selAlive) histSelUid = null;
     }
+    /* 正在展开复盘笔记的那条已不在列表里（被删除 / 换标的 / 清空）→ 收起，不留悬挂编辑器 */
+    if (rvBoxUid && !histFindByUid(rvBoxUid)) closeRvBox();
     var html = '';
     for (var gi = 0; gi < groups.length; gi++) {
       var gg = groups[gi];
@@ -6089,8 +6127,8 @@
          * 归类关系一变化就由 syncHistStarFields() 全量重算并重渲染，所以星标永远与收藏夹一致。 */
         var starred = isFavMember(r2.uid);
         /* 精简：只显示开单方向、盈亏点数、盈亏比与收藏星标（隐藏价格、时间等冗余信息）。
-         * G231（2026-12-23）：复盘记录整体下线 —— 卡片不再有「✎」入口，也不再有展开的复盘区；
-         * 点卡片只做「选中 + 定位该笔交易」，不展开任何面板 / 详情。 */
+         * 复盘笔记（2026-12-30）：卡片上**没有任何笔记图标 / 画笔按钮**，保持原样；
+         * 点卡片时在卡片正下方展开该笔的复盘笔记输入框（见下方 rvBoxHtml）。 */
         /* 盈亏**只显示点数**（2026-11-22 需求，取代原「百分比」口径）：一栏「+8.2点」，
          * 与收藏夹成员行 / 移出确认框共用 pnlPtsTxt()，几处口径完全一致。
          * 旧记录缺开 / 平仓价时留空占位，保持与星标的相对位置稳定。 */
@@ -6114,6 +6152,11 @@
             : '<span class="hist-r' + (hrTxt === '' ? ' none' : '') + (hrMul == null ? '' : ' ' + pnlCls(hrMul)) + '">' + hrTxt + '</span>') +
           (starred ? '<span class="hist-star" title="已归入收藏夹">&#9733;</span>' : '') +
           '</div>';
+        /* 复盘笔记展开区：只属于上面那一张卡片（兄弟节点，不在卡片内部）。
+         * 点卡片就展开当前这一笔；没有笔记时 textarea 就是空白。 */
+        if (rvBoxUid === r2.uid) {
+          html += '<div class="rv-box" data-rv-box="' + esc(r2.uid) + '">' + rvBoxHtml(r2) + '</div>';
+        }
         /* 同一天内的训练场次分隔（2026-10-30 需求）：组内是**由新到旧**排的，
          * 所以「这一笔」与「下一条 arr[k+1]」的间隔就是相邻两场之间的空档。
          *   · 间隔 > 阈值才插，恰好等于阈值不插（边界稳定，同数据不会时有时无）；
@@ -6133,6 +6176,14 @@
     }
     box.innerHTML = html;
     fitHistDayHeads(box);   // 分组头「日期 + N 笔 · 胜率」必须单行且不溢出侧栏
+    fitRvBox();             // 展开的复盘笔记输入框按内容自动撑高
+    if (_rvFocus && rvBoxUid) {
+      var _ta2 = $('rvInline');
+      if (_ta2) {
+        try { _ta2.focus({ preventScroll: true }); } catch (e) { try { _ta2.focus(); } catch (e2) { } }
+        try { _ta2.setSelectionRange(_rvS, _rvE); } catch (e3) { }
+      }
+    }
     syncHistActions();      // 同步「一键删除 / 撤销」按钮的可用状态
     historyDirty = false;
   }
@@ -6157,6 +6208,8 @@
     if (histDayCollapsed[key]) {
       delete histDayCollapsed[key];           // 展开
     } else {
+      /* 收起当天分组前，先把正在编辑的复盘笔记保存并收起（不留假编辑态） */
+      if (rvBoxUid && histDayKeyOfUid(rvBoxUid) === key) flushRvClose();
       histDayCollapsed[key] = true;           // 收起
     }
     historyDirty = true;
@@ -6166,6 +6219,12 @@
 
   function bindHist() {
     $('histList').addEventListener('click', function (e) {
+      /* 复盘笔记输入框内部点击（聚焦 / 定位光标 / 选区）：只让输入框自己处理，
+       * 不触发收起、不触发卡片定位。.rv-box 是卡片的兄弟节点，必须先于卡片分支拦下。 */
+      if (e.target.closest && e.target.closest('[data-rv-box]')) {
+        e.stopPropagation();
+        return;
+      }
       /* 日期分组头（「日交易记录区域」）：点击 = 收起 / 展开当天的记录。
        * 放在卡片判断之前 —— 分组头不是卡片，但必须优先拦下，避免冒泡去触发定位。 */
       var dh = e.target.closest('[data-day-toggle]');
@@ -6181,11 +6240,38 @@
        * 因此这里不再有星标点击分支 —— 归类请走右键菜单「归类到收藏夹」。 */
       var card = e.target.closest('[data-uid]');
       if (!card) { return; }
-      /* 点击卡片 = 选中该笔（唯一高亮）+ 定位该笔交易（主图跳到平仓处并标出交易路径）；
-       * G231（2026-12-23）：不再展开任何面板或详情内容（复盘记录已整体下线）；
-       * G232（2026-12-23）：选中态持续保留，直到点另一笔或该记录被删除。 */
-      setHistSel(card.dataset.uid);
-      jumpToTradeByUid(card.dataset.uid);
+      /* 点击卡片 = 选中该笔（唯一高亮）+ 定位该笔交易（主图跳到平仓处并标出交易路径）
+       *          + **同时展开该笔的复盘笔记**（2026-12-30；卡片上没有笔记图标）。
+       * 同一张卡片已展开：保持展开并重新定位（不收起、不重建 DOM）。 */
+      var uid = card.dataset.uid;
+      if (rvBoxUid !== uid) {
+        openRvBox(uid);                     // 内部：保存上一条草稿 → 设选中 → 渲染 → 聚焦
+      } else if (histSelUid !== uid) {
+        histSelUid = uid;
+        renderHistory();
+      }
+      jumpToTradeByUid(uid);
+    });
+    /* 复盘笔记输入：实时同步草稿并自动撑高；停顿 0.8s 自动保存（无保存按钮） */
+    $('histList').addEventListener('input', function (e) {
+      var ta = e.target && e.target.closest && e.target.closest('[data-rv-inline]');
+      if (!ta) return;
+      rvBoxDraft = ta.value || '';
+      fitRvBox();
+      if (rvBoxTimer) clearTimeout(rvBoxTimer);
+      rvBoxTimer = setTimeout(function () { rvBoxTimer = null; flushRvSave(true); }, 800);
+    });
+    /* 输入框里按 Esc = 自动保存并收起（不冒泡给全局快捷键） */
+    $('histList').addEventListener('keydown', function (e) {
+      var ta = e.target && e.target.closest && e.target.closest('[data-rv-inline]');
+      if (!ta) return;
+      var kk = (e.key || '').toLowerCase();
+      if (kk === 'escape' || kk === 'esc') {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        flushRvClose();
+      }
+      /* 回车不拦截：textarea 默认换行，不作为提交 */
     });
     /* 右键卡片 → 菜单（备注 / 删除该记录；删除能力于 2026-09-17 由用户本人撤销禁删规则后开放） */
     $('histList').addEventListener('contextmenu', function (e) {
@@ -7655,25 +7741,18 @@
    * keysLoad / keysPersist / keyName / renderKeyRows、bindKeyModal / closeKeyModal /
    * handleKeyCapture / runAction，以及主 keydown 里的 keymap 匹配循环。
    * 仍然保留的固定快捷键（不依赖任何配置，始终生效）：
-   *   B/S/C 交易、Z/X/A 画线工具（线段 / 回撤 / 矩形）、空格 下一根、Tab 画线层显隐、
+   *   B/S/C 交易、Z/X/A/P/Q(Tab) 画线工具、空格 下一根、
    *   Delete/Backspace 与单独 Ctrl 删除选中画线、Esc 取消。
-   * ★ G196（2026-12-09）：Alt 不再绑「拓展」工具，已从上面这份清单里移除；
-   *   拓展工具本身保留，只能从工具栏点选。
    * 注：用户此前自定义过的 'kline_replay_keys_v1' 不再读取，留在 localStorage 里不影响运行。 */
-  /* G196（2026-12-09）：Alt 不再是「拓展（斐波那契拓展）」的快捷键 ——
-   * 原来的 altSolo（按住中标记）与 altPrevTool（失焦回滚用的前一个工具）随之删除。
-   * 没有「按 Alt 自动切工具」这回事，也就不存在「残留拓展态要回滚」。 */
 
   /* 归一化按键：单字符统一小写，其余保留原样（方向键 / Escape 等） */
   function normKey(e) {
     return e.key.length === 1 ? e.key.toLowerCase() : e.key;
   }
 
-  /* ================= 斐波那契比例设置弹窗 ================= */
+  /* ================= 斐波那契比例设置弹窗（仅回撤） ================= */
   var FIB_PRESETS = {
-    fib: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1],
-    fibext: [0.618, 1, 1.618, 2, 2.618],
-    abcd: [1]
+    fib: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
   };
   function fibBaseColor() {
     return normHex(fibEditing && fibEditing.color, '#f0a020');
@@ -7807,206 +7886,6 @@
 
   /* 【2026-10-10 移除】bindKeyModal() / closeKeyModal() —— 「快捷键」设置弹窗已整体删除。 */
 
-  /* ================= ZigZag 结构指标（2026-12-01 G183；同日 G186 按官方库重写）=================
-   * 沿革：G183 移植的是「Market Structure Break & Order Block」（EmreKb）里的 zigzag + MSB；
-   *   2026-12-01 用户贴出 TradingView **官方**脚本（ZigZag/9 + 官方库）并定口：
-   *   「修改为这个指标逻辑，不再设置突破结构」⇒ 算法换成官方 Zig Zag，
-   *   MSB / 结构突破相关的状态机、fib 复核、破坏横线、两色槽**全部撤掉**。
-   *
-   * 参数与官方输入一一对应（名字保持英文语义，中文面板里配中文标签）：
-   *   depth   = Pivot legs（10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根
-   *   atrMul  = ATR 倍数阈值（3）—— 反向走出 atrMul × ATR(14) 才算反转（不再用百分比）
-   *   project = Calculate projected pivots（true）—— 未确认的候选点用虚线投影过去
-   *   show    = 显示折线本身（true）—— 关掉就只剩投影虚线
-   *
-   * ★ 官方另外那些 display=none 的输入（价格标签 / 累计成交量 / 涨跌幅）**一律不做**：
-   *   2026-12-01 G184 用户明确「移除该指标中的全部文字内容或文字标注」。
-   * ★ 只有一个色槽 zig（折线），空串＝自动跟当前文字色。
-   * 存档键仍是 kline_zigzag_v1：老档里的 len / fib / msb / bull / bear 全当陌生键丢掉，
-   *   depth / atrMul 缺省补默认（10 / 3）—— 老档里的 dev（百分比）不再使用，直接回落默认倍数。
-   * ★ 默认**关**：加的是能力不是占地 —— 关着时主图与从前逐像素一致。 */
-  var ZZ_KEY = 'kline_zigzag_v1';
-  var ZZ_DEFAULTS = { on: false, depth: 10, atrMul: 3, project: true, show: true };
-  /* depth：官方 minval=2，上限与本应用其它指标同档取 200 */
-  var ZZ_DEPTH_MIN = 2, ZZ_DEPTH_MAX = 200;
-  /* atrMul：ATR(14) 倍数，0.1~100，两位小数 */
-  var ZZ_ATR_MIN = 0.1, ZZ_ATR_MAX = 100, ZZ_ATR_DEF = 3;
-  var ZZ_COL_DEFAULTS = { zig: '' };
-  var ZZ_COL_KEYS = ['zig'];
-  var ZZ_COL_INPUTS = { zig: 'colZigLine' };
-  /* zig 例外：空串是**合法值**（＝自动），坏值回落默认 */
-  var ZZ_COL_AUTO = { zig: 1 };
-  function zzColNorm(c) {
-    var out = {}, src = (c && typeof c === 'object') ? c : {};
-    for (var i = 0; i < ZZ_COL_KEYS.length; i++) {
-      var k = ZZ_COL_KEYS[i], def = ZZ_COL_DEFAULTS[k], v = src[k];
-      if (ZZ_COL_AUTO[k]) out[k] = (typeof v === 'string') ? (normHex(v, '') || '') : def;
-      else out[k] = normHex(v, def);
-    }
-    return out;
-  }
-  var zzConf = {
-    on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, atrMul: ZZ_DEFAULTS.atrMul,
-    project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
-    col: { zig: '' }
-  };
-  function zzInt(v, def, min, max) {
-    var n = Math.round(Number(v));
-    if (!isFinite(n)) return def;
-    return clampNum(n, min, max);
-  }
-  /* ATR 倍数保留两位小数 */
-  function zzAtrMul(v, def) {
-    var n = Number(v);
-    if (!isFinite(n)) return def;
-    return Math.round(clampNum(n, ZZ_ATR_MIN, ZZ_ATR_MAX) * 100) / 100;
-  }
-  function zzApply() {
-    if (!chart || !chart.setZigZag) return zzConf;
-    chart.setZigZag({
-      on: zzConf.on, depth: zzConf.depth, atrMul: zzConf.atrMul,
-      project: zzConf.project, show: zzConf.show,
-      col: zzConf.col                     // 传副本语义：chart 侧自己拷进 zz.col，不共享引用
-    });
-    requestRender();
-    return zzConf;
-  }
-  function zzPersist() {
-    try {
-      localStorage.setItem(ZZ_KEY, JSON.stringify({
-        on: zzConf.on, depth: zzConf.depth, atrMul: zzConf.atrMul,
-        project: zzConf.project, show: zzConf.show, col: zzConf.col
-      }));
-    } catch (e) { }
-  }
-  function zzLoad() {
-    var raw = null;
-    try { raw = localStorage.getItem(ZZ_KEY); } catch (e) { }
-    var o = null;
-    try { o = raw ? JSON.parse(raw) : null; } catch (e) { o = null; }
-    if (!o || typeof o !== 'object') o = {};
-    zzConf = {
-      on: (typeof o.on === 'boolean') ? o.on : ZZ_DEFAULTS.on,
-      /* 老档里的 dev（百分比）不映射到 ATR 倍数，直接补新默认 3；
-       *   G186 更老的档里没有 depth / atrMul，depth 补 10。 */
-      depth: zzInt(o.depth, ZZ_DEFAULTS.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX),
-      atrMul: zzAtrMul(o.atrMul, ZZ_DEFAULTS.atrMul),
-      project: (typeof o.project === 'boolean') ? o.project : ZZ_DEFAULTS.project,
-      show: (typeof o.show === 'boolean') ? o.show : ZZ_DEFAULTS.show,
-      col: zzColNorm(o.col)
-    };
-    zzApply();
-    return zzConf;
-  }
-  /* 改一项：即时生效 + 立刻落盘 + 控件回填 */
-  function zzPatch(patch) {
-    if (!patch) return zzConf;
-    if (patch.on != null) zzConf.on = !!patch.on;
-    if (patch.show != null) zzConf.show = !!patch.show;
-    if (patch.project != null) zzConf.project = !!patch.project;
-    if (patch.depth != null) zzConf.depth = zzInt(patch.depth, zzConf.depth, ZZ_DEPTH_MIN, ZZ_DEPTH_MAX);
-    if (patch.atrMul != null) zzConf.atrMul = zzAtrMul(patch.atrMul, zzConf.atrMul);
-    if (patch.col && typeof patch.col === 'object') {
-      /* 只合并**传进来的那几个键**，其余原样（改一个色不能把别的重置） */
-      var merged = {};
-      for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
-        var ck = ZZ_COL_KEYS[ci];
-        merged[ck] = (patch.col[ck] !== undefined) ? patch.col[ck] : zzConf.col[ck];
-      }
-      zzConf.col = zzColNorm(merged);
-    }
-    zzApply();
-    zzPersist();
-    syncZZUI();
-    return zzConf;
-  }
-  function syncZZUI() {
-    if ($('chkZigOn')) $('chkZigOn').checked = !!zzConf.on;
-    if ($('chkZigShow')) $('chkZigShow').checked = !!zzConf.show;
-    if ($('chkZigProj')) $('chkZigProj').checked = !!zzConf.project;
-    if ($('inpZigDepth')) $('inpZigDepth').value = String(zzConf.depth);
-    if ($('inpZigAtr')) $('inpZigAtr').value = String(zzConf.atrMul);
-    for (var ci = 0; ci < ZZ_COL_KEYS.length; ci++) {
-      var ck = ZZ_COL_KEYS[ci], el = $(ZZ_COL_INPUTS[ck]);
-      if (!el) continue;
-      /* zig 是「自动」时色槽显示**此刻真正画出来的那个色**，免得空着让人以为没上色 */
-      if (ck === 'zig') el.value = (chart && chart.zzLineColor) ? chart.zzLineColor()
-        : (zzConf.col.zig || '#d1d4dc');
-      else el.value = zzConf.col[ck];
-    }
-    zigQuickSync();                        // G184：左上角那颗 ZIG 芯片跟着亮 / 暗
-    return zzConf;
-  }
-  function zzResetAll() {
-    zzConf = {
-      on: ZZ_DEFAULTS.on, depth: ZZ_DEFAULTS.depth, atrMul: ZZ_DEFAULTS.atrMul,
-      project: ZZ_DEFAULTS.project, show: ZZ_DEFAULTS.show,
-      col: zzColNorm(ZZ_COL_DEFAULTS)
-    };
-    zzApply();
-    zzPersist();
-    syncZZUI();
-    return zzConf;
-  }
-
-  /* ---------------- K线 快捷开关（2026-12-28）----------------
-   * 左上角第一颗「K线」芯片：一键隐藏 / 显示 K 线本体，用来只留指标看图。
-   * ★ 只翻渲染层 chart.showCandles（连带最新价标签），价格坐标 / ZigZag /
-   *   画线 / 持仓 / 十字光标 / 回放一概不动 —— 与「隐藏指标」门帘完全独立。
-   * ★ 状态落盘 kline_candles_v1（默认显示），与 ZIG 芯片同一套手感，刷新后保持。 */
-  var CANDLES_KEY = 'kline_candles_v1';
-  var candlesOn = true;
-  var KLINE_QUICK_TEXT = 'K线';
-  function candlesLoad() {
-    var on = true;
-    try {
-      var raw = localStorage.getItem(CANDLES_KEY);
-      if (raw != null) {
-        var v = JSON.parse(raw);
-        if (typeof v === 'boolean') on = v;
-        else if (v && typeof v.on === 'boolean') on = v.on;
-      }
-    } catch (e) { }
-    candlesOn = on;
-    if (chart) chart.showCandles = candlesOn;
-    klineQuickSync();
-    return candlesOn;
-  }
-  function candlesApply(v) {
-    candlesOn = !!v;
-    if (chart) chart.showCandles = candlesOn;
-    klineQuickSync();
-    try { localStorage.setItem(CANDLES_KEY, JSON.stringify(candlesOn)); } catch (e) { }
-    requestRender();
-    return candlesOn;
-  }
-  function klineQuickSync() {
-    var on = !!candlesOn;
-    var box = $('klineQuick');
-    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
-    var tx = $('klineQuickTx');
-    if (tx && tx.textContent !== KLINE_QUICK_TEXT) tx.textContent = KLINE_QUICK_TEXT;
-    var ic = $('klineQuickIc');
-    if (ic && ic.style) {
-      /* 实体图标取当前 K 线上涨色（跟随「外观」配色），关掉清掉内联色退回暗灰 */
-      ic.style.background = (on && chart && chart.colors) ? chart.colors.up : '';
-    }
-    return on;
-  }
-  function klineQuickToggle() { return candlesApply(!candlesOn); }
-  var klineQuickBound = false;
-  function bindKlineQuick() {
-    candlesLoad();
-    if (klineQuickBound) return candlesOn;
-    klineQuickBound = true;
-    var btn = $('btnKlineQuick');
-    if (btn) btn.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      klineQuickToggle();
-    };
-    return candlesOn;
-  }
-
   var HEX6 = /^#[0-9a-fA-F]{6}$/;
   /* 颜色规范化：<input type=color> 只认小写 #rrggbb，所以 #abc → #aabbcc、大写转小写；
    * 无法识别的值返回 def（调色板不会因为一个坏存档变成黑色）。 */
@@ -8014,219 +7893,6 @@
     v = String(v == null ? '' : v).trim();
     if (/^#[0-9a-fA-F]{3}$/.test(v)) v = '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
     return HEX6.test(v) ? v.toLowerCase() : def;
-  }
-
-  /* ---------------- 临时隐藏全部指标（2026-11-19 需求）----------------
-   * 面板顶部那个「隐藏指标 / 显示指标」按钮：一刀切把图表上的指标全部盖住，
-   * 再点一下全部回来。
-   *
-   * ★ 它只是**渲染层的一道门帘**（chart.hideIndicators），一概不碰各指标自己的开关 ——
-   *   「藏起来」和「关掉」是两件事，隐藏再显示后各指标开关状态原样保留。
-   * ★ 不落盘：需求说的是「暂时隐藏」，刷新页面即恢复显示；也没有新增任何存档键。
-   *   顶栏的「指标」按钮在隐藏态下会同时变灰，免得用户以为指标被删掉了。 */
-  var indHidden = false;
-
-  /* 切换并立刻重绘（chart 侧只认 chart.hideIndicators 一个布尔） */
-  function indHideApply(v) {
-    indHidden = !!v;
-    if (chart) chart.hideIndicators = indHidden;
-    syncIndHideUI();
-    requestRender();
-    return indHidden;
-  }
-  /* 界面同步：面板顶部按钮的文案 / 高亮 + 顶栏「指标」按钮的变灰 */
-  function syncIndHideUI() {
-    var b = $('btnIndHide');
-    if (b) {
-      b.textContent = indHidden ? '显示指标' : '隐藏指标';
-      b.title = indHidden
-        ? '把图表上的指标全部显示回来（各条的开关状态原样保留）'
-        : '暂时把图表上的所有指标藏起来，再点一下即可显示回来';
-      if (b.classList) {
-        if (indHidden) b.classList.add('on'); else b.classList.remove('on');
-      }
-    }
-    /* 顶栏那颗 + 全屏备用那颗是同一个功能的两个入口，隐藏态要一起变灰（G147） */
-    var ids = ['btnIndicator', 'btnIndicatorFs'], k, t;
-    for (k = 0; k < ids.length; k++) {
-      t = $(ids[k]);
-      if (!t || !t.classList) continue;
-      if (indHidden) t.classList.add('is-hidden-ind'); else t.classList.remove('is-hidden-ind');
-    }
-    return indHidden;
-  }
-
-  /* ---------------- 分组折叠（2026-11-27，G162）----------------
-   * 组头右侧那颗拨动开关控制本组指标在图上显不显示；折叠箭头只收起 / 展开参数区，
-   * 两者互不干扰 —— 收着也能拨。折叠状态只存内存，刷新后回到默认收起态。 */
-  var indFold = { zig: false };   // false = 收起（默认态）
-  /* 一组折叠的 DOM 句柄表（key → [按钮 id, 正文 id]） */
-  var IND_FOLD_IDS = {
-    zig: ['btnFoldZig', 'bodyZig']
-  };
-  function indFoldApply(key, open) {
-    var ids = IND_FOLD_IDS[key];
-    if (!ids) return false;
-    indFold[key] = !!open;
-    var b = $(ids[0]), box = $(ids[1]);
-    if (b) {
-      /* 样式认 .on（桩里也能验），aria-expanded 留给读屏 —— 两者同步翻，不各记一份状态 */
-      if (b.classList) b.classList.toggle('on', !!open);
-      if (b.setAttribute) b.setAttribute('aria-expanded', open ? 'true' : 'false');
-    }
-    if (box) box.hidden = !open;
-    return indFold[key];
-  }
-  function indFoldToggle(key) { return indFoldApply(key, !indFold[key]); }
-  /* 打开面板时把各组摆回各自记住的折叠态（本会话第一次 = 全收起） */
-  function syncIndFoldUI() {
-      indFoldApply('zig', indFold.zig);
-  }
-  function clampNum(v, a, b) { return v < a ? a : (v > b ? b : v); }
-  /* ---------------- ZigZag 快捷开关：左上角那颗 ZIG 芯片（G184，2026-12-01）----------------
-   * 用户原话：「为该指标在图表左上角添加快捷开关，开关文字只显示 ZIG，不要显示指标全称或额外说明」。
-   * ⇒ 与 K线 / ZIG 芯片**同一套外壳、同一套手感**，区别只有三处：
-   *   ① 文案恒为 'ZIG'（不报条数、不写「ZigZag 结构」全称、不加任何说明文字）；
-   *   ② 图标取 ZigZag 折线**当前实际生效色**（留空自动时就是主题文字色，与图上那条线同色）；
-   *   ③ 它只管 zzConf.on 一个布尔（与面板组头那颗开关是同一个值、同一条 zzPatch 通道）。
-   * ★ 不新增模型字段、不新增存档键：状态仍然只有 zzConf.on 一份，落盘仍走 kline_zigzag_v1。
-   * ★ 「隐藏指标」门帘（chart.hideIndicators）不归它管：那颗是整组临时盖住，芯片反映的是 on。 */
-  var ZIG_QUICK_TEXT = 'ZIG';
-  function zigQuickSync() {
-    var on = !!zzConf.on;
-    var box = $('zigQuick');
-    if (box && box.classList) { box.classList.toggle('on', on); box.classList.toggle('off', !on); }
-    var tx = $('zigQuickTx');
-    if (tx && tx.textContent !== ZIG_QUICK_TEXT) tx.textContent = ZIG_QUICK_TEXT;
-    var ic = $('zigQuickIc');
-    if (ic && ic.style) {
-      /* 开着时取图上那条折线的实际色（chart 侧兜底过主题色）；关掉清掉内联色退回暗灰 */
-      var col = (on && chart && chart.zzLineColor) ? chart.zzLineColor() : '';
-      ic.style.background = col || '';
-    }
-    return on;
-  }
-  function zigQuickToggle() {
-    zzPatch({ on: !zzConf.on });        // 即时生效 + 落盘 + 面板回填 + 芯片同步，一次走完
-    return !!zzConf.on;
-  }
-  var zigQuickBound = false;
-  function bindZigQuick() {
-    zigQuickSync();                     // 首屏先把芯片与模型对齐
-    if (zigQuickBound) return !!zzConf.on;
-    zigQuickBound = true;
-    var btn = $('btnZigQuick');
-    if (btn) btn.onclick = function (e) {
-      if (e && e.stopPropagation) e.stopPropagation();
-      zigQuickToggle();
-    };
-    return !!zzConf.on;
-  }
-
-  function bindIndicatorModal() {
-    bindKlineQuick();                           // 左上角 K线 快捷开关（含存档恢复与首屏回填）
-    zzLoad();                                   // ZigZag 结构的配置（无档 = 出厂默认：关闭）
-    bindZigQuick();                             // 左上角 ZIG 快捷开关接上（含首屏回填）
-    var pop = $('indModal');
-    /* 2026-12-24：指标面板改为图表右侧停靠列（.ind-dock）—— 开 / 关面板会改变 .canvas-host 的
-     * 可用宽度，所以这里主动做一次布局同步：resize 真变了就立即重绘一帧（不留白），
-     * 没变（重复开 / 关等）则退回常规 requestRender。 */
-    var syncDockLayout = function () {
-      var sz = chart.resize();
-      if (sz) { chart.render(); needsRender = false; }
-      else requestRender();
-    };
-    var openPop = function () {
-      syncZZUI();                               // ZigZag 控件与内存里的配置对齐
-      syncIndHideUI();                          // 「隐藏 / 显示指标」按钮的文案与高亮
-      syncIndFoldUI();                          // 分组折叠态（默认收起）
-      var wasHidden = !pop || pop.hidden;
-      if (pop) pop.hidden = false;
-      if (wasHidden) syncDockLayout();
-    };
-    var closePop = function () {
-      if (!pop || pop.hidden) return;
-      pop.hidden = true;
-      syncDockLayout();
-    };
-
-    if ($('btnIndicator')) $('btnIndicator').onclick = openPop;
-    /* G147：全屏后顶栏不渲染，靠工具栏那颗 #btnIndicatorFs 打开同一个面板 */
-    if ($('btnIndicatorFs')) $('btnIndicatorFs').onclick = openPop;
-    if ($('btnIndClose')) $('btnIndClose').onclick = closePop;
-    if ($('btnIndOk')) $('btnIndOk').onclick = closePop;
-    /* 2026-12-24：面板已改为图表右侧停靠列（无遮罩、不盖画布），不再需要「点遮罩空白处关闭」。 */
-
-    /* ---- 折叠箭头：只翻 aria-expanded / .on 与正文的 hidden，配置一概不动（默认收起）---- */
-    if ($('btnFoldZig')) { $('btnFoldZig').onclick = function () { indFoldToggle('zig'); }; }
-
-    /* ---- ZigZag 结构（G183 起；G186 换成官方库逻辑）----
-     * 输入过程中就生效（所见即所得），空框 / 半成品先不写，
-     * 失焦时用钳制值回填 —— 输入框里永远不会留下 0 / NaN / 超界的值。
-     * ★ G186：fib 与「显示结构线」两颗控件随 MSB 一起撤掉，换成 depth / atrMul 与「计算投影枢轴」。 */
-    if ($('chkZigOn')) {
-      $('chkZigOn').addEventListener('change', function () { zzPatch({ on: !!this.checked }); });
-    }
-    if ($('chkZigShow')) {
-      $('chkZigShow').addEventListener('change', function () { zzPatch({ show: !!this.checked }); });
-    }
-    if ($('chkZigProj')) {
-      $('chkZigProj').addEventListener('change', function () { zzPatch({ project: !!this.checked }); });
-    }
-    if ($('inpZigDepth')) {
-      $('inpZigDepth').addEventListener('input', function () {
-        var n = parseFloat(this.value);
-        if (!isFinite(n)) return;
-        zzPatch({ depth: n });
-      });
-      $('inpZigDepth').addEventListener('change', function () { syncZZUI(); });
-    }
-    if ($('inpZigAtr')) {
-      $('inpZigAtr').addEventListener('input', function () {
-        var n = parseFloat(this.value);
-        if (!isFinite(n)) return;
-        /* 半成品先不写模型：下限 0.1，用户想打 0.5 时第一个字符是「0」，
-         * 若立刻 zzPatch 就会被夹到 0.1 并回填 —— 后面的「.5」接不上。失焦时再由 change 夹取回填。 */
-        if (n < ZZ_ATR_MIN) return;
-        zzPatch({ atrMul: n });
-      });
-      /* 失焦 / 回车时才夹取：这时输入已经结束，负数、超界的值都该被纠正并回填。
-       * （输入过程中的半成品不夹 —— 见上面那条注释。） */
-      $('inpZigAtr').addEventListener('change', function () {
-        var n = parseFloat(this.value);
-        if (isFinite(n)) zzPatch({ atrMul: n });
-        syncZZUI();
-      });
-    }
-    for (var zc = 0; zc < ZZ_COL_KEYS.length; zc++) {
-      (function (key, id) {
-        var el = $(id);
-        if (!el) return;
-        el.addEventListener('input', function () {
-          var v = normHex(this.value, null);
-          if (!v) return;                          // 取色器偶尔给出空值：先不动模型
-          var p = {}; p[key] = v;
-          zzPatch({ col: p });
-        });
-      })(ZZ_COL_KEYS[zc], ZZ_COL_INPUTS[ZZ_COL_KEYS[zc]]);
-    }
-
-    /* 顶部「隐藏指标 / 显示指标」：一键盖住 / 放回全部指标。 */
-    if ($('btnIndHide')) {
-      $('btnIndHide').onclick = function () {
-        indHideApply(!indHidden);
-        toast(indHidden ? '图表上的指标已隐藏' : '指标已显示');
-      };
-    }
-
-    if ($('btnIndReset')) {
-      $('btnIndReset').onclick = function () {
-        zzResetAll();                 // ZigZag 回到出厂（关闭 + 默认 10 / 3 倍 ATR / 投影 / 显示折线 / 自动色）
-        indHideApply(false);          // 「恢复默认」= 全部露出来，不能还原成一片空白
-        candlesApply(true);           // K 线一并放回（默认显示）
-        toast('指标已恢复默认');
-      };
-    }
   }
 
   /* ================= 外观面板（2026-10-19）=================
@@ -8302,7 +7968,7 @@
       if (!v) continue;
       cols[s] = v; hasCol = true;
     }
-    if (hasCol) { chart.setColors(cols); klineQuickSync(); }
+    if (hasCol) chart.setColors(cols);
     if (patch.motto != null) setMotto(patch.motto);
     themePersist();
     requestRender();
@@ -8384,8 +8050,6 @@
    * 注：按键编号只认 4（侧前 / 前进）。侧后键（button === 3，后退）保持系统原样，
    *     不做拦截 —— 否则会把用户的浏览器返回手势一起废掉。 */
   var SIDE_KEY_BTN = 4;
-  /* 2026-12-24：'indModal' 已从本清单移除 —— 指标面板是图表右侧停靠列（非模态、无遮罩），
-   * 开着时鼠标仍可正常操作 / 测量图表，侧键（测量工具）不再被它挡住。 */
   var SIDE_BLOCK_MODALS = ['palPop', 'themeModal', 'histWipeModal', 'favModal', 'favDelModal', 'favRmModal', 'fibModal', 'randTimeModal'];
   /* 调色板由 js/palette.js 提供；这里只做一层薄封装，缺了模块就安静降级（不影响其它功能） */
   function paletteOn() { return !!(window.Palette && window.Palette.isOpen && window.Palette.isOpen()); }
@@ -8421,8 +8085,8 @@
 
   /* ================= 键盘 ================= */
   function bindKeys() {
-    /* ★ G196（2026-12-09）：Alt 已**不再是**「拓展」工具的快捷键（用户：「解除 alt 作为斐波那契拓展的
-     * 快捷键绑定」）。但这段「吞掉菜单栏」的监听**必须留着** —— 它防的不是快捷键冲突，而是浏览器行为：
+    /* ★ G196（2026-12-09）：Alt 不再是画线工具的快捷键（用户要求解除原 Alt 绑定）。
+     * 但这段「吞掉菜单栏」的监听**必须留着** —— 它防的不是快捷键冲突，而是浏览器行为：
      * 「单独按 Alt」会把焦点交给菜单栏，此后应用再也收不到空格 / B / S 等按键，
      * 用户随手按一下 Alt 就会觉得「键盘全废了」。与 Alt 是否绑工具无关，纯防坑。
      * 只在**干净的 Alt**（未同时按 Shift / Ctrl / Meta）时吞：Alt+← 返回、Alt+D 地址栏这类
@@ -8511,9 +8175,8 @@
         requestRender();
         return;
       }
-      /* ★ G196（2026-12-09）：**Alt 不再是「拓展」工具的快捷键**。这里原来有一段
-       *   `k === 'Alt' && 干净的 Alt → setTool('fibext')`，随 altSolo / altPrevTool 与失焦回滚
-       *   一并删除。「拓展（斐波那契拓展 AB=CD）」工具本身**保留**，仍从工具栏点选，A/B/C 三点成图。
+      /* ★ G196（2026-12-09）：**Alt 不是任何工具的快捷键**（原先的 altSolo / altPrevTool
+       *   与失焦回滚已删除）。斐波那契扩展工具已于 2026-12-30 整体移除。
        * ★ 别顺手把上面那个 swallowAltMenu 也删了 —— 它防的是「按一下 Alt 浏览器菜单栏抢走焦点、
        *   之后空格 / B / S 全部失效」，与快捷键无关。于是 Alt 现在是个「按下什么也不发生
        *   （也不会激活菜单栏）」的修饰键。 */
@@ -8544,8 +8207,8 @@
       /* P = 路径（折线）工具（G200，2026-12-13）。单键 p 此前没有被占用
        *（Ctrl+P 打印被上面那句「含 Ctrl / Meta / Alt 一律 return」挡住）。 */
       if (k === 'p') { e.preventDefault(); setTool('path'); return; }
-      /* G = 画笔（自由涂鸦）：单键 g 不与任何既有快捷键冲突 */
-      if (k === 'g') { e.preventDefault(); setTool('brush'); return; }
+      /* Q / G = 画笔（自由涂鸦）：Q 为现用快捷键，G 保留兼容 */
+      if (k === 'q' || k === 'g') { e.preventDefault(); setTool('brush'); return; }
       /* 空格 = 单步 + 长按连播（G218，2026-12-22）：按下立即推一根并进入连播态，
        * 按住期间每 AUTO_STEP_MS 再推一根；keyup（另注册的松开监听）立即停。
        * 按下时浏览器发的自动重复（e.repeat）一律吞掉 —— 连播节拍由 holdTick 自己算。
@@ -8566,11 +8229,11 @@
         autoToggle();
         return;
       }
-      /* Tab = 隐藏 / 显示全部已绘制线条（2026-09-30 新增）。
+      /* Tab = 快捷选中「路径（折线）」工具（2026-12-30 改绑，原为画线层显隐）。
        * 放在「含 Ctrl / Meta / Alt 的组合键一律 return」之后：Ctrl+Tab 切浏览器标签页照旧；
        * preventDefault 必须调 —— 否则焦点会被 Tab 键移到下一个可聚焦元素上，
-       * 后续空格 / B / S 全部失效。 */
-      if (k === 'Tab') { e.preventDefault(); toggleDrawingsVisible(); return; }
+       * 后续空格 / B / S 全部失效。快捷键选中 = 单次绘制。 */
+      if (k === 'Tab') { e.preventDefault(); setTool('path'); return; }
       /* F = 图表全屏 / 退出全屏（2026-10-10 恢复为**固定快捷键**）。
        * 这条原本来自可自定义的 keymap，随「自定义快捷键」功能整体删除而消失；
        * 用户反馈按 F 不再全屏，故在这里以固定键的形式加回来：与工具栏「全屏」
@@ -8645,8 +8308,8 @@
       if (drawings.removeSelected()) { requestRender(); }      // 同 Delete：删除选中项
     });
 
-    /* ★ G196（2026-12-09）：原来这里还有「松开 Alt 复位 altSolo」与「按着 Alt 失焦回滚工具」两段收尾，
-     * 随 Alt → 拓展 的绑定一起删除 —— 不再有 Alt 切换，也就没有残留的「拓展」态要回滚。
+    /* ★ G196（2026-12-09）：Alt 快捷键绑定的残留收尾（altSolo / altPrevTool）已随解除绑定删除；
+     *   斐波那契扩展工具本身也已于 2026-12-30 整体移除。这里只剩 CapsLock 一项。
      * ★ G215（2026-12-21）：播放键改「=」后没有长按态，blur 收尾只剩 CapsLock 一项。 */
     window.addEventListener('blur', function () {
       capsHeld = false;                // CAPS 靠 keyup 复位：失焦收不到 keyup，不复活位会一直停在「按着」

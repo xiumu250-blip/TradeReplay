@@ -30,12 +30,10 @@
   ];
 
   /* 需要接上调色板的取色控件（新增颜色项时把 id 加进这张表；
-   * 2026-12-24：MACD 副图已按用户要求永久删除，其三个色槽一并从表内移除；
-   * 保留 ZigZag #colZigLine、画线、外观的色槽。
+   * 指标系统已整体移除，现保留画线与外观的色槽。
    * 真实浏览器里还会再扫一遍 input[type=color] 兜底，所以漏了也不会没人管） */
   var TARGET_IDS = [
     'colorPick',
-    'colZigLine',
     'colBg', 'colCandleUp', 'colCandleDn', 'colBorderUp', 'colBorderDn', 'colWickUp', 'colWickDn'
   ];
 

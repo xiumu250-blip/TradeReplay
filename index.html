@@ -30,7 +30,6 @@
     <div class="spacer" data-page-node-id="0ubOEzIWMulhdoX4BDbra7"></div>
     <!-- 座右铭：2026-10-27 定稿为现文案（24 字），字体 / 颜色 / 字号不再改动；位置在回放条左侧。 -->
     <div class="actions" data-page-node-id="yNmtM8aPK4RGL3kA8Mo9Yw">
-      <button class="btn" id="btnIndicator" title="指标设置：ZigZag 结构（摆动根数 / ATR 倍数 / 颜色）" data-page-node-id="btnIndicator0001">指标</button>
       <button class="btn" id="btnAppearance" title="外观设置：图表背景 / K 线实体 / K 线边框 / 影线颜色与座右铭" data-page-node-id="btnTheme00000001">外观</button>
       <label class="btn" for="fileInput" data-page-node-id="l64G7b3Uz4pksq8nlSaC39">导入 CSV</label>
       <input type="file" id="fileInput" accept=".csv,.txt,.tsv" hidden data-page-node-id="QLZSIcgwIojvqh33TWeNdg">
@@ -47,12 +46,12 @@
         <div class="tool-group" id="toolGroup" title="左键点选或快捷键 = 只画一次；右键画线按钮 = 连续绘制（成图后保持工具，右键画布空白退出）" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
           <button class="tool active" data-tool="select" title="选择 / 拖动画线" data-page-node-id="GOOzJy0w5ShJjuJn1sXNxX">选择</button>
           <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点；快捷键 Z 选中本工具" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
-          <button class="tool" data-tool="path" title="路径（折线）：逐点点击落拐点、点数不限，右键结束最后一笔（成图）；不足两点时右键＝取消；快捷键 P 选中本工具" data-page-node-id="rEcTtOoL0002PathToolBtn002">路径</button>
-          <button class="tool" data-tool="brush" title="画笔：按住左键在图上自由涂鸦，松开即成图；不吸附 K 线，随图表缩放平移；快捷键 G 选中本工具" data-page-node-id="rEcTtOoL0003BrushToolBtn003">画笔</button>
+          <button class="tool" data-tool="path" title="路径（折线）：逐点点击落拐点、点数不限，右键结束最后一笔（成图）；不足两点时右键＝取消；快捷键 Tab / P 选中本工具" data-page-node-id="rEcTtOoL0002PathToolBtn002">路径</button>
+          <button class="tool" data-tool="brush" title="画笔：按住左键在图上自由涂鸦，松开即成图；不吸附 K 线，随图表缩放平移；快捷键 Q / G 选中本工具" data-page-node-id="rEcTtOoL0003BrushToolBtn003">画笔</button>
           <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
+          <button class="tool" data-tool="hlinefull" title="水平线：点击一下即放置，横贯整个图表（左右两端都延伸）；交互时轴栏显示价格标签" data-page-node-id="uL7gqAgttVWw44HlineFull">水平线</button>
           <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表；框内还有一条非常淡的中虚线标出区域中价（纯视觉、不可拖）；快捷键 A 选中本工具" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
           <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
-          <button class="tool" data-tool="fibext" title="拓展（斐波那契拓展 AB=CD）：点击 A、B、C 三次（工具栏点选）" data-page-node-id="IeM9xLGlRyCgLCNh4kBMio">拓展</button>
           <button class="tool" data-tool="text" title="文字标注：点击一下放置" data-page-node-id="TAkgueiAbPuWJxJPt4GT7a">文字</button>
           <button class="tool" data-tool="arrowup" title="向上箭头：点击一下放置（看涨）" data-page-node-id="E3CCxbfUXIwZHVAzkL7D4C">↑箭头</button>
           <button class="tool" data-tool="arrowdown" title="向下箭头：点击一下放置（看跌）" data-page-node-id="umRhTGJQRAGkEL5FA0GSHY">↓箭头</button>
@@ -73,8 +72,7 @@
         <!-- 右侧常驻分组（工具栏的最后一个分组，2026-10-10 起）。
              原分组内容为「RSI + 快捷键」两个按钮，二者已随功能调整而删除：
                · 「快捷键」（自定义快捷键弹窗）—— 功能整体移除；
-               · 「RSI」—— 指标设置统一收到顶栏右上角的「指标」按钮里
-                 （面板见图表右侧的停靠列 #indModal，不遮挡画布），工具栏与副图上都不再放设置入口。
+               · 「RSI」与顶栏「指标」按钮 / 指标面板 / 指标系统已于 2026-12-30 整体移除。
              腾出的位置改放「周期 + 全屏」—— 它们原本挂在 spacer 之前的独立分组里，
              现在并到本组，工具栏从「左侧工具 + 空白 + 周期全屏 + RSI快捷键」四段
              收敛为「左侧工具 + 空白 + 周期全屏」三段，配合流式压缩保证单行不溢出。 -->
@@ -83,11 +81,6 @@
             <span class="lbl" data-page-node-id="WrJmetVqHrrJIAq4J6mrs2">周期</span>
             <select id="selPeriod" title="切换图表周期" data-page-node-id="DEJaSWm5cal4Ci1msRNXL2"></select>
           </div>
-          <!-- 全屏时的备用入口（原生全屏只渲染 #chartWrap 子树，顶栏那些按钮全都不在其中）：
-                 「指标」—— 顶栏的 #btnIndicator 全屏后点不到（2026-11-23 G147）。
-               带 class="tool fs-only"：只在全屏态显示，退出全屏自动隐藏、平时不占工具栏宽度；
-               绑定与顶栏那颗共用同一个函数（openPop），绝不另起一份状态。 -->
-          <button class="tool fs-only" id="btnIndicatorFs" title="指标设置：ZigZag 结构（全屏时在这里打开）" data-page-node-id="btnIndicatorFs01">指标</button>
           <button class="tool" id="btnFullscreen" title="图表全屏 / 退出" data-page-node-id="jCbfTpNfQwq7N5WNloQCe4">全屏</button>
         </div>
       </div>
@@ -128,24 +121,14 @@
         </div>
       </div>
 
-      <!-- 2026-12-24：画布 + 指标停靠面板并排（横向弹性布局）。指标面板打开时只压缩画布宽度，
-           不叠在图表上方 —— 调参数时整张图始终完整可见、实时刷新。 -->
       <div class="chart-body" id="chartBody">
       <div class="canvas-host" id="canvasHost" data-page-node-id="RXMqYH0DL2RpxS7sQytRRv">
         <canvas id="chart" data-page-node-id="NHy0jofXyNhaLAStGabECi"></canvas>
-        <!-- ★ 2026-11-29（G171）：图例拆成两块 —— #legendText 才是 updateLegend() 每帧重写的
-             那块（时间 / 高低 / 纵轴状态）。★ 芯片排在最前面（文本的左边）不是随手摆的：
-             图例文本随鼠标移动实时变长变短（高低价位数、周期未走完、纵轴自由…），
-             芯片若跟在它后面就会被推着左右跑，指针移过去准备点时反而点偏
-             —— 真机实测过这个位移（left 249→218，31px）。芯片是 flex:0 0 auto，钉死在第一格，
-             文本再抖它也不动。芯片自身「不吃 innerHTML 重写」（updateLegend 只写 #legendText），
-             所以不会每帧被冲掉。
-               图例里现在两颗芯片：K线（#klineQuick）+ ZigZag 结构的 ZIG 快捷开关（#zigQuick）。 -->
-        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><div class="lg-chip lg-kline on" id="klineQuick" data-page-node-id="klineQuickG2280001"><button class="lg-chip-btn" id="btnKlineQuick" type="button" title="K线：显示 / 隐藏（隐藏后只显示指标，价格坐标、画线、十字光标不受影响）" data-page-node-id="klineQBtnG2280001"><span class="lg-chip-ic" id="klineQuickIc" data-page-node-id="klineQIcG2280001"></span><span class="lg-chip-tx" id="klineQuickTx" data-page-node-id="klineQTxG2280001">K线</span></button></div><div class="lg-chip lg-zig off" id="zigQuick" data-page-node-id="zigQuickG1840001"><button class="lg-chip-btn" id="btnZigQuick" type="button" title="ZigZag 结构：显示 / 隐藏（摆动根数、ATR 倍数与折线颜色在「指标」面板里调）" data-page-node-id="zigQBtnG1840001"><span class="lg-chip-ic" id="zigQuickIc" data-page-node-id="zigQIcG18400001"></span><span class="lg-chip-tx" id="zigQuickTx" data-page-node-id="zigQTxG18400001">ZIG</span></button></div><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
+        <!-- 图例：时间 / 高低 / 纵轴状态（#legendText 由 updateLegend() 每帧重写） -->
+        <div class="legend" id="legend" data-page-node-id="8H275KI7sIgd7zPMDKY5GE"><span class="lg-txt" id="legendText" data-page-node-id="legendTextG17101"></span></div>
         <div class="drop-hint" id="dropHint" data-page-node-id="iWlsvcvacEjXO0Lv4wMakF">松开鼠标导入 CSV 文件</div>
         <textarea id="drawTextInput" class="draw-text-input" rows="1" hidden></textarea>
 
-        <!-- 副图分隔条：所有副图指标（RSI / MACD）均已永久删除，不存在任何副图 / 可拖窗格。 -->
 
         <!-- 右键菜单：普通状态右键空白 = 限价单；命中挂单线 = 撤销此挂单；命中画线 = 锁定 / 解除锁定（突破单不恢复） -->
         <div class="ctx-menu" id="ctxMenu" hidden data-page-node-id="bU8z6Bea5F1ZtewX2alIJJ">
@@ -170,68 +153,6 @@
 
       </div>
 
-      <!-- ============ 指标设置面板（ZigZag 结构）============
-           2026-12-24（按用户要求改版）：由「居中遮罩弹窗」改为**图表右侧停靠列**（.ind-dock）。
-           目的：调整指标参数（改数字 / 选颜色）时面板绝不遮挡、覆盖图表 ——
-           它和画布在 .chart-body 里并排，打开面板 = 画布挤窄并实时 resize，整张图完整可见，
-           每一下输入（oninput 即时推图）都能在图上看清效果。
-           结构：头（标题 + 隐藏指标 + 关闭）/ 可滚动的参数区 / 底（恢复默认 + 关闭）。
-           面板常驻在 #chartWrap 子树内 ⇒ 全屏（原生 / CSS）下也照常显示。
-           内容口径不变：所有项目改完立即生效 + 立刻写进 localStorage，下次打开自动恢复。 -->
-      <aside class="ind-dock" id="indModal" hidden aria-label="指标设置" data-page-node-id="indModal0000001">
-        <div class="ind-dock-head" data-page-node-id="indModalHead0001">
-          <b data-page-node-id="indModalTitle001">指标</b>
-          <!-- 顶部总开关（2026-11-19）：一键把图表上的指标全部藏起来，再点一下全部显示回来。
-               它只是渲染层的临时门帘，不改指标自身的开关 —— 藏起来不等于关掉，
-               所以「隐藏 → 显示」原样回来，配置一点不动。状态只存内存、不落盘，刷新即恢复显示。
-               隐藏时顶栏的「指标」按钮会同时变灰，提示当前处于隐藏态。 -->
-          <button class="ind-hide" id="btnIndHide" type="button" title="暂时把图表上的所有指标藏起来，再点一下即可显示回来" data-page-node-id="indHideBtn00001">隐藏指标</button>
-          <button class="modal-x" id="btnIndClose" title="关闭" data-page-node-id="indModalClose001">&#10005;</button>
-        </div>
-        <div class="ind-dock-body" data-page-node-id="indModalMain0001">
-          <!-- ===== 指标分组（ZigZag 结构；其余指标已永久删除）=====
-               一组：ZigZag 结构，占一个 .ind-sec，组头 .ind-sec-h 是「折叠箭头 + 标题 + 开关」：
-                 · 折叠箭头：默认收起，点开才露参数；收起态只留一行组头。
-                 · 组头开关：控制本组指标在图表上显示与否；「收起」是收纳、「开关」是门帘，互不影响。
-               颜色一律 22px 方形色块，两列并排。 -->
-          <!-- ZigZag 结构（2026-12-25 按用户要求加回；算法沿用 G183/G186 的 TradingView 官方库 ZigZag/9 口径）：
-               · 摆动根数（#inpZigDepth，Pivot legs，默认 10）—— 确认枢轴所需总根数，左右各 floor(depth/2) 根；
-               · ATR 倍数（#inpZigAtr，默认 3）—— 反向走出「倍数 × ATR(14)」才算反转（不再用百分比波动幅度）；
-               · 显示折线（#chkZigShow）/ 投影枢轴（#chkZigProj，未确认的候选点用虚线投影）；
-               · 折线颜色（#colZigLine，留空自动＝主题文字色）。存档键 kline_zigzag_v1，默认关着。
-               参数直接改数字框（输入即生效），图上不写任何文字；快捷开关 = 左上角 ZIG 芯片。 -->
-          <div class="ind-sec" id="indSecZig" data-page-node-id="indSecZig00001">
-            <div class="ind-sec-h" data-page-node-id="indSecZigH00001">
-              <button class="ind-fold" id="btnFoldZig" type="button" aria-expanded="false" title="展开 / 收起 ZigZag 参数" data-page-node-id="indFoldZig00001"></button>
-              <span class="ind-sec-t" data-page-node-id="indSecZigTit01">ZigZag 结构</span>
-              <label class="sw" title="ZigZag 结构：显示 / 隐藏" data-page-node-id="indZigSw0000001"><input type="checkbox" id="chkZigOn" data-page-node-id="indZigOnChk0001"><span class="sw-tr" data-page-node-id="indZigSwTr00001"></span></label>
-            </div>
-            <div class="ind-sec-b" id="bodyZig" hidden data-page-node-id="indSecZigB0001">
-              <div class="ind-grid ind-zig" data-page-node-id="indZigGrid0001">
-                <label for="inpZigDepth" title="Pivot legs：确认一个枢轴需要左右各多少根 K 线不越过它（填 10 = 左右各 5 根）" data-page-node-id="indZigLbDep001">摆动根数</label>
-                <input type="number" id="inpZigDepth" class="ind-num" min="2" max="200" step="2" data-page-node-id="indZigInDep001">
-                <label for="inpZigAtr" title="ATR 倍数阈值：从上一个枢轴反向走出「倍数 × ATR(14)」，反转才算成立" data-page-node-id="indZigLbAtr001">ATR 倍数</label>
-                <input type="number" id="inpZigAtr" class="ind-num" min="0.1" max="100" step="0.1" data-page-node-id="indZigInAtr001">
-              </div>
-              <div class="ind-chk-row" data-page-node-id="indZigRow00001">
-                <label class="chk" for="chkZigShow" title="显示 / 隐藏 ZigZag 折线（关掉后只剩投影虚线）" data-page-node-id="indZigLbShow001"><input type="checkbox" id="chkZigShow" data-page-node-id="indZigShowChk01"><span data-page-node-id="indZigShowTx001">显示折线</span></label>
-                <label class="chk" for="chkZigProj" title="计算投影枢轴：最后一个枢轴之后尚未确认的候选点，用虚线临时投影过去" data-page-node-id="indZigLbProj001"><input type="checkbox" id="chkZigProj" data-page-node-id="indZigProjChk01"><span data-page-node-id="indZigProjTx001">投影枢轴</span></label>
-              </div>
-              <div class="ind-grid ind-zig-col" data-page-node-id="indZigGridCol1">
-                <label for="colZigLine" data-page-node-id="indZigColL0001Lb">折线</label>
-                <input type="color" id="colZigLine" class="ind-col" data-page-node-id="indZigColL0001">
-              </div>
-            </div>
-          </div>
-
-
-        </div>
-        <div class="ind-dock-foot" data-page-node-id="indModalFoot0001">
-          <button class="btn" id="btnIndReset" data-page-node-id="indModalReset01">恢复默认</button>
-          <span class="spacer" data-page-node-id="indModalSpacer01"></span>
-          <button class="btn primary" id="btnIndOk" data-page-node-id="indModalOk00001">关闭</button>
-        </div>
-      </aside>
       </div>
     </section>
 
@@ -435,8 +356,6 @@
       <div class="fib-presets" data-page-node-id="GLXKoDLyGrvUAfFNvVW52U">
         <span data-page-node-id="5UsAY4hoAvuruU1AlTAN5Z">预设：</span>
         <button class="btn mini-btn" data-preset="fib" data-page-node-id="5PQ7ilveatroJJZXqqKTex">默认回撤</button>
-        <button class="btn mini-btn" data-preset="fibext" data-page-node-id="9qqVZF0wP5WwUlKTlI7lry">默认拓展</button>
-        <button class="btn mini-btn" data-preset="abcd" data-page-node-id="6E9uTGdCWu1gABwujlBvna">纯 AB=CD</button>
       </div>
     </div>
     <div class="modal-foot" data-page-node-id="NdYFTnkWFAWJhP1roL2QJw">
@@ -455,7 +374,7 @@
        · 图表背景；
        · K 线实体（涨 / 跌）、K 线边框（涨 / 跌）、影线（涨 / 跌）；
        · 座右铭文案。
-     口径与「指标」面板一致：改完立即生效 + 立刻写进 localStorage（键 kline_theme_v1），
+     口径：改完立即生效 + 立刻写进 localStorage（键 kline_theme_v1），
      下次打开自动恢复。背景偏亮时网格线 / 坐标刻度 / 十字光标会自动切到深色口径
      （见 js/chart.js 的 NEUTRAL_LIGHT），所以把背景改成白色也不会出现「刻度看不见」。
      座右铭留空 = 回到默认那句「尽管那只鸟还不能展翅翱翔，但总有一天它会迎风高飞」。 -->

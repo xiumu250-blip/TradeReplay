@@ -1,6 +1,6 @@
 /* =========================================================
  * drawings.js —— 画线工具
- *  支持：线段 / 路径(折线) / 画笔(自由曲线) / 水平射线 / 测量 / 矩形 / 斐波那契回撤 / 斐波那契扩展(AB=CD) / 文字 / 箭头 / 做多盈亏 / 做空盈亏
+ *  支持：线段 / 路径(折线) / 画笔(自由曲线) / 水平射线 / 水平线(横贯全图) / 测量 / 矩形 / 斐波那契回撤 / 文字 / 箭头 / 做多盈亏 / 做空盈亏
  *  锚点以 (K线索引 i, 价格 p) 存储，缩放平移后位置自动保持正确
  *  每种工具可自定义颜色与线型（实线/虚线），设置保存在本地
  * ========================================================= */
@@ -11,7 +11,6 @@
   var HIT = 6;
   var FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif';
   var FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
-  var FIBEXT_LEVELS = [0.618, 1, 1.618, 2, 2.618];
   /* 斐波那契每根水平线的独立颜色（2026-12-25 用户要求：「允许对斐波那契回调的每根线单独设置颜色」）。
    * 存在画线自己的 d.levelColors 上，与 d.levels 等长、按下标一一对应：
    *   ''        = 跟随整条画线的颜色 d.color（旧数据 / 新画线默认都是这个）
@@ -36,7 +35,7 @@
   /* 画线粗细（G139，2026-11-22 定稿）：**固定 1px，不设任何调整入口**。
    *  G136 曾做过「工具级可选线宽 + 工具栏下拉」，同日按用户要求整体撤掉 ——
    *  模型、存档字段、UI 三处一并删除，只留这个常量。所有画线工具
-   *  （线段 / 趋势 / 水平射线 / 测量 / 矩形 / 文字 / 箭头 / 回撤 / 拓展）
+   *  （线段 / 趋势 / 水平射线 / 测量 / 矩形 / 文字 / 箭头 / 回撤）
    *  统一走它；斐波那契的 0.9× / 1.4× 倍数也乘它（→ 0.9 / 1.4，档间粗细关系不变）。
    *  选中 +0.8 / 悬停 +0.4 是「高亮手感」不是可配项，照旧留着。
    *  G139：0.8 → 1，与指标的 1px（G138）统一成同一个视觉厚度。 */
@@ -102,7 +101,7 @@
    * ★ path（G200，2026-12-13）：顶点数**不封顶** —— 999 表示「永远不自动成图」，
    *   点击只追加顶点、由右键收尾（app 的 contextmenu 分支）。别改成 2/3：
    *   app 里 `pts.length >= need` 一到就 finishPending，折线会被截成两点。 */
-  var NEED = { segment: 2, path: 999, brush: 999, hline: 1, fib: 2, fibext: 3, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+  var NEED = { segment: 2, path: 999, brush: 999, hline: 1, hlinefull: 1, fib: 2, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
 
   /* 路径末端箭头（G201，2026-12-13）
    * 用户原话：「路径结尾带上箭头」。
@@ -190,10 +189,10 @@
     this.color = DEFAULT_COLOR;
     this.dash = false;
     this.tool = 'segment';
-    /* 画线层可见性（2026-09-30 新增）：Tab 键切换。
+    /* 画线层可见性（2026-09-30 新增，原 Tab 键切换，2026-12-30 Tab 改绑路径工具）。
      * false = 正常显示；true = 「隐藏全部画线」——渲染阶段整层跳过、命中检测一律返回 null，
      * 于是隐藏的线条既看不见、也点不中（避免盲操作到看不见的图形）。
-     * 只影响「显示与交互」，不删除任何数据：items 原样保留，再按一次 Tab 完整还原。
+     * 只影响「显示与交互」，不删除任何数据：items 原样保留，可用 setVisible(true) 还原。
      * 纯会话态，不写 localStorage（刷新回到显示态）。 */
     this.hidden = false;
     /* 文字框缩放的三件常量对外暴露：app 里判「是不是缩放柄」不必再硬编码 -7 */
@@ -236,7 +235,7 @@
     getDefaultLevels: function (type) {
       var c = this.toolCfg[type];
       if (c && c.levels && c.levels.length) return c.levels.slice();
-      return (type === 'fibext' ? FIBEXT_LEVELS : FIB_LEVELS).slice();
+      return FIB_LEVELS.slice();
     },
     setDefaultLevels: function (type, levels) {
       var c = this.toolCfg[type] || {};
@@ -279,7 +278,7 @@
       item.color = item.color || this.color;
       item.dash = (item.dash == null) ? this.dash : !!item.dash;
       item.locked = !!item.locked;     // 锁定标记（2026-11-01）：新建的画线默认不锁
-      if (item.type === 'fib' || item.type === 'fibext') {
+      if (item.type === 'fib') {
         if (!item.levels || !item.levels.length) {
           item.levels = this.getDefaultLevels(item.type);
           item.levelColors = this.getDefaultLevelColors(item.type);
@@ -340,7 +339,7 @@
       return n;
     },
 
-    /* ---------- 画线层可见性（Tab 切换，2026-09-30） ----------
+    /* ---------- 画线层可见性（原 Tab 切换，2026-09-30） ----------
      * setVisible(on)：on=false 隐藏、true 显示；toggleVisible() 翻转并返回「切换后是否可见」。
      * 隐藏时顺带清掉选中态与悬停态 —— 线条已经看不见，留着高亮只会让下一次显示时
      * 莫名冒出一个「上次选中的」框。数据（items）一个字都不动。 */
@@ -386,7 +385,7 @@
      *  选中态下即使被上层图形的边缘带/本体覆盖也必须能抓到（与用户拖动意图
      *  一致），其余情况一律以最上层实际命中为准。 */
     hitTest: function (chart, x, y) {
-      /* 隐藏态（Tab 切换）：画线上不可见即不可交互 —— 直接判定「没命中」，
+      /* 隐藏态：画线上不可见即不可交互 —— 直接判定「没命中」，
        * 否则用户会点中一条看不见的线、并在上面拖动而不自知。 */
       if (this.hidden) return null;
       /* 0a) 「文字」右下角缩放柄：**全图最高优先级**。
@@ -405,7 +404,7 @@
       /* 0) 选中项端点手柄全局优先（矩形无独立端点手柄，仍走统一 z 序判定） */
       if (this.selectedId != null) {
         var sel = this.getById(this.selectedId);
-        if (sel && sel.type !== 'rect' && sel.type !== 'brush' && sel.p1 && !sel.locked) {
+        if (sel && sel.type !== 'rect' && sel.type !== 'brush' && sel.type !== 'hlinefull' && sel.p1 && !sel.locked) {
           var spts = this._points(chart, sel);
           for (var si = 0; si < spts.length; si++) {
             if ((sel.type === 'longpnl' || sel.type === 'shortpnl') && si === 0) continue;
@@ -453,7 +452,7 @@
           }
         }
         /* 画笔采样点不提供端点手柄（否则整条曲线上会冒出上百个圆点，且抓哪点都能拉变形） */
-        if (d.type !== 'brush') {
+        if (d.type !== 'brush' && d.type !== 'hlinefull') {
           for (var pi = 0; pi < pts.length; pi++) {
             /* 盈亏工具：开仓点固定，不提供单独手柄（点开仓线 = 整体拖动） */
             if ((d.type === 'longpnl' || d.type === 'shortpnl') && pi === 0) continue;
@@ -550,6 +549,11 @@
         var hx = chart.x(d.p1.i);
         return x >= hx - HIT && Math.abs(y - chart.y(d.p1.p)) <= HIT;
       }
+      if (d.type === 'hlinefull') {
+        // 水平线：横贯整个价格区，任意横向位置都可命中
+        var hpl = chart.plot;
+        return x >= hpl.x - HIT && x <= hpl.x + hpl.w + HIT && Math.abs(y - chart.y(d.p1.p)) <= HIT;
+      }
       if (d.type === 'measure') {
         // 测量工具：命中半透明矩形内部（含边缘容差）
         var mx0 = Math.min(p[0].x, p[1].x), mx1 = Math.max(p[0].x, p[1].x);
@@ -557,13 +561,30 @@
         return x >= mx0 - HIT && x <= mx1 + HIT && y >= my0 - HIT && y <= my1 + HIT;
       }
       if (d.type === 'longpnl' || d.type === 'shortpnl') {
-        // 盈亏工具：命中三条线（开仓/止盈/止损）覆盖的整个垂直范围
+        /* 盈亏工具（2026-12-30，用户要求）：**仅边缘算交互**，背景填充区视为交互屏幕。
+         * 可交互的边缘 = 开仓 / 止盈 / 止损三条横线（容差 HIT）
+         *              + 左边界 / 右边界两条竖边（容差 HIT）。
+         * 红 / 绿半透明填充内部（含离场虚线所覆盖的背景）一律不再命中 ——
+         * 于是点 / 拖背景 = 点空白：清选中、拖屏幕平移、右键弹限价单菜单。
+         * （止盈 / 止损线本身在 hitTest 里先被判成端点整线 handle 1/2；
+         *   这里的三横只兜底开仓线与锁定态。） */
+        var pX1 = p[0].x, pX2 = p[1] ? p[1].x : p[0].x;
+        var pnX0 = Math.min(pX1, pX2), pnX1 = Math.max(pX1, pX2);
         var pnYs = [p[0].y];
         if (p[1]) pnYs.push(p[1].y);
         if (p[2]) pnYs.push(p[2].y);
-        var pmx0 = Math.min(p[0].x, p[1] ? p[1].x : p[0].x), pmx1 = Math.max(p[0].x, p[1] ? p[1].x : p[0].x);
-        var pmy0 = Math.min.apply(null, pnYs), pmy1 = Math.max.apply(null, pnYs);
-        return x >= pmx0 - HIT && x <= pmx1 + HIT && y >= pmy0 - HIT && y <= pmy1 + HIT;
+        var pnY0 = Math.min.apply(null, pnYs), pnY1 = Math.max.apply(null, pnYs);
+        /* 横边：三条水平线 ±HIT */
+        if (x >= pnX0 - HIT && x <= pnX1 + HIT) {
+          for (var yh = 0; yh < pnYs.length; yh++) {
+            if (Math.abs(y - pnYs[yh]) <= HIT) return true;
+          }
+        }
+        /* 竖边：左右边界 ±HIT（上下不超过三线覆盖的高度） */
+        if (y >= pnY0 - HIT && y <= pnY1 + HIT) {
+          if (Math.abs(x - pnX0) <= HIT || Math.abs(x - pnX1) <= HIT) return true;
+        }
+        return false;
       }
       if (d.type === 'rect') {
         /* 矩形（无边框）：统一走 _hitRect 判定——未选中时仅边缘区可命中（中心穿透），
@@ -588,27 +609,6 @@
           var price = p1p + (p2p - p1p) * levels[li];
           var ly = chart.y(price);
           if (distToSeg(x, y, fx0, ly, fx1, ly) <= HIT) return true;
-        }
-        return false;
-      }
-      if (d.type === 'fibext') {
-        // 仅命中实际绘制的元素：A→B→C 参考折线 与 各比例投影水平线（从 C 的 x 画到右边界）
-        if (!d.p3) {
-          // 绘制中预览（只点了 A、B）：仅命中 A→B 参考线
-          return distToSeg(x, y, p[0].x, p[0].y, p[1].x, p[1].y) <= HIT;
-        }
-        var A = d.p1, B = d.p2, Cc = d.p3;
-        var diff = B.p - A.p;                       // 定向价差（与绘制一致）
-        var levels = (d.levels && d.levels.length) ? d.levels : FIBEXT_LEVELS;
-        var xe = chart.plot.x + chart.plot.w;        // 投影水平线右端点（与 _fibext 渲染一致）
-        // A→B 与 B→C 参考折线
-        if (distToSeg(x, y, p[0].x, p[0].y, p[1].x, p[1].y) <= HIT) return true;
-        if (distToSeg(x, y, p[1].x, p[1].y, p[2].x, p[2].y) <= HIT) return true;
-        // 投影水平线
-        for (var ei = 0; ei < levels.length; ei++) {
-          var ep = Cc.p + diff * levels[ei];
-          var ey = chart.y(ep);
-          if (distToSeg(x, y, p[2].x, ey, xe, ey) <= HIT) return true;
         }
         return false;
       }
@@ -692,6 +692,10 @@
         case 'hline':
           out.push([chart.x(d.p1.i), chart.y(d.p1.p), pl.x + pl.w, chart.y(d.p1.p)]);
           break;
+        /* 水平线：横贯整个价格区（与 _hlinefull 一致，左右都延伸） */
+        case 'hlinefull':
+          out.push([pl.x, chart.y(d.p1.p), pl.x + pl.w, chart.y(d.p1.p)]);
+          break;
         case 'fib': {
           if (!p[1]) break;
           var lv1 = (d.levels && d.levels.length >= 2) ? d.levels : FIB_LEVELS;
@@ -700,20 +704,6 @@
           for (i = 0; i < lv1.length; i++) {
             var yF = chart.y(d.p1.p + (d.p2.p - d.p1.p) * lv1[i]);
             out.push([xsF, yF, xeF, yF]);
-          }
-          break;
-        }
-        case 'fibext': {
-          if (!p[1]) break;
-          /* A→B；有 C 时再补 B→C 与各比例投影水平线（C 的 x → 右边界） */
-          out.push([p[0].x, p[0].y, p[1].x, p[1].y]);
-          if (!d.p3 || !p[2]) break;
-          out.push([p[1].x, p[1].y, p[2].x, p[2].y]);
-          var lv2 = (d.levels && d.levels.length) ? d.levels : FIBEXT_LEVELS;
-          var diffE = d.p2.p - d.p1.p;
-          for (i = 0; i < lv2.length; i++) {
-            var yE = chart.y(d.p3.p + diffE * lv2[i]);
-            out.push([p[2].x, yE, pl.x + pl.w, yE]);
           }
           break;
         }
@@ -800,7 +790,7 @@
       ctx.beginPath();
       ctx.rect(pl.x, pl.y, pl.w, pl.h);
       ctx.clip();
-      /* 画线层被隐藏时（Tab 切换）整层跳过：连选中手柄、悬停高亮都不画。
+      /* 画线层被隐藏时整层跳过：连选中手柄、悬停高亮都不画。
        * clip / restore 照常成对执行，保证调用方的画布状态栈不被破坏。 */
       if (this.hidden) { ctx.restore(); return; }
       for (var i = 0; i < this.items.length; i++) {
@@ -819,7 +809,7 @@
      *   轴的字号 / 几何 / 配色本来就归 chart 管，画线层不重复维护一套轴坐标。
      * 调用方：chart.axisTagRender（app 接线，render 末尾回调）—— 它排在十字光标之后，
      *   所以点线那一刻光标标签不会把这条价位压掉。
-     * 只管 type === 'hline'：其余画线（线段 / 矩形 / 斐波…）交互时轴栏保持干净。 */
+     * 只管 type === 'hline' / 'hlinefull'：其余画线（线段 / 矩形 / 斐波…）交互时轴栏保持干净。 */
     axisTag: function (ctx, chart) {
       if (this.hidden) return;
       if (typeof chart.drawPriceTag !== 'function') return;
@@ -828,7 +818,7 @@
       for (var i = 0; i < ids.length; i++) {
         if (ids[i] == null) continue;
         var d = this.getById(ids[i]);
-        if (d && d.type === 'hline' && d.p1) {
+        if (d && (d.type === 'hline' || d.type === 'hlinefull') && d.p1) {
           chart.drawPriceTag(ctx, d.p1.p, d.color || DEFAULT_COLOR);
           return;
         }
@@ -849,8 +839,8 @@
         case 'path': this._path(ctx, chart, d); break;
         case 'brush': this._brush(ctx, chart, d); break;
         case 'hline': this._hline(ctx, chart, d); break;
+        case 'hlinefull': this._hlinefull(ctx, chart, d); break;
         case 'fib': this._fib(ctx, chart, d); break;
-        case 'fibext': this._fibext(ctx, chart, d); break;
         case 'text': this._text(ctx, chart, d); break;
         case 'arrowup': case 'arrowdown': this._arrow(ctx, chart, d); break;
         case 'measure': this._measure(ctx, chart, d); break;
@@ -1010,6 +1000,15 @@
       ctx.stroke();
     },
 
+    /* 水平线：与水平射线不同，横贯整个价格区（左右两端都延伸），价格由 p1.p 决定 */
+    _hlinefull: function (ctx, chart, d) {
+      var y = chart.y(d.p1.p);
+      var pl = chart.plot;
+      ctx.beginPath();
+      ctx.moveTo(pl.x, y); ctx.lineTo(pl.x + pl.w, y);
+      ctx.stroke();
+    },
+
     /* 斐波那契回撤：比例可用 d.levels 自定义
      * 无背景填充，水平线只覆盖 A→B 的横向范围，不向右无限延长。
      * G136（2026-11-22）：**不再标比例数字** —— 用户要求「纯线条即可」，
@@ -1030,55 +1029,6 @@
         ctx.setLineDash(d.dash && (lv === 0 || lv === 1) ? [6, 4] : (lv === 0 || lv === 1) ? [] : [4, 3]);
         ctx.beginPath();
         ctx.moveTo(xs, y); ctx.lineTo(xe, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.restore();
-    },
-
-    /* 斐波那契扩展（AB=CD）：A=p1, B=p2, C=p3
-     * 以 B→A 的价差（带方向）从 C 投影：D = C + ratio × (B - A)
-     * G136（2026-11-22）：**全部文字标注下线**（比例数字 + A/B/C 端点字母），只留线条 ——
-     * 用户要求「不需要数字标注，纯线条即可」；A→B→C 参考折线与各档投影水平线照旧。 */
-    _fibext: function (ctx, chart, d) {
-      var pl = chart.plot;
-      var A = d.p1, B = d.p2, C = d.p3;
-      if (!A || !B) return;
-      var ax = chart.x(A.i), ay = chart.y(A.p);
-      var bx = chart.x(B.i), by = chart.y(B.p);
-      // 缺 C 点（绘制中预览，只点了 A、B）：先画 A→B 参考线
-      if (!C) {
-        ctx.save();
-        ctx.globalAlpha = 0.85;
-        ctx.beginPath();
-        ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.restore();
-        return;
-      }
-      var cx = chart.x(C.i), cy = chart.y(C.p);
-      var levels = (d.levels && d.levels.length) ? d.levels : FIBEXT_LEVELS;
-      var diff = B.p - A.p;   // 定向价差
-      ctx.save();
-
-      // A→B→C 参考折线
-      ctx.globalAlpha = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.lineTo(cx, cy);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-
-      // 比例投影水平线（从 C 的 x 画到右边界）
-      for (var i = 0; i < levels.length; i++) {
-        var lv = levels[i];
-        var price = C.p + diff * lv;
-        var y = chart.y(price);
-        ctx.strokeStyle = levelColorAt(d, i);   // 每根线可独立设色；未单独设色则跟随 d.color
-        ctx.lineWidth = (lv === 1 ? 1.4 : 0.9) * LINE_W;
-        ctx.setLineDash(d.dash ? [6, 4] : (lv === 1 ? [] : [4, 3]));
-        ctx.beginPath();
-        ctx.moveTo(cx, y); ctx.lineTo(pl.x + pl.w, y);
         ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -1115,7 +1065,7 @@
 
     /* 「文字」画线的几何尺寸（**唯一口径**：渲染 / 命中共用，避免两处各算一套而漂移）。
      * 只有「文字」工具随图表缩放：字号、行高、内边距、背景框一起乘 k。
-     * 其余画线工具（斐波那契回撤 / 斐波那契拓展 / 测量 / 盈亏）的标签一律固定小号，不乘 k。 */
+     * 其余画线工具（斐波那契回撤 / 测量 / 盈亏）的标签一律固定小号，不乘 k。 */
     _textBox: function (ctx, chart, d) {
       /* k = 图表缩放 × 该框的手动倍数。两处缩放**相乘**：手动调过的框在图表
        * 放大/缩小时仍按原来的比例跟着变，不会「一缩放就回到默认大小」。 */
@@ -1153,7 +1103,7 @@
      * 二者共用同一个 k，任何缩放层级下「文字 ↔ 箭头 ↔ K 线宽度」的比例都恒定
      *（2026-09-24 修正：此前箭头用 cw/9 且下限钳在 0.5，文字则完全不缩放，于是缩小时
      *  K 线变细、文字/箭头却停在原处「永远过大」）。
-     * 其他画线工具（斐波那契回撤 / 斐波那契拓展 / 测量 / 盈亏 + 右上角盈亏比数值）的标签固定小号，
+     * 其他画线工具（斐波那契回撤 / 测量 / 盈亏 + 右上角盈亏比数值）的标签固定小号，
      * **不**乘 k（2026-09-24 二次调整，用户要求：字体缩放仅对「文字」工具生效）。 */
     _zoomK: function (chart) {
       var cw = (chart && typeof chart.cw === 'number' && chart.cw > 0) ? chart.cw : 9;
@@ -1537,7 +1487,6 @@
 
   global.Drawings = Drawings;
   global.FIB_LEVELS = FIB_LEVELS;
-  global.FIBEXT_LEVELS = FIBEXT_LEVELS;
   global.DRAW_NEED = NEED;
   /* 路径末端箭头尺寸（G201）：只读，供测试与外部探针复算箭头几何 */
   global.DRAW_PATH_HEAD = { L: PATH_HEAD_L, RATIO: PATH_HEAD_RATIO };
