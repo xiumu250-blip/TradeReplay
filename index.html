@@ -44,14 +44,14 @@
       <!-- 画线工具栏 -->
       <div class="toolbar" data-page-node-id="fiub1zhJ5m1e6bEHyvChtG">
         <div class="tool-group" id="toolGroup" title="左键点选或快捷键 = 只画一次；右键画线按钮 = 连续绘制（成图后保持工具，右键画布空白退出）" data-page-node-id="PhNEmTgrNi7ijTRaiKA19x">
-          <button class="tool active" data-tool="select" title="选择 / 拖动画线" data-page-node-id="GOOzJy0w5ShJjuJn1sXNxX">选择</button>
           <button class="tool" data-tool="segment" title="线段：点击设起点，再次点击确认终点；快捷键 Z 选中本工具" data-page-node-id="dbonfBbSNd9GliHwGlJHAI">线段</button>
           <button class="tool" data-tool="path" title="路径（折线）：逐点点击落拐点、点数不限，右键结束最后一笔（成图）；不足两点时右键＝取消；快捷键 Tab / P 选中本工具" data-page-node-id="rEcTtOoL0002PathToolBtn002">路径</button>
           <button class="tool" data-tool="brush" title="画笔：按住左键在图上自由涂鸦，松开即成图；不吸附 K 线，随图表缩放平移；快捷键 Q / G 选中本工具" data-page-node-id="rEcTtOoL0003BrushToolBtn003">画笔</button>
+          <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
           <button class="tool" data-tool="hline" title="水平射线：点击一下即放置，从锚点起向右延伸" data-page-node-id="uL7gqAgttVWw43T2isqgj7">水平射线</button>
           <button class="tool" data-tool="hlinefull" title="水平线：点击一下即放置，横贯整个图表（左右两端都延伸）；交互时轴栏显示价格标签" data-page-node-id="uL7gqAgttVWw44HlineFull">水平线</button>
           <button class="tool" data-tool="rect" title="矩形：点击设起点，再次点击确认终点；无边框，仅显示中间半透明填充；选中后整块可拖动平移（含中间填充区），拖四角圆点可缩放（宽高同时改变、对角固定；拖右上/左下虚拟角也不会塌形——横纵两轴独立跟随光标，宽度最少 1 根 K 线、高度最少 4px，不翻转不归零），拖左右边线中点的正方形仅横向拉伸（上下宽度不变）；未选中时点中间填充视为点击图表；框内还有一条非常淡的中虚线标出区域中价（纯视觉、不可拖）；快捷键 A 选中本工具" data-page-node-id="rEcTtOoL0001RectToolBtn001">矩形</button>
-          <button class="tool" data-tool="fib" title="回撤（斐波那契回撤）：点击两次（起点→终点）；快捷键 X 选中本工具" data-page-node-id="6Z81vWUkZB4NSjpEQSaGnf">回撤</button>
+          <button class="tool" data-tool="arc" title="弧形：点击设起点，再次点击确认另一端点成弧；默认只有两种弧——圆的右上弧（第二点偏下/等高）与圆的右下弧（第二点偏上），弧线一律向右侧凸；成图后拖动弧线中间部分即可调整弧度（两端点可拖）" data-page-node-id="rEcTtOoL0004ArcToolBtn004">弧形</button>
           <button class="tool" data-tool="text" title="文字标注：点击一下放置" data-page-node-id="TAkgueiAbPuWJxJPt4GT7a">文字</button>
           <button class="tool" data-tool="arrowup" title="向上箭头：点击一下放置（看涨）" data-page-node-id="E3CCxbfUXIwZHVAzkL7D4C">↑箭头</button>
           <button class="tool" data-tool="arrowdown" title="向下箭头：点击一下放置（看跌）" data-page-node-id="umRhTGJQRAGkEL5FA0GSHY">↓箭头</button>
@@ -465,7 +465,8 @@
      2026-11-21（G133）：品种改为 XAU + NQ，预载脚本仍是 xau.js；旧的 xau5m.js 已删除。
      2026-11-29：ES / XAG 与 SMT 分屏一并下线。
      2026-12-10（G198）：NQ 下线，内置标的只剩 XAU。
-     2026-12-10（G199）：XAU 先扩成 2022-2026（86MB）后按用户要求改回 2024-2026（53MB）。 -->
+     2026-12-10（G199）：XAU 先扩成 2022-2026（86MB）后按用户要求改回 2024-2026（53MB）。
+     2027-01-01：新源重建（各约 35MB / 70 万根），NQ 重新上线 —— 预载仍是 xau.js，nq.js 在切到 NQ 时按需注入。 -->
 <script>window.__KLINE_LAZY_DATA__ = true;</script>
 <script src="js/data.js"></script>
 <script src="js/chart.js"></script>

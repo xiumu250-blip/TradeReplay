@@ -1293,36 +1293,42 @@
    *   · 启动时**不再弹窗询问**，直接载入 DS_KEY 里的默认数据；从未设置过 → 列表第一个（XAU）。
    * ========================================================= */
   var DS_KEY = 'kline_default_dataset_v1';
-  /* 顺序即下拉顺序：XAU 在前（日常主力，G198 起也是唯一一个），默认项仍是 list[0]。
+  /* 顺序即下拉顺序：XAU 在前（日常主力），NQ 第二；默认项仍是 list[0]。
    * 【G133 · 2026-11-21】XAU5M（2020-2026 那份 5 分历史）随本次清洗下线 —— 用户只要求
    *   使用 source 文件夹里的两份 1 分数据；旧 5 分产物无源可重建，已备份后删除。
-   * 【2026-11-29】ES / XAG 随 SMT 分屏一起下线，列表回到两份。 */
-  var DS_ORDER = ['XAU'];
+   * 【2026-11-29】ES / XAG 随 SMT 分屏一起下线，列表回到两份。
+   * 【2027-01-01】用户「D盘K-data我更新了K线数据，黄金和纳指的，同步到我的网站」——
+   *   **NQ（纳指）重新上线**（G198 于 2026-12-10 下线），数据由 D:/Source/K_Data/USTEC_*.csv 重建，
+   *   产物 data/nq.js（1 分 2025-2026，北京时间口径）；XAU 同时整份换成同批新源。 */
+  var DS_ORDER = ['XAU', 'NQ'];
   var DS_INFO = {
-    XAU: { short: 'XAU', desc: '黄金 · 每个交易日北京时间 05:58 收、07:00 开（日界跳空）' }
+    XAU: { short: 'XAU', desc: '黄金 · 每个交易日北京时间 05:58 收、07:00 开（日界跳空）' },
+    NQ: { short: 'NQ', desc: '纳指 · 每个交易日北京时间 05:59 收、07:00 开（日界跳空）' }
   };
-  /* 家族表留空：每个数据集按自己的 id 存档（G133 时是 XAU / NQ 两个品种，G198 起只剩 XAU）
+  /* 家族表留空：每个数据集按自己的 id 存档（XAU / NQ 两个品种，各自独立分档）
    * （kline_replay_history_v1 / favs / 备注 / lastdate 天然分档，互不串味）。
    * 保留这两个空对象而不是删掉变量 —— loadData 那一行仍是 DS_SYMBOL[id] || id，
    * 妹妹集重试那段的 alt 判定读 DS_ALT[datasetId]，空表时自然走「不切换」分支。 */
   var DS_SYMBOL = {};
   /* 姊妹数据集：某笔记录在当前数据里找不到时，先切到姊妹那套再重试一次（见 jumpToTradeByUid）。
-   * 两份标的各自完整覆盖 2024-2026，没有「这笔在另一套里」这种情形 → 留空。 */
+   * 两份标的各自完整覆盖 2025-2026，没有「这笔在另一套里」这种情形 → 留空。 */
   var DS_ALT = {};
   /* 历史数据覆盖的时间范围（毫秒，含首含尾）。只在「要不要为了看一笔记录切过去」时用，
-   * 没有姊妹集就没有它。两份文件的真实首尾由测试断言比对，数据重新生成时对不上会立刻红。 */
+   * 没有姊妹集就没有它。 */
   var DS_SPAN = {};
-  /* 内置数据集的脚本文件（2026-11-21）：单份约 47~54MB / 102 万根。
-   * 把两份同时塞进页面，数组 + 对象要占几百 MB（实测 302 万根对象字面量 = 1076MB 堆 / 15.7 秒），
+  /* 内置数据集的脚本文件（2026-11-21）：单份约 35MB / 70 万根。
+   * 把两份同时塞进页面会多占几百 MB，
    * 所以页面只预载默认标的这一份，其余在切过去时按需注入 <script>。
    * 标的切走时把它的原始数组置空（见 loadDatasetById），内存只留当前标的那一份。 */
   var DS_FILES = {
-    XAU: 'data/xau.js'
+    XAU: 'data/xau.js',
+    NQ: 'data/nq.js'
   };
   /* 按需加载时下拉框要能先显示条目/悬停标题，所以标签在这里留一份（必须与 data/*.js 里的 label 一致，
    * G25 段有断言比对） */
   var DS_LABELS = {
-    XAU: 'XAU · 黄金 1分 2025-2026'
+    XAU: 'XAU · 黄金 1分 2025-2026',
+    NQ: 'NQ · 纳指 1分 2025-2026'
   };
   function lazyDataOn() { return !!window.__KLINE_LAZY_DATA__; }
   /* 已注入脚本的等待队列：连点两次切同一个标的只注入一次 */
@@ -1377,7 +1383,8 @@
    *   所以很少留下独立键；但默认项 / 个别自动夹旁路可能存着 "XAU5M"，一并清掉更干净。
    * 【2026-11-29】ES 与 XAG 随 SMT 分屏下线，同样进表 —— 两者都曾是独立品种、各有自己的
    *   历史记录 / 收藏夹 / 备注 / 默认项，档案必须一起清，否则会留下永远切不回去的僵尸档。 */
-  var DS_DROPPED = ['EURUSD', 'NQ100', 'BTCUSDT', 'BTCUSDT5M', 'XAU5M', 'ES', 'XAG', 'NQ'];
+  /* 2027-01-01：NQ 重新上线，从清理名单里移除（历史档案重新按其 symbol 分档存） */
+  var DS_DROPPED = ['EURUSD', 'NQ100', 'BTCUSDT', 'BTCUSDT5M', 'XAU5M', 'ES', 'XAG'];
   var DS_PURGE_KEY = 'kline_ds_purge_v1';
   function purgeDroppedDatasets() {
     var done = [];
@@ -1702,7 +1709,7 @@
       if (!b || !b.dataset.tool) return;
       e.preventDefault();
       closeCtxMenu();
-      if (b.dataset.tool === 'select') { setTool('select'); return; }
+      /* 「选择」按钮已移除（2026-12-31），工具栏里只剩画线工具；退出绘制走 Esc / 右键画布空白 */
       setTool(b.dataset.tool, true);
     });
     // 自定义颜色（色板）：任意颜色均可，按当前工具记忆
@@ -3052,7 +3059,29 @@
       if (pending.pts.length === 1 && need >= 2) it.p2 = pending.cur;
       else if (pending.pts.length === 2 && need >= 3) it.p3 = pending.cur;
     }
+    /* 弧形预览（2027-01-01）：用两种默认弧之一 —— 随第二点在弦的哪一侧实时切换 */
+    if (pending.type === 'arc' && it.p2) it.bulge = arcDefaultBulge(it.p1, it.p2);
     return it;
+  }
+
+  /* 弧形默认弯向（2027-01-01，按用户两张截图纠偏）：只取「圆的右上弧」与「圆的右下弧」两种 ——
+   * 共同点：弧一律朝屏幕右侧（+x）凸，不再出现往左凸的「左上 / 左下」弧。
+   *   · 第二点偏下（dy > 0）⇒ 右上弧：像圆的右上四分之一，左端平、往右往下收（⌒ 的右半）；
+   *   · 第二点偏上（dy < 0）⇒ 右下弧：像圆的右下四分之一，左端平、往右往上翘（∪ 的右半）；
+   *   · 等高（dy ≈ 0）⇒ 上拱（右上弧）；整体方向反着画（第二点在左）同样成立。
+   * 判定与 drawings._arcGeom 同口径：n = (dy, −dx)/L，M = 弦中点 + n·bulge·L；
+   * 要凸向右（M 的 x 偏移 > 0）⇒ bulge·dy > 0 ⇒ sign(bulge) = sign(dy)（等高退回 sign(dx) 取上拱）。
+   * 幅度固定 ±DRAW_ARC.DEFAULT_BULGE。 */
+  function arcDefaultBulge(p1, p2) {
+    var D = (window.DRAW_ARC && window.DRAW_ARC.DEFAULT_BULGE) || 0.11;
+    if (!p1 || !p2) return D;
+    var dx = chart.x(p2.i) - chart.x(p1.i);
+    var dy = chart.y(p2.p) - chart.y(p1.p);
+    var sign;
+    if (Math.abs(dy) > 1e-6) sign = dy > 0 ? 1 : -1;          // 偏下 → 右上弧；偏上 → 右下弧
+    else if (Math.abs(dx) > 1e-6) sign = dx > 0 ? 1 : -1;     // 等高 → 上拱（右上弧）
+    else return D;
+    return sign * D;
   }
 
   /* 取光标处的数据点：含弱磁吸（O/C/L/H）与 Shift 水平约束 */
@@ -3219,6 +3248,8 @@
       var slP = entryP - dist;             // 对称止损
       it.p3 = { i: it.p2.i, p: slP, bi: it.p2.bi };   // 与 p2 同一显示位置，规范坐标直接沿用
     }
+    /* 弧形（2027-01-01）：成图时按第二点相对第一点的上下，落成两种默认弯向之一（上弯 ⌒ / 下弯 ∪） */
+    if (it.type === 'arc' && it.p2) it.bulge = arcDefaultBulge(it.p1, it.p2);
     drawings.add(it);
     afterStrokeDone();
   }
@@ -3854,6 +3885,13 @@
         drag.gapI = Math.min(1, Math.abs(it.p2.i - it.p1.i));
         drawings.pnlEdgeActive = true;      // 视觉反馈：拖动中柄填半透明同色 + 描边加粗
       }
+      /* 弧形（2026-12-31）：命中弧线本体（handle = -1）→ 拖动即「拉中间调弧度」，
+       * 记下光标到弧线中点 M 的像素偏移（抓取偏移）—— 拖动时 M 跟着光标走但不瞬移。
+       * 拖动不改 p1 / p2：两端点固定，只改 d.bulge（弧度比例）。 */
+      if (it.type === 'arc' && drag.mode === 'body') {
+        var ag0 = drawings._arcGeom(chart, it);
+        if (ag0) drag.arcGrab = { x: ag0.mx - p.x, y: ag0.my - p.y };
+      }
       if (tmode) {
         var tr0 = drawings._textRect(chart, it);
         drag.scale0 = drawings.textScale(it);              // 本次拖拽的基准倍数（不累乘）
@@ -4125,7 +4163,22 @@
     } else if (drag.mode === 'body') {
       var db = drawings.getById(drag.id);
       if (db) {
-        if (isPnlType(db.type)) {
+        if (db.type === 'arc') {
+          /* 弧形（2026-12-31）：拖动弧线中间部分 = 调弧度（bulge），两端点不动。
+           * 几何：弦中点 mid、单位法线 n、弦长 L；官方弧线中点 M = mid + n·bulge·L。
+           * 把「M + 抓取偏移」对准光标 → 反算带符号的 bulge = (target − mid)·n / L，
+           * 钳在 [MIN, MAX]；拖到弦另一侧就成了反向弯。 */
+          var ag = drag.arcGrab ? drawings._arcGeom(chart, db) : null;
+          if (ag && ag.len > 1e-6) {
+            var mtX = p.x + drag.arcGrab.x, mtY = p.y + drag.arcGrab.y;
+            var hArc = (mtX - ag.midx) * ag.nx + (mtY - ag.midy) * ag.ny;
+            var nb = hArc / ag.len;
+            var arcLim = window.DRAW_ARC || { MIN: -3, MAX: 3 };
+            if (nb < arcLim.MIN) nb = arcLim.MIN;
+            if (nb > arcLim.MAX) nb = arcLim.MAX;
+            db.bulge = nb;
+          }
+        } else if (isPnlType(db.type)) {
           /* 盈亏工具：开仓/左边界固定，禁止整体平移（只能调整右边界） */
         } else if (isArrowType(db.type)) {
           /* 箭头是单点标记（图形整体以 p1 为中心）：拖动箭身时直接把箭头中心绑定到光标上，
@@ -4317,6 +4370,11 @@
         /* G187：拖的是**第几条**止盈线就改第几条 —— 不能走 modifyPosition，
          * 那条路写的是第一档，拖第 2/3 条时会把第一条挪走（图上看着没动、实际改错档）。 */
         else if (drag.hit.part === 'tp') engine.setTierPrice(drag.hit.gid, drag.hit.tier == null ? 0 : drag.hit.tier, price);
+        /* 未成交限价单（2027-01-01 修复「挂好后无法移动」）：拖挂单线 = 逐帧改写限价，
+         * 撮合按新价走（其它字段不动）；松手无需额外处理。 */
+        else if (drag.hit.kind === 'order') {
+          if (engine.modifyOrder(drag.hit.id, { price: price })) drag.moved = true;
+        }
         else if (drag.hit.part === 'entry') {
           // 拖均价线：不立即生效，先记录预览价；超过阈值才算有意拖动
           if (Math.abs(p.y - drag.startY) > 4) drag.moved = true;

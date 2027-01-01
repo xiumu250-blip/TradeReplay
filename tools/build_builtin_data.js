@@ -2,14 +2,23 @@
 /*
  * 把 D 盘的原始 CSV 转换成程序内置数据集 data/*.js
  *
+ * ★ 2027-01-01 更新（用户「D盘K-data我更新了K线数据，黄金和纳指的，同步到我的网站」）：
+ *   源目录改为 D:/Source/K_Data/（旧的 D:/Source/K线数据/ 已不在），内含两份 MT5 导出：
+ *     · XAUUSD_M1_202501020100_202612312358.csv   黄金 1 分 2025-01-02 01:00 → 2026-12-31 23:58（707,805 行）
+ *     · USTEC_M1_202501020100_202612312359.csv    纳指 1 分 2025-01-02 01:00 → 2026-12-31 23:59（707,000 行）
+ *   口径与旧源一致（每交易日 01:00 开、23:58/23:59 收，周末与 04-18 / 12-25 / 01-01 等节假日休市），
+ *   所以 --shift-hours=6 照旧 → 北京时间 07:00 开、05:58 / 05:59 收。
+ *   NQ（纳指）同日**重新上线**（2026-12-10 G198 下线过）：JOBS 两条一起重建，
+ *   站点侧注册表（DS_ORDER / DS_INFO / DS_FILES / DS_LABELS、DS_DROPPED 去掉 NQ）同步恢复。
+ *
  * 用法: node tools/build_builtin_data.js                全部重建（默认源文件全量）
  *       node tools/build_builtin_data.js XAU            只重建指定 id
- *       node tools/build_builtin_data.js --months=0     全量（默认；源本身只有 2024-2026）
+ *       node tools/build_builtin_data.js --months=0     全量（默认；源本身是 2025-2026 两年窗口）
  *       node tools/build_builtin_data.js --months=12    只留最近 12 个月
  *       node tools/build_builtin_data.js --from=2025-01-01  只留该北京时间日期及之后
  *       node tools/build_builtin_data.js --shift-hours=0  不做时区换算（保持源文件墙上时钟）
  *
- * 源文件（MT5 导出，Tab 分隔，首行是 <DATE> <TIME> ... 表头）：
+ * 以下为历史记录（旧的 D:/Source/K线数据/ 源，文件已不在，保留供追溯）：
  *   D:/Source/K线数据/XAU_M1_2024_2026.csv                     黄金 1 分 2024-01-02 → 2026-11-20
  *   ★ 2026-12-10（G199）：只读这一份 —— 当天早些时候曾并入 2022-2023 那份源（拼成 1,731,706 根），
  *     用户随后要求「改回原来的、删掉新增时间的 K 线内容」，于是把它撤出 csvs。
@@ -45,7 +54,7 @@ const rl = require('readline');
 const { once } = require('events');
 
 const ROOT = path.join(__dirname, '..');
-const SRC_DIR = 'D:/Source/K线数据';
+const SRC_DIR = 'D:/Source/K_Data';   // 2027-01-01 起的新源目录
 
 const MONTHS = (function () {
   const hit = process.argv.find(function (a) { return a.indexOf('--months=') === 0; });
@@ -97,26 +106,26 @@ function parseFromDate(s) {
  *   否则 toFixed(2) 会把最小变动单位抹平、K 线实体变形。 */
 const JOBS = [
   {
-    /* ★ 2026-12-20（G206）：用户「我下载了黄金更新的数据，你对数据进行拼接，然后保存到我的练习网站里」——
-     *   第二份源 XAUUSD_M1_202611020102_202612182356.csv（2026.11.02 01:02 → 2026.12.18 23:56，47,901 行）
-     *   按时间正序接在后面。它与第一份在 2026.11.02～2026.11.20 有 20,649 行重叠（其中 7,430 行 OHLC 略有差异，
-     *   像是另一张快照），build() 的 `ts <= prev → dup` 规则**保留第一份的原值**、只追加 2026.11.23 01:02 之后的
-     *   27,252 根（跨周末 11-20 23:56 → 11-23 01:02 正好是休市，无倒序）。时间口径同源（01:02 开 / 23:58 收），
-     *   同一个 --shift-hours=6 对两段都成立。拼接后 1,025,396 + 27,252 = **1,052,648 根**。
-     */
-    /* 2026-12-10（G199）：用户「黄金行情改回原来的，删掉新增时间的 K 线内容」——
-     *   2022-2023 那份源从 csvs 里撤掉，产物回到 2024-2026 的 1,025,396 根。
-     *   ★ csvs / 共享 prev 的多源拼接机制**保留**（build() 里一行没动）：
-     *     将来再要往前扩，把源按时间正序塞回来即可，别重写这套逻辑。
-     *     XAUUSD_M1_202201030102_202312292356.csv 仍在 D:/Source/K线数据/ 下（没有删）。 */
+    /* 2027-01-01：新源 D:/Source/K_Data/XAUUSD_M1_202501020100_202612312358.csv（2025-01-02 01:00 → 2026-12-31 23:58）。
+     * 单源整份重建（旧的 2024-2026 + 2026-11~12 补丁拼接已不需要，csvs 多源机制保留）。 */
     csvs: [
-      path.join(SRC_DIR, 'XAU_M1_2024_2026.csv'),
-      path.join(SRC_DIR, 'XAUUSD_M1_202611020102_202612182356.csv'),
+      path.join(SRC_DIR, 'XAUUSD_M1_202501020100_202612312358.csv'),
     ],
     out: path.join(ROOT, 'data', 'xau.js'),
     id: 'XAU',
     name: 'XAU · 黄金',
     from: '2025-01-01',   // 2026-12-28 用户要求删掉 2024 年部分的行情
+  },
+  {
+    /* 2027-01-01：新源 D:/Source/K_Data/USTEC_M1_202501020100_202612312359.csv（2025-01-02 01:00 → 2026-12-31 23:59）。
+     * NQ 重新上线（G198 下线），label 由 labelOf 生成 → "NQ · 纳指 1分 2025-2026"，须与 app.js 的 DS_LABELS.NQ 一致。 */
+    csvs: [
+      path.join(SRC_DIR, 'USTEC_M1_202501020100_202612312359.csv'),
+    ],
+    out: path.join(ROOT, 'data', 'nq.js'),
+    id: 'NQ',
+    name: 'NQ · 纳指',
+    from: '2025-01-01',
   },
 ];
 
@@ -167,8 +176,11 @@ function readLastLine(file) {
 }
 
 function labelOf(name, firstTs, lastTs) {
-  const y0 = new Date(firstTs).getFullYear();
-  const y1 = new Date(lastTs).getFullYear();
+  /* 年份按**源文件的墙上日期**算（换算回 +6h 之前），不按换算后的北京时间：
+   * 2026-12-31 23:58 源时间换算成北京是 2027-01-01 05:58，按换算后年份会写成 "2025-2027"，
+   * 而数据实际是 2025-2026 年的行情（2027-01-01 2027 年只占 6 小时）。2027-01-01 修。 */
+  const y0 = new Date(firstTs - SHIFT_MS).getFullYear();
+  const y1 = new Date(lastTs - SHIFT_MS).getFullYear();
   return name + ' 1分 ' + y0 + '-' + y1;
 }
 
