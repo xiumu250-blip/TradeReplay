@@ -409,6 +409,20 @@
       return true;
     },
 
+    /* 改挂单（2027-01-01）：拖动挂单线改限价 —— 只改 price，其余字段（side / qty / 创建时间）原样保留；
+     * 已是已成交 / 已撤销的订单一律拒绝。 */
+    modifyOrder: function (id, patch) {
+      var o = this._order(id);
+      if (!o || o.status !== 'pending') return false;
+      if (patch && patch.price !== undefined) {
+        var pv = parseFloat(patch.price);
+        if (!(pv > 0) || !isFinite(pv)) return false;
+        o.price = pv;
+      }
+      this.onChange('structure');
+      return true;
+    },
+
     /* 改持仓的止盈止损：**整组生效**（合并组口径，2026-10-04）。
      * 传 id 时定位到该持仓所属的合并组，把 sl 写回组内每一个成员。
      * ★ G187（2026-12-01）起 tp 不再是「一个数」而是「N 条止盈线」：
