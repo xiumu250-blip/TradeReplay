@@ -1,6 +1,6 @@
 /* =========================================================
  * drawings.js —— 画线工具
- *  支持：线段 / 路径(折线) / 画笔(自由曲线) / 水平射线 / 水平线(横贯全图) / 测量 / 矩形 / 斐波那契回撤 / 文字 / 箭头 / 做多盈亏 / 做空盈亏
+ *  支持：线段 / 路径(折线) / 弧形 / 水平射线 / 水平线(横贯全图) / 测量 / 矩形 / 斐波那契回撤 / 文字 / 箭头 / 做多盈亏 / 做空盈亏
  *  锚点以 (K线索引 i, 价格 p) 存储，缩放平移后位置自动保持正确
  *  每种工具可自定义颜色与线型（实线/虚线），设置保存在本地
  * ========================================================= */
@@ -101,7 +101,7 @@
    * ★ path（G200，2026-12-13）：顶点数**不封顶** —— 999 表示「永远不自动成图」，
    *   点击只追加顶点、由右键收尾（app 的 contextmenu 分支）。别改成 2/3：
    *   app 里 `pts.length >= need` 一到就 finishPending，折线会被截成两点。 */
-  var NEED = { segment: 2, path: 999, brush: 999, hline: 1, hlinefull: 1, fib: 2, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
+  var NEED = { segment: 2, path: 999, arc: 2, hline: 1, hlinefull: 1, fib: 2, text: 1, arrowup: 1, arrowdown: 1, measure: 2, rect: 2, longpnl: 3, shortpnl: 3 };
 
   /* 路径末端箭头（G201，2026-12-13）
    * 用户原话：「路径结尾带上箭头」。
@@ -143,6 +143,17 @@
   var RECT_EDGE_W = 8;
   var RECT_EDGE_W_MIN = 3;
   var RECT_CORNER_R = 5;
+
+  /* 弧形（2026-12-31 新增）：
+   *  · 两点定弦（p1 → p2），第三个自由度是弧度 bulge（带符号，单位 = 弦长的倍数，0 = 直线）；
+   *  · 渲染成二次贝塞尔：A=p1、B=p2，弧线中点 M = 弦中点 + 法线 × bulge × 弦长，
+   *    控制点 C = 2M − 弦中点 ⇒ 曲线在 t=0.5 处精确穿过 M（拖拽时曲线中点贴着光标走）；
+   *  · bulge 是比例而不是锚点 ⇒ 平移 / 缩放 / 切周期后随两端点一起变形，形状比例不变；
+   *  · 成图默认带一点弧度（ARC_DEFAULT_BULGE），之后在「选择」态拖动弧线中间部分即可调弧度。 */
+  var ARC_DEFAULT_BULGE = 0.11;   // 默认弧度平缓（2027-01-01：0.22 → 0.11，弧中点偏离弦约 11%）
+  var ARC_BULGE_MIN = -3;
+  var ARC_BULGE_MAX = 3;
+  var ARC_SEGS = 40;          // 命中 / 框选时的采样段数（二次曲线极平缓，40 段误差 < 1px）
 
   /* 画线锁定（2026-11-01）：
    *  · 存在每条画线自己的 d.locked 上 —— 实例级、会话态，与画线数据同生命周期（不落盘）；
@@ -278,6 +289,9 @@
       item.color = item.color || this.color;
       item.dash = (item.dash == null) ? this.dash : !!item.dash;
       item.locked = !!item.locked;     // 锁定标记（2026-11-01）：新建的画线默认不锁
+      if (item.type === 'arc' && !(typeof item.bulge === 'number' && isFinite(item.bulge))) {
+        item.bulge = ARC_DEFAULT_BULGE;   // 新弧形默认带一点弯（0 会看成直线段）
+      }
       if (item.type === 'fib') {
         if (!item.levels || !item.levels.length) {
           item.levels = this.getDefaultLevels(item.type);
@@ -404,7 +418,7 @@
       /* 0) 选中项端点手柄全局优先（矩形无独立端点手柄，仍走统一 z 序判定） */
       if (this.selectedId != null) {
         var sel = this.getById(this.selectedId);
-        if (sel && sel.type !== 'rect' && sel.type !== 'brush' && sel.type !== 'hlinefull' && sel.p1 && !sel.locked) {
+        if (sel && sel.type !== 'rect' && sel.type !== 'hlinefull' && sel.p1 && !sel.locked) {
           var spts = this._points(chart, sel);
           for (var si = 0; si < spts.length; si++) {
             if ((sel.type === 'longpnl' || sel.type === 'shortpnl') && si === 0) continue;
@@ -451,8 +465,8 @@
             return { id: d.id, handle: PNL_EDGE_HANDLE };
           }
         }
-        /* 画笔采样点不提供端点手柄（否则整条曲线上会冒出上百个圆点，且抓哪点都能拉变形） */
-        if (d.type !== 'brush' && d.type !== 'hlinefull') {
+        /* 水平线横贯全图，不提供端点手柄 */
+        if (d.type !== 'hlinefull') {
           for (var pi = 0; pi < pts.length; pi++) {
             /* 盈亏工具：开仓点固定，不提供单独手柄（点开仓线 = 整体拖动） */
             if ((d.type === 'longpnl' || d.type === 'shortpnl') && pi === 0) continue;
@@ -554,6 +568,15 @@
         var hpl = chart.plot;
         return x >= hpl.x - HIT && x <= hpl.x + hpl.w + HIT && Math.abs(y - chart.y(d.p1.p)) <= HIT;
       }
+      if (d.type === 'arc') {
+        /* 弧形：命中 = 落在弧线（按二次贝塞尔采样成折线）任意一段上；
+         * 命中后走 body 拖动 —— 对弧形来说那就是「拉中间调弧度」。 */
+        var asg = this._arcSegs(chart, d, ARC_SEGS);
+        for (var asi = 0; asi < asg.length; asi++) {
+          if (distToSeg(x, y, asg[asi][0], asg[asi][1], asg[asi][2], asg[asi][3]) <= HIT) return true;
+        }
+        return false;
+      }
       if (d.type === 'measure') {
         // 测量工具：命中半透明矩形内部（含边缘容差）
         var mx0 = Math.min(p[0].x, p[1].x), mx1 = Math.max(p[0].x, p[1].x);
@@ -594,8 +617,8 @@
       if (d.type === 'segment' || d.type === 'trend') {
         return distToSeg(x, y, p[0].x, p[0].y, p[1].x, p[1].y) <= HIT;
       }
-      /* 路径（G200）/ 画笔：命中 = 落在**任意一段**线上（不含画笔的手柄，画笔无端点手柄） */
-      if (d.type === 'path' || d.type === 'brush') {
+      /* 路径（G200）：命中 = 落在**任意一段**线上 */
+      if (d.type === 'path') {
         for (var qi = 0; qi + 1 < p.length; qi++) {
           if (distToSeg(x, y, p[qi].x, p[qi].y, p[qi + 1].x, p[qi + 1].y) <= HIT) return true;
         }
@@ -670,9 +693,12 @@
         case 'segment':
           if (p[1]) out.push([p[0].x, p[0].y, p[1].x, p[1].y]);
           break;
-        /* 路径（G200）/ 画笔：每一段都是真实线段 —— 框选才能「擦过任意一段就算碰到」 */
+        /* 弧形：按贝塞尔采样成折线段，框选「擦过弧线任一段」即算碰到 */
+        case 'arc':
+          out = this._arcSegs(chart, d, 24);
+          break;
+        /* 路径（G200）：每一段都是真实线段 —— 框选才能「擦过任意一段就算碰到」 */
         case 'path':
-        case 'brush':
           for (i = 0; i + 1 < p.length; i++) {
             out.push([p[i].x, p[i].y, p[i + 1].x, p[i + 1].y]);
           }
@@ -837,7 +863,7 @@
       switch (d.type) {
         case 'segment': case 'trend': this._segment(ctx, chart, d, d.type === 'trend'); break;
         case 'path': this._path(ctx, chart, d); break;
-        case 'brush': this._brush(ctx, chart, d); break;
+        case 'arc': this._arc(ctx, chart, d); break;
         case 'hline': this._hline(ctx, chart, d); break;
         case 'hlinefull': this._hlinefull(ctx, chart, d); break;
         case 'fib': this._fib(ctx, chart, d); break;
@@ -857,8 +883,6 @@
     },
 
     _handles: function (ctx, chart, d) {
-      /* 画笔采样点动辄上百，不逐点画手柄（选中 / 悬停高亮由 drawItem 的线宽体现） */
-      if (d.type === 'brush') return;
       var p = this._points(chart, d);
       ctx.save();
       /* 矩形（无边框）：两套手柄共存——
@@ -880,6 +904,12 @@
       }
       for (var i = 0; i < p.length; i++) {
         this._knob(ctx, p[i].x, p[i].y, false, d);
+      }
+      /* 弧形：两端点之外在弧线中点再画一枚圆点手柄（提示「中间可拉」）；
+       * 它没有独立命中编码 —— 点它等同于点到弧线本体（body），拖动即调弧度。 */
+      if (d.type === 'arc') {
+        var agk = this._arcGeom(chart, d);
+        if (agk) this._knob(ctx, agk.mx, agk.my, false, d);
       }
       /* 文字框的缩放柄**不画**（2026-10-24 用户要求：右下角那枚方块碍眼，去掉）。
        * 只删渲染，不动能力：命中编码 / 斜向光标 / 拖拽缩放全都照旧，
@@ -971,23 +1001,48 @@
       ctx.fill();
     },
 
-    /* 画笔（自由曲线）：按采样点逐段直连，圆头圆角，不带箭头、不逐点画手柄。
-     * 落笔时已按 ~1.5px 屏幕间距去重，故无须额外平滑；点存在 (i, p, bi) 上，
-     * 由 _points 统一映射回屏幕，缩放 / 平移 / 切周期后整条曲线跟着一起变形。 */
-    _brush: function (ctx, chart, d) {
-      var p = this._points(chart, d);
-      if (!p.length) return;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      if (p.length === 1) {
-        ctx.beginPath();
-        ctx.arc(p[0].x, p[0].y, Math.max(LINE_W, 1) / 2, 0, Math.PI * 2);
-        ctx.fill();
-        return;
+    /* ---------- 弧形（2026-12-31 新增） ----------
+     * 几何唯一口径：_arcGeom 算屏幕几何，渲染 / 命中 / 框选 / app 拖拽全读它，
+     * 免得各处各算一套、缩放或拖端点时对不上。
+     *   A、B 两端点（p1 / p2 的屏幕坐标）；L = 弦长；
+     *   n = 弦的单位法线（水平左→右时朝上，y 为负）；
+     *   mid = 弦中点；M = mid + n × bulge × L（弧线在 t = 0.5 处的点）；
+     *   C = 2M − mid（二次贝塞尔控制点），保证曲线过 M 且左右对称。 */
+    _arcGeom: function (chart, d) {
+      if (!d || !d.p1 || !d.p2) return null;
+      var ax = chart.x(d.p1.i), ay = chart.y(d.p1.p);
+      var bx = chart.x(d.p2.i), by = chart.y(d.p2.p);
+      var dx = bx - ax, dy = by - ay, L = Math.sqrt(dx * dx + dy * dy);
+      var bulge = (typeof d.bulge === 'number' && isFinite(d.bulge)) ? d.bulge : ARC_DEFAULT_BULGE;
+      var nx = L > 1e-6 ? dy / L : 0, ny = L > 1e-6 ? -dx / L : -1;
+      var midx = (ax + bx) / 2, midy = (ay + by) / 2;
+      var mx = midx + nx * bulge * L, my = midy + ny * bulge * L;
+      return {
+        ax: ax, ay: ay, bx: bx, by: by, dx: dx, dy: dy, len: L, nx: nx, ny: ny,
+        midx: midx, midy: midy, mx: mx, my: my,
+        cx: 2 * mx - midx, cy: 2 * my - midy, bulge: bulge
+      };
+    },
+    /* 把弧线按二次贝塞尔采样成折线段数组 [[x0,y0,x1,y1], …]（命中 / 框选用） */
+    _arcSegs: function (chart, d, n) {
+      var g = this._arcGeom(chart, d);
+      if (!g || g.len < 0.5) return [];
+      var N = n || ARC_SEGS, out = [], px = g.ax, py = g.ay;
+      for (var k = 1; k <= N; k++) {
+        var t = k / N, u = 1 - t;
+        var x = u * u * g.ax + 2 * u * t * g.cx + t * t * g.bx;
+        var y = u * u * g.ay + 2 * u * t * g.cy + t * t * g.by;
+        out.push([px, py, x, y]);
+        px = x; py = y;
       }
+      return out;
+    },
+    _arc: function (ctx, chart, d) {
+      var g = this._arcGeom(chart, d);
+      if (!g || g.len < 0.5) return;
       ctx.beginPath();
-      ctx.moveTo(p[0].x, p[0].y);
-      for (var i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y);
+      ctx.moveTo(g.ax, g.ay);
+      ctx.quadraticCurveTo(g.cx, g.cy, g.bx, g.by);
       ctx.stroke();
     },
 
@@ -1491,6 +1546,8 @@
   /* 路径末端箭头尺寸（G201）：只读，供测试与外部探针复算箭头几何 */
   global.DRAW_PATH_HEAD = { L: PATH_HEAD_L, RATIO: PATH_HEAD_RATIO };
   global.DRAW_TEXT_SCALE = { MIN: TEXT_SCALE_MIN, MAX: TEXT_SCALE_MAX, HANDLE: TEXT_SCALE_HANDLE };
+  /* 弧形弧度默认值与可调范围（app 的拖拽钳制与探针共用） */
+  global.DRAW_ARC = { DEFAULT_BULGE: ARC_DEFAULT_BULGE, MIN: ARC_BULGE_MIN, MAX: ARC_BULGE_MAX };
   /* 对外只报「画线粗细是个固定值」，不提供任何写入口（G137） */
   global.DRAW_LINE_W = LINE_W;
 })(window);

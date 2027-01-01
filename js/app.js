@@ -79,10 +79,9 @@
   var hoverOverlay = null;   // 悬停中的持仓线（用于开仓线提示文案）
   var pending = null;        // 画线待确认状态 {type, pts:[{i,p}], cur:{i,p}}
   var drawArm = null;        // 当前按下的画线手势 {need, isText, prev, downAt} —— 点击提交 / 移出取消
-  var brushStroke = null;    // 画笔进行中的笔画 {pts:[{i,p,bi}]} —— 按住拖动采样、松手成图
   /* 连续绘制（2026-12-30 定稿）：
    * **只有右键工具栏的画线按钮**才进入连续绘制：成图后不退回 select，可接着画下一条；
-   * 左键点工具栏按钮 / 快捷键（Z X A P G）选中画线工具 = **只画一次**，成图即回 select；
+   * 左键点工具栏按钮 / 快捷键（Z X A P）选中画线工具 = **只画一次**，成图即回 select；
    * 右键画布上「已绘制的线」只弹锁定菜单，不改变连续绘制状态；
    * 右键画布空白（连续态）= 取消当前笔画并退出连续绘制；Esc = 显式取消退出。
    * lastDrawTool 记录最近一次连续绘制所用工具（供调试）。 */
@@ -259,14 +258,6 @@
       if (drawings.hidden) return;
       var pv = previewItem();
       if (pv) drawings.drawItem(ctx, c, pv, false, true);
-      /* 画笔进行中的实时笔迹：与成品走同一个 _brush 渲染，松手不跳形 */
-      if (brushStroke && brushStroke.pts.length) {
-        var bp = brushStroke.pts;
-        drawings.drawItem(ctx, c, {
-          type: 'brush', pts: bp, p1: bp[0],
-          color: drawings.color, dash: drawings.dash
-        }, false, true);
-      }
       /* 框选删除的选择框（G104）：画线层之后、十字光标之前 ——
        * 压在 K 线与全部画线之上，拖动时一定看得见 */
       drawBoxSel(ctx, c);
@@ -319,7 +310,6 @@
       get drawings() { return drawings; },
       get engine() { return engine; },
       get pending() { return pending; },
-      get brushStroke() { return brushStroke; },
       get continuousDraw() { return continuousDraw; },
       get lastDrawTool() { return lastDrawTool; },
       get ctxPrice() { return ctxPrice; },
@@ -871,7 +861,7 @@
      * 后续所有「按日」环节（日线聚合、日期分割线、日期标注、可查看范围下限、起始日期跳转）
      * 都读这一份标记。没有日界跳空的连续数据会自动退回自然日（2026-11-21 起三套内置数据都带日界）。 */
     state.sessions = DataUtil.markSessions(rows);
-    pending = null; drawArm = null; brushStroke = null;
+    pending = null; drawArm = null;
     buildPeriodOptions();
     if (!rebuildDisplay()) { toast('数据不足，至少需要 2 根K线', 'err'); return; }
     state.startBase = Math.min(61, Math.max(1, rows.length - 1));   // 默认起点（保留可前进空间）
@@ -1653,7 +1643,7 @@
    * 隐藏过程中若正在两段式画线（pending），一并中断 —— 看不见的半成品没法继续点。 */
   function toggleDrawingsVisible() {
     var visible = drawings.toggleVisible();      // true = 切换后可见
-    if (!visible) { pending = null; drawArm = null; brushStroke = null; }
+    if (!visible) { pending = null; drawArm = null; }
     /* 框选进行中被打断（G104）：选择框是画在画线层里的，层一藏就看不见了 ——
      * 若还让这次拖动继续，松手时会「看不见框却照样删一片」，跟隐藏态的整条原则相悖。
      * 直接把拖拽终止，松手什么都不会发生。 */
@@ -1668,7 +1658,7 @@
    * 都是单次绘制：成图后自动回 select，只画一次。 */
   function setTool(t, continuous) {
     var cont = !!continuous && t !== 'select';
-    if (state.tool !== t) { pending = null; drawArm = null; brushStroke = null; state.snap = null; }
+    if (state.tool !== t) { pending = null; drawArm = null; state.snap = null; }
     continuousDraw = cont;
     if (cont) lastDrawTool = t;
     state.tool = t;
@@ -1685,7 +1675,6 @@
     if (!continuousDraw) { setTool('select'); return; }
     pending = null;
     drawArm = null;
-    brushStroke = null;
     state.snap = null;
     syncToolUI();
     requestRender();
@@ -1739,7 +1728,7 @@
        * 全清能一起抹掉的话锁就白上了。清掉几条就报几条，另附未清的锁定数。 */
       var lockedN = drawings.items.filter(function (d) { return !!d.locked; }).length;
       var n = drawings.clearUnlocked();
-      pending = null; drawArm = null; brushStroke = null; requestRender();
+      pending = null; drawArm = null; requestRender();
       if (n === 0) toast('剩下的 ' + lockedN + ' 条画线已锁定，需逐条解除锁定后才能清除');
       else toast('已清除 ' + n + ' 条画线' + (lockedN ? '（' + lockedN + ' 条已锁定，保留）' : ''));
     };
@@ -2346,7 +2335,7 @@
       toast('所选时间段（' + randTimeCfg.from + '–' + randTimeCfg.to + '）内没有可用的 K 线，请右键随机起点修改', 'err');
       return;
     }
-    pending = null; drawArm = null; brushStroke = null;
+    pending = null; drawArm = null;
     drawings.clear();
     replayTrade = null;          // 开启新起点复盘时清除旧交易标记
     /* 2026-11-20（G129）用户要求：随机起点**过去所有行情都能看**，不再只给一天。
@@ -2538,7 +2527,7 @@
     if (state.idx <= 0) { toast('已经在数据开头，没有可回退的 K 线', 'err'); return false; }
     autoStop();                                     // G217：进入回退态先停自动播放
     holdStop();                                     // G218：空格连播也停
-    pending = null; drawArm = null; brushStroke = null;                 // 半成品画线一概丢（原因见上方注释）
+    pending = null; drawArm = null;                 // 半成品画线一概丢（原因见上方注释）
     closeCtxMenu();
     hoverOverlay = null; state.snap = null;
     if (drawings && drawings.removeMeasure) drawings.removeMeasure();
@@ -3256,61 +3245,17 @@
 
   /* 放弃当前这次画线并**退出连续绘制状态**，回到普通光标（G152，2026-11-24 / 2026-12-30）
    * 右键画布空白（连续绘制态）与 Esc（有半成品时）共用这一套：
-   *   · 清 pending / drawArm / brushStroke —— 半成品不落地；
+   *   · 清 pending / drawArm —— 半成品不落地；
    *   · setTool('select') 同步把 continuousDraw 置 false、按钮高亮与光标复位；
    *   · **不碰 drawings.items、不碰 selectedId** —— 已经画好的线一条都不动。
    * 提示语与 Esc 原话一致（「已取消画线」），两条退出口径统一。 */
   function cancelDrawTool() {
     pending = null;
     drawArm = null;
-    brushStroke = null;
     setTool('select');
     closeCtxMenu();
     requestRender();
     toast('已取消画线');
-  }
-
-  /* ================= 画笔（自由绘制） =================
-   * 与其余「逐点点击」工具不同，画笔是**连续手势**：按下落笔、拖动采样、松开成图。
-   * 不进 pending / drawArm 两段式状态机，也不做 OHLC 弱磁吸或 K 线中心取整 ——
-   * 否则自由轨迹会被吸附成一格一格的锯齿。
-   * 每个采样点存 (i, p, bi)：i 为浮点 K 线索引、p 为价格、bi 为周期无关规范坐标，
-   * 于是缩放 / 平移 / 切周期后整条曲线跟着一起变形，且与其余画线共用同一套换算与编辑。 */
-  var BRUSH_MIN_STEP = 1.5;   // 采样最小屏幕间距（px），过滤高密度重复点
-  function brushPointAt(x, y) {
-    var pl = chart.pricePane || chart.plot;
-    var cx = clamp(x, pl.x, pl.x + pl.w);
-    var cy = clamp(y, pl.y, pl.y + pl.h);
-    var i = chart.idxAt(cx);
-    return { i: i, p: chart.priceAt(cy), bi: anchorBaseIndex(i) };
-  }
-  function startBrush(p) {
-    brushStroke = { pts: [brushPointAt(p.x, p.y)] };
-    state.snap = null;
-    requestRender();
-  }
-  function moveBrush(p) {
-    if (!brushStroke) return;
-    var pt = brushPointAt(p.x, p.y);
-    var last = brushStroke.pts[brushStroke.pts.length - 1];
-    if (!last) { brushStroke.pts.push(pt); requestRender(); return; }
-    var dx = chart.x(pt.i) - chart.x(last.i), dy = chart.y(pt.p) - chart.y(last.p);
-    if (dx * dx + dy * dy >= BRUSH_MIN_STEP * BRUSH_MIN_STEP) {
-      brushStroke.pts.push(pt);
-      requestRender();
-    }
-  }
-  function finishBrush() {
-    if (!brushStroke) return;
-    var pts = brushStroke.pts;
-    brushStroke = null;
-    state.snap = null;
-    if (pts.length >= 2) {
-      drawings.add({ type: 'brush', pts: pts, p1: pts[0], p2: pts[pts.length - 1] });
-      afterStrokeDone();       // 连续绘制态继续画下一笔；单次态自动回 select
-    } else {
-      requestRender();         // 单击没拖动：不落地，留在画笔工具上
-    }
   }
 
   /* ================= 画图光标弱磁吸（OHLC） ================= */
@@ -3491,7 +3436,7 @@
       var t = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
       if (!t) return;
       onDown(synth(t));
-      if (drag || brushStroke) {         // 真的进入了某个拖拽 / 画线态才接管手势
+      if (drag) {                        // 真的进入了某个拖拽 / 画线态才接管手势
         active = true; touchId = t.identifier;
         if (e.preventDefault) e.preventDefault();
       }
@@ -3520,8 +3465,7 @@
     window.addEventListener('mouseup', onUp);
     bindTouchGestures();
     canvas.addEventListener('mouseleave', function () {
-      /* 画笔拖出画布边界时继续采样（钳在价格区内），松手成图，不整笔作废 */
-      if (!brushStroke) cancelDrawArm();     // 按下后移出图表：取消本次画线操作
+      cancelDrawArm();     // 按下后移出图表：取消本次画线操作
       chart.mouse = null; hoverOverlay = null; state.snap = null;
       /* 回退竖线跟着指针走，指针离场就没有"指着的那一根"了 —— 一并撤掉，
        * 免得鼠标移到侧栏/顶栏后图表上还留着一根不知指向何处的线（模式本身不退）。 */
@@ -3800,7 +3744,6 @@
       var plB = chart.plot;
       pending = null;
       drawArm = null;
-      brushStroke = null;
       state.snap = null;
       var bx0 = clamp(p.x, plB.x, plB.x + plB.w);
       var by0 = clamp(p.y, plB.y, plB.y + plB.h);
@@ -3815,7 +3758,6 @@
        * 否则第一笔的预览、第二笔的确认全在「看不见」的状态下发生，等于白点。
        * 这是隐藏唯一的自动恢复入口：选中 / 拖动 / 右键等操作都不会触发它。 */
       if (drawings.hidden) toggleDrawingsVisible();
-      if (state.tool === 'brush') { startBrush(p); return; }
       onToolDown(p);
       return;
     }
@@ -3954,9 +3896,6 @@
     }
     chart.mouse = inside ? { x: mx, y: p.y } : null;
     updateLegend();
-
-    /* 画笔进行中：只采样轨迹、不做磁吸 / 命中 / 平移 */
-    if (brushStroke) { moveBrush(p); return; }
 
     /* ---------- 框选删除（G104）：拖动中的选择框 ----------
      * 只更新框的两个角，**别的一概不做** —— 不平移、不磁吸、不命中、不碰 pending；
@@ -4190,7 +4129,7 @@
           db.p1.i = arrowSnapIndex(p.x);
           db.p1.p = state.snap ? state.snap.p : chart.priceAt(p.y);
           syncAnchorBi(db.p1);                 // 索引变更后同步规范坐标（周期无关）
-        } else if ((db.type === 'path' || db.type === 'brush') && db.pts && drag.orig.pts) {
+        } else if (db.type === 'path' && db.pts && drag.orig.pts) {
           /* 路径整体平移（G200，2026-12-13）：**每一个顶点同一位移**，
            * 段数、拐角、长度比例原样保持。顶点逐个写、逐个同步规范坐标 bi，
            * 于是「拖完整条路径再切周期」也不会散架（换算与线段同一套）。 */
@@ -4397,8 +4336,6 @@
       var r = canvas.getBoundingClientRect();
       if (r && r.width) lastMouse = { x: e.clientX - r.left, y: e.clientY - r.top };
     }
-    // 画笔：补上最后一次采样点后直接收笔成图
-    if (brushStroke) { if (lastMouse) moveBrush(lastMouse); finishBrush(); return; }
     // 画线：松开鼠标 = 确认（未在按下状态则忽略，不影响拖拽逻辑）
     if (drawArm) { onToolUp(); }
     if (!drag) return;
@@ -8265,8 +8202,9 @@
       /* P = 路径（折线）工具（G200，2026-12-13）。单键 p 此前没有被占用
        *（Ctrl+P 打印被上面那句「含 Ctrl / Meta / Alt 一律 return」挡住）。 */
       if (k === 'p') { e.preventDefault(); setTool('path'); return; }
-      /* Q / G = 画笔（自由涂鸦）：Q 为现用快捷键，G 保留兼容 */
-      if (k === 'q' || k === 'g') { e.preventDefault(); setTool('brush'); return; }
+      /* M = 测量工具（画笔已整体删除，原 Q / G 随之取消）。单键 m 此前没有被占用
+       *（Ctrl+M 等组合键被上面那句「含 Ctrl / Meta / Alt 的组合键一律 return」挡住）。 */
+      if (k === 'm') { e.preventDefault(); setTool('measure'); return; }
       /* 空格 = 单步 + 长按连播（G218，2026-12-22）：按下立即推一根并进入连播态，
        * 按住期间每 AUTO_STEP_MS 再推一根；keyup（另注册的松开监听）立即停。
        * 按下时浏览器发的自动重复（e.repeat）一律吞掉 —— 连播节拍由 holdTick 自己算。
